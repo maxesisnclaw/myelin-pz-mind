@@ -7,15 +7,14 @@
  * 血一路流到 77%。三条死因，逐个记账：
  *
  * 一、私有判据把真布判成了垃圾。旧 isRippable 要求 item.clothing 且 rippable，
- *     于是 Base.Socks_Long（有 clothing、没有 rippable 字段）被判成不能撕，
- *     Base.DishCloth 抹布（两个字段都没有）更是直接消失。
+ *     于是 Base.DishCloth 抹布（两个字段都没有）直接消失。
  *     → 判据全仓只有一份，就在 lib.dressing：一律走 isRippableCloth / isDressingItem。
  *       本文件里不再写任何一条「看着像布」的正则，也不再自己数敷料。
  *
  * 二、「僵尸 < 4 米就 break」是那条致命条。现场僵尸长期贴在 2 米，
  *     于是这一条每次都把技能挡在门口：撕布本来只要两秒，却永远轮不到。
  *     → 只有 < 1.2 米（真的贴身撕咬）才放弃撕布；1.2~5 米照常撕、照常包。
- *       被挡下也不再 return，而是打一句 warn 继续看下一件候选 ——
+ *       被挡下也不 return，而是打一句 warn 继续看下一件候选 ——
  *       贴身该由 guard 的逃跑线处理，不该由技能自己提前认输。
  *
  * 三、求救半径 5 格太短。现场洗衣房 obj:2159,6086,0:2:0 里躺着三件
@@ -29,6 +28,22 @@
  * → 每次搬运后回读确认（约 8 个回合），没落地就再催一次**同一笔**；
  *   确认不在包里才算失败，并且如实说「没拿进包」。
  *
+ * ── 第 18 代（本次改的）：手上有「以为是布其实撕不动」的东西时，先别动剪刀 ──
+ * 现场实测：Base.Socks_Long（长袜，category Clothing，clothing.bodyLocation=base:socks，
+ *          没有任何 rippable 字段）的右键菜单只有 制作 / 检查 / 穿上 / 扔掉，
+ *          根本没有「撕开衣服」—— 它撕不成布。
+ *          可旧的名字兜底把 sock 当布制品，护栏于是以为身边有布、反复派本技能空转；
+ *          人一路流血被追杀，伤口始终敞着。
+ * 两件事一起落到本技能里：
+ *   一、只认 lib.dressing 的判据（袜子、鞋、手套、帽、夹克、雨衣、皮革都已在那边挡掉），
+ *       本文件不新增任何「像布」的正则，也不自己数布源；
+ *   二、**动剪刀之前必须回读确认**：撕之前重新读一遍快照，确认背包里真的有
+ *       可撕衣物（按 id，id 变了就按全名 + 同一判据重新认一遍），
+ *       并且确认它此刻仍然可撕；确认不了就不撕、如实说出原因
+ *       —— 对着一件撕不动的东西点菜单，等于把流血的每一秒都花在空转上。
+ *   三、僵尸只有贴到 1.2 米内才放弃撕布；1.2~5 米照常走过去、照常撕、照常包。
+ *       被追杀不是罢工的理由 —— 之前就是「有威胁就停手」把人顶到了今天。
+ *
  * 收尾必须诚实：包里还是弄不到布，就明确说出
  * 「我离最近的布还有多少格、仓库里还有没有布」。
  * 三十步封顶（每下发一次身体动作算一步），步与步之间都可被 guard 打断。
@@ -36,7 +51,7 @@
 
 export const SKILL_META = {
   name: "make_bandage",
-  description: "Take a rippable garment from your pack or a nearby container, tear it into a rag, and bandage the open wound; reports honestly how far the nearest cloth is when nothing can be reached.",
+  description: "Walk to real cloth (in your pack or within 12 tiles), confirm it is actually in the pack and actually rippable, then tear it into a rag and bandage the open wound; reports honestly how far the nearest cloth is when nothing can be reached.",
   params: {
     maxDist: "container search radius in tiles (never below the 12-tile floor)",
     maxTakes: "how many garments / dressings to try (default 3)",
@@ -69,7 +84,7 @@ function shared() {
   return lib.dressing || {};
 }
 
-/** 这件东西能不能撕成布条。 */
+/** 这件东西能不能撕成布条（唯一口径：lib.dressing.isRippableCloth）。 */
 function isRippable(item) {
   const box = shared();
   if (typeof box.isRippableCloth !== "function") return false;
@@ -113,7 +128,7 @@ function nearestZombie(raw) {
   return nearest;
 }
 
-/** 真的贴到身上了吗。只有这一档才许放弃撕布。 */
+/** 真的贴到身上了吗。只有这一档才许放弃撕布；1.2~5 米照常干活。 */
 function bittenNow(raw) {
   return nearestZombie(raw) < BITE_RANGE;
 }
@@ -202,6 +217,28 @@ function landedInPack(raw, plan) {
     if (Number(item && item.id) === Number(plan.id)) return true;
   }
   return typeCount(items, plan.fullType) > plan.before;
+}
+
+/**
+ * 回读确认（第 18 代）：背包里那件「能撕的布」此刻到底在不在。
+ * 按 id 找；id 变了（引擎换了一堆实例）就按全名找，并且**必须重新过一遍同一判据** ——
+ * 长袜那种「名字像布其实撕不动」的东西，就在这里被挡在剪刀之前。
+ * 找到就返回背包里的那一条（用它的新 id 去点菜单），找不到返回 null。
+ */
+function rippableInPack(raw, plan) {
+  const items = carriedList(raw);
+  for (const item of items) {
+    if (!isRippable(item)) continue;
+    if (Number(item && item.id) === Number(plan.id)) return item;
+  }
+  const wanted = String((plan && plan.fullType) || "");
+  if (wanted === "") return null;
+  for (const item of items) {
+    if (String((item && item.fullType) || "") !== wanted) continue;
+    if (!isRippable(item)) continue;
+    return item;
+  }
+  return null;
 }
 
 /**
@@ -307,7 +344,7 @@ function outlookText(raw, radius) {
 
 /**
  * 走到容器旁把一件东西搬进背包，并**回读确认真的落地**。
- * 返回 { ok: true } / { ok: false, reason }。
+ * 返回 { ok: true, plan } / { ok: false, reason }；plan 留给撕之前再回读一次。
  */
 function* takeFromBox(ctx, entry, confirmRounds, budget) {
   const item = entry.item;
@@ -338,7 +375,7 @@ function* takeFromBox(ctx, entry, confirmRounds, budget) {
       from: entry.box.containerKey,
       to: "inventory"
     });
-    if (yield* settle(ctx, confirmRounds, landed)) return { ok: true };
+    if (yield* settle(ctx, confirmRounds, landed)) return { ok: true, plan: plan };
   }
   return { ok: false, reason: "催了两次也没进背包" };
 }
@@ -390,6 +427,7 @@ export function* run(params, ctx) {
   let used = 0;
 
   // 1) 包里的可撕衣物：撕一件，包一次。
+  //    「哪里有真布料」只由 lib.dressing 说了算；撕之前再回读确认一次。
   for (const entry of carriedPool(ctx.raw() || {})) {
     if (used >= maxTakes || budget.left() <= 0) break;
     if (bittenNow(ctx.raw() || {})) {
@@ -397,7 +435,16 @@ export function* run(params, ctx) {
       continue; // 不认输：下一件候选照样看，真正的贴身交给 guard
     }
     const name = nameOf(entry.item);
-    if (!(yield* tear(ctx, entry.item, tries, budget))) {
+
+    // 回读确认（第 18 代）：快照可能已经变了，也可能这件根本撕不动。
+    const plan = { id: Number(entry.item.id), fullType: String(entry.item.fullType || "") };
+    const verified = rippableInPack(ctx.raw() || {}, plan);
+    if (!verified) {
+      yield ctx.emit(name + " 回读时不在包里，或撕不成布", "warn");
+      continue;
+    }
+
+    if (!(yield* tear(ctx, verified, tries, budget))) {
       yield ctx.emit("撕不开 " + name, "warn");
       continue;
     }
@@ -414,6 +461,7 @@ export function* run(params, ctx) {
   }
 
   // 2) 包里弄不到布：走到最近的、12 格内有布或敷料的容器去。
+  //    顺序是硬要求：先 nav_approach 过去 → 搬进背包 → 回读确认真的在手上 → 才撕。
   const pool = containerPool(ctx.raw() || {}, radius);
   if (pool.length === 0) {
     yield ctx.emit("附近的容器里没有布", "warn");
@@ -438,7 +486,14 @@ export function* run(params, ctx) {
     yield ctx.emit("拿了 " + name, "gain");
 
     if (!hasDressing(ctx.raw() || {})) {
-      if (!(yield* tear(ctx, entry.item, tries, budget))) {
+      // 动手撕之前，用回读确认背包里真的有可撕衣物（第 18 代）。
+      // 长袜这类「名字像布其实撕不动」的东西，就死在这一步上。
+      const verified = rippableInPack(ctx.raw() || {}, taken.plan);
+      if (!verified) {
+        yield ctx.emit("拿到的 " + name + " 撕不成布", "warn");
+        continue;
+      }
+      if (!(yield* tear(ctx, verified, tries, budget))) {
         yield ctx.emit("撕不开 " + name, "warn");
         continue;
       }
