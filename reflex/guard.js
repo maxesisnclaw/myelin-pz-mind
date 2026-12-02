@@ -13,6 +13,7 @@
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
  *  9) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
+ * 10) 体力见底（endurance < 0.15）→ 除了不花力气的包扎，什么都别派，站着等它回来。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -30,28 +31,30 @@
  * 第 8 代：Jared Huey 双伤流血，背包里一件能包扎的都没有，而 guard 只在 supply.dressing
  *         为 true 时才下令，于是整段时间一声不响，人一直流血到差点死。
  *         → 新增第 4 条：流血 + 8 米内没有真实威胁 + 零敷料 → run_skill find_dressing。
+ * 第 10 代：撤离死锁。「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在街区永久成立，
+ *         每帧重下的撤离令把包括 find_dressing 第 1 步在内的一切顶掉，人原地打转二十分钟。
+ *         → 撤离走不成就放弃撤离，改做真正救命的事，并给 18 秒粘性窗口。
  *
- * ── 第 10 代（本次改的）：撤离死锁 ────────────────────────────────
- * 现场：Jared Huey 左手 + 右前臂两处未包扎流血、零敷料，血量 40% → 26% → 23.6%，
- *       疼痛 67，二十多分钟**一步没挪**；navGuard.interrupts 累计 130+，
- *       lastRelease 一直是 preempted。
- * 根因不是方向算法，是**这一条把自己锁死了**：
- *   「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在这一带永远成立（街区常驻 50+ 僵尸，
- *   12 米判据等于恒真）。于是每帧都下一个新的撤离令，每下一个就顶掉身体上
- *   正在跑的一切——包括 find_dressing 的第 1 步。撤离令顶掉撤离令，
- *   位移永远走不出第一步，伤口永远没人处理。**这不是逃跑，是原地打转。**
- * → 一、撤离前先问一句「撤离还走得成吗」：lib.flee.escapeStalled 读
- *      navGuard.interrupts 的窗口增量 / 累计值，以及 lastRelease 是不是
- *      nav_* / preempted / blocked 这类顶掉与驳回。走不成就**放弃撤离分支**。
- *   二、放弃撤离时改做真正能救命的事：有敷料就 bandage，有可撕布料就 make_bandage，
- *      什么都没有就 find_dressing。伤口是当下唯一在杀人的东西。
- *   三、这个决定带 STICKY_TREAT_MS（18 秒，硬下限 15 秒）的粘性窗口：
- *      窗口内 guard 绝不再下发撤离令，绝不把自己的处理令顶掉。
- *      只有「僵尸真的 meleeReachable（引擎的贴身判据，不是直线距离）
- *      且血量 ≤ 15」才重新抢回身体逃跑——那才是真的要被咬死了。
- *   四、窗口内重新下发处理令必须先确认身体是空的（没有意图、手上没活），
- *      且距上次下发至少 TREAT_RETRY_MS：4Hz 重启同一个技能，
- *      和当年「每帧下一个不同的逃跑令」是同一类错误，只会让技能一步都走不完。
+ * ── 第 11 代（本次改的）：体力被自己的指令钉死 ────────────────────────
+ * 现场：Jared Huey 血量 22.7% 稳定了将近半小时（右前臂的 bleedingTime 已经归零，
+ *       血自己止住了），endurance 却是 0.00，从 0.17 一路掉到 0 之后就再也没回来过，
+ *       连续 40 分钟一动不动地卡在城外空地上；最后一只游荡僵尸慢慢走过来，
+ *       从 10 米、8 米、6 米一路接近到 0.49 米，把四处伤口咬开，血从 22.7% 掉到 0.1%。
+ * 两条根因，都是「护栏自己在害人」：
+ *   一、**派活不看体力**。find_dressing / make_bandage / march 全都要走路，
+ *      每 4~20 秒重发一次，刚攒回来的一点体力立刻被下一次出发吃光。
+ *      endurance 归零之后走路极慢，于是每一趟都注定走不完，
+ *      下一趟又在 4 秒后开始——人就这样被自己的指令钉在原地 40 分钟。
+ *      → 新增耐力闸门：endurance < 0.15 且僵尸没贴身时，只允许「不花体力」的包扎，
+ *        其余分支（逃跑、找敷料、长途移动）一律返回空动作，让它站着回体力。
+ *        只有僵尸真的 meleeReachable（引擎的贴身判据）时才允许抢身体跑。
+ *   二、**粘性窗口不认「血已经停了」**。判据是 bleeding=true，
+ *      而 bleedingTime 归零、bodyHealth 平稳之后 bleeding 仍然是 true，
+ *      于是窗口永远续命、每 4 秒重发一次找布令，把 march / nav_goto 一路顶掉。
+ *      → 改成只认 bleedingTime > 0 的伤口（真的在掉血）；血停了就立刻清窗口让路。
+ *
+ * 一句话总结这一代：**没有体力的时候，最该做的事是站着不动**；
+ * 而「有伤口」不等于「在流血」，止住了就别再折腾。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -74,6 +77,12 @@ const STICKY_TREAT_MS = 18000;
 const TREAT_RETRY_MS = 4000;
 /** 只有血量掉到这个值以下、并且僵尸真的够得到，才允许抢回身体逃跑。 */
 const ESCAPE_OVERRIDE_HEALTH = 15;
+
+/**
+ * 耐力闸门：体力低于这个值就不再派任何要走路、要翻箱子的活。
+ * 这一代 endurance 被反复下达的移动令钉死在 0 长达 40 分钟，是直接死因。
+ */
+const MIN_ENDURANCE = 0.15;
 
 /**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
@@ -236,6 +245,20 @@ function bleedingWounds(view) {
   return wounds.filter((wound) => wound.bleeding && !wound.bandaged);
 }
 
+/**
+ * 这些伤口里，还有没有**真的在掉血**的。
+ * bleeding=true 只说明「这处伤会流」，bleedingTime 归零说明「已经自己止住了」——
+ * 这一代就是在这里判断错的：血停了半小时，护栏还以为人在流血，每 4 秒重发一次找布令。
+ */
+function bleedingNow(wounds) {
+  for (const wound of wounds) {
+    if (!wound || wound.bleeding !== true) continue;
+    const time = Number(wound.bleedingTime);
+    if (Number.isFinite(time) && time > 0) return true;
+  }
+  return false;
+}
+
 function hasIntent(raw) {
   const control = (raw && raw.control) || {};
   return Boolean(control.intent);
@@ -382,8 +405,11 @@ export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
   const bleeding = bleedingWounds(view);
+  const losing = bleedingNow(bleeding);
   const vitals = vitalsOf(view);
   const health = Number(vitals.health);
+  const endurance = Number(vitals.endurance);
+  const exhausted = Number.isFinite(endurance) && endurance < MIN_ENDURANCE;
   const rejected = recentlyRejected(raw);
   const rawTick = Number((raw || {}).tick);
   const clock = Number.isFinite(rawTick) ? rawTick : 0;
@@ -403,21 +429,38 @@ export function step(view, raw, mem) {
     };
   }
 
+  // 0.5) 耐力闸门（第 11 代）。
+  //      体力见底时，凡是「要走路、要翻箱子」的活都只会把最后一点体力吃光，
+  //      人会被自己的指令钉在原地（这一代钉了 40 分钟）。唯一不花力气的动作是包扎。
+  if (exhausted && !pinned && !melee) {
+    if (losing && dressingAvailable(view, raw) && !busy) {
+      return {
+        interrupt: false,
+        reason: "exhausted_bandage_only",
+        action: { name: "bandage", params: { emergency: true } }
+      };
+    }
+    // 血已经自己停住的时候，更没有任何理由动：站着把体力养回来。
+    return { interrupt: false, action: null, reason: "exhausted_rest" };
+  }
+
   // 撤离还走不走得成？走不成的撤离令不是逃跑，是原地打转。
   const stalled = stalledNow(raw);
   const lowHealth = Number.isFinite(health) && health <= CRITICAL_HEALTH;
 
-  // 撤离死锁：血量见底 + 伤口敞着流血 + 撤离连续失败 → 放弃撤离，先处理伤口。
-  if (!treatHoldActive(mem, clock) && lowHealth && bleeding.length > 0 && stalled.stalled) {
+  // 撤离死锁：血量见底 + 伤口**真的还在掉血** + 撤离连续失败 → 放弃撤离，先处理伤口。
+  if (!treatHoldActive(mem, clock) && lowHealth && losing && stalled.stalled) {
     grantTreatHold(mem, clock);
   }
 
   // ── 粘性处理窗口 ──────────────────────────────────────────
   // 窗口内 guard 绝不下发撤离令，也绝不把自己的处理令顶掉。
   if (treatHoldActive(mem, clock)) {
-    if (bleeding.length === 0) {
-      // 伤口已经处理干净（或不再流血）：窗口使命完成，回到正常秩序。
+    if (!losing) {
+      // 血已经自己止住了（bleedingTime 归零、bodyHealth 平稳）：窗口使命完成，立刻让路。
+      // 这一代就是这里没认出来，于是每 4 秒重发一次找布令，把长途移动一路顶掉。
       clearTreatHold(mem);
+      remember(mem, "dressingBleedSince", null);
     } else {
       // 手上的活还没干完就绝不下新令——包扎、撕衣服都在这条线上被顶掉过。
       if (!bodyFree) {
@@ -427,7 +470,6 @@ export function step(view, raw, mem) {
       if (retryAt !== null && clock > 0 && clock - retryAt < TREAT_RETRY_MS) {
         return { interrupt: false, action: null, reason: "treat_hold_cooldown" };
       }
-      const count = recall(mem, "treatHoldCount");
       const attempts = recall(mem, "dressingAttempts");
       const action = treatAction(view, raw, Number.isFinite(attempts) ? attempts : 0);
       remember(mem, "dressingAttempts", (Number.isFinite(attempts) ? attempts : 0) + 1);
@@ -480,8 +522,8 @@ export function step(view, raw, mem) {
 
   // 4) 流血 + 真的安全 + 一件敷料都没有 → 主动去找。
   //    这里过去是什么都不做，于是人一直流血流到死：没有敷料不是「无事可做」，
-  //    而是「该去弄敷料」。
-  if (bleeding.length > 0 && !dressed) {
+  //    而是「该去弄敷料」。只在**血真的在掉**的时候才值得为它跑一趟。
+  if (losing && !dressed) {
     const waited = dressingBleedFor(mem, clock);
     const cooled = !searching;
     if (!busy && cooled && (bodyFree || waited >= SEARCH_ESCALATE_MS)) {
@@ -552,5 +594,6 @@ export const CONSTANTS = {
   SEARCH_ESCALATE_MS: SEARCH_ESCALATE_MS,
   STICKY_TREAT_MS: STICKY_TREAT_MS,
   TREAT_RETRY_MS: TREAT_RETRY_MS,
-  ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH
+  ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
+  MIN_ENDURANCE: MIN_ENDURANCE
 };
