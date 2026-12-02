@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
+      "summary": "现场沿 y≈5800 往东走 300 多格，doors/containers 全程 0，观众无法从摘要分辨「这一带真没入口」和「有入口但我没走过去」。把门窗与容器清点合并成一次遍历（readOpenings），summaryText 追加「门 N 个(最近 Xm) 容器 K 个」；只读已有字段、不加 IO，遍历次数比…"
     },
     "reflex/guard.js": {
       "version": 23,

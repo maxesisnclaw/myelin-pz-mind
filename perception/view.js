@@ -24,7 +24,7 @@ const WEAPON_CATEGORY = /^weapon$/i;
 
 /**
  * 包扎用品的名字特征。medical.canBandage 是引擎给的权威字段，
- * 但现场的绷带常常只在内嵌结构里留一个名字（"绷带"、"创可贴"、"纱布"），
+ * 但现场的绷带常常只在内嵌结构里留一个名字（"绷带"、创可贴、纱布），
  * 只认 canBandage 会漏，于是背包里明明有东西、反射却当成一件都没有。
  */
 const DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|绷带|创可贴|纱布/i;
@@ -254,6 +254,64 @@ function readSectors(root) {
   return entries;
 }
 
+/**
+ * 门窗与容器的清点 —— 一次遍历出全部计数。
+ *
+ * ── 为什么摘要里非要写这一句 ─────────────────────────────────
+ * 现场实测：沿 y≈5800 往东走了 300 多格，doors 快照**全程是 0**，
+ * 人却一直在穿矮栏围起来的农田。门只有贴身 5 格才列出来，
+ * 而一次手动走 40~60 格，整段路上的门从采样间隙里漏干净了 ——
+ * 观众看不出「附近到底有没有入口」，只能每次下钻快照去数。
+ * 所以摘要直接写「门 0 个 容器 0 个」，有门时把最近那扇的距离也带上
+ * （门 2 个(最近 3m) 容器 1 个），一眼就能分辨「这一带真没门」和「有门但我没走过去」。
+ *
+ * 只读已经有字段、只遍历一次，仍是 5ms 预算里的几微秒活。
+ */
+function readOpenings(openings, boxes) {
+  let doorsOpen = 0;
+  let doorsClosed = 0;
+  let windows = 0;
+  let barricaded = 0;
+  let nearestDoor = Infinity;
+
+  for (const entry of openings) {
+    if (!entry) continue;
+    if (entry.barricaded === true) barricaded += 1;
+    if (entry.type === "window") {
+      windows += 1;
+      continue;
+    }
+    if (entry.open === true) doorsOpen += 1;
+    else doorsClosed += 1;
+    // 只有门算「入口距离」：窗能不能翻过去是另一回事，别拿它冒充门。
+    const distance = Number(entry.distance);
+    if (Number.isFinite(distance) && distance < nearestDoor) nearestDoor = distance;
+  }
+
+  let itemsInBoxes = 0;
+  let nearestBox = Infinity;
+  for (const box of boxes) {
+    if (!box) continue;
+    itemsInBoxes += Number(box.itemCount) || 0;
+    const distance = Number(box.distance);
+    if (Number.isFinite(distance) && distance < nearestBox) nearestBox = distance;
+  }
+
+  return {
+    doorsOpen: doorsOpen,
+    doorsClosed: doorsClosed,
+    doors: doorsOpen + doorsClosed,
+    windows: windows,
+    barricaded: barricaded,
+    nearestDoor: Number.isFinite(nearestDoor) ? lib.roundNumber(nearestDoor, 1) : null,
+    containers: {
+      count: boxes.length,
+      items: itemsInBoxes,
+      nearest: Number.isFinite(nearestBox) ? lib.roundNumber(nearestBox, 2) : null
+    }
+  };
+}
+
 /** 一件东西能当近战用时的平均伤害；不是武器就是 0。 */
 function meleeAverage(item) {
   if (!item) return 0;
@@ -452,6 +510,21 @@ function gearText(gear) {
 }
 
 /**
+ * 门口那一句：「门 0 个 容器 0 个」，有门时带上最近那扇的距离。
+ * 这一句就是「附近到底有没有入口」的答案，不必再下钻快照去数。
+ */
+function openingsText(openings) {
+  if (!openings) return "";
+  const doorPart = openings.doors > 0
+    ? `门 ${openings.doors} 个${openings.nearestDoor === null ? "" : `(最近 ${Math.round(openings.nearestDoor)}m)`}`
+    : "门 0 个";
+  const boxPart = `容器 ${openings.containers.count} 个`;
+  const pieces = [doorPart, boxPart];
+  if (openings.windows > 0) pieces.push(`窗 ${openings.windows} 扇`);
+  return pieces.join(" ");
+}
+
+/**
  * 伤口敞着的时候，把「手上到底有没有能包的东西」明说出来（没有就写没有）。
  * 连附近容器都撕不出布时写「撕不出布」——这一句就是第 6 代一直缺的那句话。
  */
@@ -476,7 +549,7 @@ export function project(raw) {
   const root = raw || {};
   const state = root.state || {};
   const control = root.control || {};
-  const openings = lib.asList((root.doors || {}).doors);
+  const openingsList = lib.asList((root.doors || {}).doors);
   const boxes = lib.asList((root.containers || {}).containers);
   const zombieList = lib.asList(state.nearestZombies);
   const injuries = lib.asList(state.injuries);
@@ -484,10 +557,11 @@ export function project(raw) {
   const unbandaged = wounds.filter((wound) => wound.bleeding && !wound.bandaged);
   const threats = readThreats(state, control);
   const helicopter = state.helicopter || {};
-  const nearestBox = boxes.reduce((best, box) => Math.min(best, Number(box.distance) || Infinity), Infinity);
   const items = lib.asList((root.inventory || {}).items);
   const barefoot = barefootOf(state);
   const feetWound = feetWoundOf(injuries);
+  // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数都在这里出。
+  const openings = readOpenings(openingsList, boxes);
 
   const vitals = {
     health: lib.roundNumber(state.bodyHealth),
@@ -539,17 +613,16 @@ export function project(raw) {
     weapon: state.equippedWeapon || null,
     threats: threats,
     pinned: pinnedBy(zombieList),
+    // 旧的四个字段保持原语义（downstream 还在读），新增 doors / nearestDoor 只做加法。
     openings: {
-      doorsOpen: openings.filter((entry) => entry.type !== "window" && entry.open === true).length,
-      doorsClosed: openings.filter((entry) => entry.type !== "window" && entry.open !== true).length,
-      windows: openings.filter((entry) => entry.type === "window").length,
-      barricaded: openings.filter((entry) => entry.barricaded === true).length
+      doorsOpen: openings.doorsOpen,
+      doorsClosed: openings.doorsClosed,
+      doors: openings.doors,
+      windows: openings.windows,
+      barricaded: openings.barricaded,
+      nearestDoor: openings.nearestDoor
     },
-    containers: {
-      count: boxes.length,
-      items: boxes.reduce((total, box) => total + (Number(box.itemCount) || 0), 0),
-      nearest: Number.isFinite(nearestBox) ? lib.roundNumber(nearestBox, 2) : null
-    },
+    containers: openings.containers,
     helicopter: { active: helicopter.active === true },
     control: {
       armed: control.armed === true,
@@ -574,10 +647,11 @@ export function project(raw) {
   const tags = needTags(vitals, needs);
   const needsText = tags === "" ? "" : ` ${tags}`;
   const feet = feetText(barefoot, feetWound);
+  const openingsPart = openingsText(openings);
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
-  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText}${feet} ${weaponText} ${closest} ${place}`;
+  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
   const summaryText = extras === "" ? base : `${base} ${extras}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }
