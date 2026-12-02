@@ -17,9 +17,9 @@
       "summary": "脚伤包上后绷带寿命从 2.52 掉到 1.8，如果无人过问掉到 0 伤口会重新敞开、感染继续吃健康。在安全反射里加入「绷带快失效且有敷料就立刻换」，优先级高于吃喝，并确保 currentActions 非空时绝不抢身体。"
     },
     "reflex/tactics.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "local fight or open the distance"
+      "summary": "第 2 代死于劣质武器对拼：weaponReady 只判 condition>0，勺子（伤害 0.1、射程 0.8）被当成可用武器，跳进 clear_pocket 后被两只僵尸 20 秒内从满血打到 3%。改为：只有单次伤害够或射程够、且耐久剩两成以上才算能打；没有真武器时 6 格内直接跑 16 格，逃跑方位按真实威…"
     },
     "reflex/motion.js": {
       "version": 2,
