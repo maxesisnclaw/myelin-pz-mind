@@ -12,9 +12,9 @@
       "summary": "guard 只能靠 inventory 里 medical.canBandage 判断有没有敷料，而现场绷带常常只在内嵌名字里体现；感知层统一投影 supply{dressing,cloth}，summaryText 同步说出「无敷料 / 只有可撕布料」，反射与技能共用同一份判据。"
     },
     "reflex/guard.js": {
-      "version": 12,
-      "revertCount": 1,
-      "summary": "粘性处理窗口每 4 秒无条件重发 find_dressing，把正在跑的长途移动一路顶掉；这片空地零容器，它注定失败，血已从 100% 流到 17%。先退掉这一代。"
+      "version": 13,
+      "revertCount": 2,
+      "summary": "回滚到上一代之后「粘性处理窗口每 4 秒重发 find_dressing」仍在，血从 100% 流到 6.5%，必须把这段窗口整个退掉，让找布技能能真正跑完。"
     },
     "reflex/tactics.js": {
       "version": 5,
