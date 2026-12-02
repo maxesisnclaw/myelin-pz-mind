@@ -87,9 +87,9 @@
       "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
     },
     "skills/fill_water.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "lib/menu.js 已提供扫描、打分、探针判断；技能里不该再复制一份探测逻辑。改为调用公共模块，只保留「找格子—站过去—动手—按正确判据回读」这层脚本逻辑。"
+      "summary": "lib/menu.js 的导出名统一加了 menu 前缀（扁平命名空间，不存在 lib.menu 子对象）。技能同步改成 lib.menuWorldTarget / lib.menuScan / lib.menuScore，并清掉已经失效的 sleepIfNone 参数。"
     },
     "lib/menu.js": {
       "version": 2,

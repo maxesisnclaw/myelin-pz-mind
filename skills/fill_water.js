@@ -5,10 +5,9 @@
  * 水槽、浴缸、水龙头在 PZ 里是「世界物体」，不在 containers 列表里，
  * 只能用 interact_invoke 带坐标的世界菜单去点。
  *
- * 这个技能不再自己写探测逻辑 —— 那五次错误的教训已经沉淀在 lib/menu.js：
- * 索引 1 起算、submenu 递归下钻、探针只读不点、按语义挑「灌满全部」。
- * 这里只负责三件脚本层面的事：
- *   1) 在周围找**有取水菜单**的格子（先探针，不动作）
+ * 探测逻辑全部在 lib/menu.js（扁平命名空间，导出名带 menu 前缀，如 lib.menuScan）。
+ * 这里只负责脚本层面的三件事：
+ *   1) 在周围找**有取水菜单**的格子（探针只读，不动作）
  *   2) nav_approach 站到设施旁边（设施占着格子，站不上去，只能贴边）
  *   3) 动手后按**正确判据**回读：灌水看容器水量，喝水看口渴
  *
@@ -23,8 +22,7 @@ export const SKILL_META = {
     radius: "搜索半径（格），默认 4",
     maxSquares: "最多探查多少格，默认 12",
     depth: "子菜单最多钻几层，默认 3",
-    probes: "每层最多试几个索引，默认 6",
-    sleepIfNone: "完全找不到水且很渴时，是否直接喝随身的水，默认 false"
+    probes: "每层最多试几个索引，默认 6"
   }
 };
 
@@ -95,11 +93,11 @@ export function* run(params, ctx) {
       break;
     }
 
-    const target = lib.menu.worldTarget(square.x, square.y, cz);
-    const entries = yield* lib.menu.scan(target, ctx, { depth: depth, probes: probes, maxItems: 60 });
+    const target = lib.menuWorldTarget(square.x, square.y, cz);
+    const entries = yield* lib.menuScan(target, ctx, { depth: depth, probes: probes, maxItems: 60 });
     if (entries.length === 0) continue;
 
-    const ranked = lib.menu.scoreEntries(entries, lib.menu.WATER_WANTS, lib.menu.WATER_REJECTS);
+    const ranked = lib.menuScore(entries, lib.menuWaterWants, lib.menuWaterRejects);
     const best = ranked[0];
     if (!best || best.score <= 0) continue;
 
