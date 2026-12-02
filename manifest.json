@@ -142,9 +142,9 @@
       "summary": "上一轮 skills/house_raid.js 因为模块顶层直接读 lib.loot.TIER_RANK 而门禁失败没落地；改成在函数内部取 lib.loot 的表（取不到用本地同一套医疗5/水4/工具3/食物2/容器1），并按现场教训实现「进屋—关门—室内搜刮—翻窗撤离」的完整链路，每步失败都继续下一步，随时可被…"
     },
     "skills/scavenge_run.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场 Larry 空手站在 2170,6101，doors 快照半径只有 5 格，里面唯一那扇门和那扇窗都被木板封死，技能试了 1 个候选就直接返回「都没能进去」，一步都没往外走。改成：候选为空或全试不通时，按扇区净空/建筑迹象挑一个方向 nav_goto（threatGuard:false、bleedGuard:f…"
+      "summary": "同源漏口：scavenge_run 的 gradeOf 也按「fluidOf>0 || holdsFluid」判饮料，会照旧把 poisonous 的漂白剂/染发剂搬回家。改为先排毒液（poisonous/tainted 且 amount>0 不判饮料，仍可由医疗词进医疗档），water 档内让真水排在空容器前。"
     },
     "skills/enter_and_loot.js": {
       "version": 1,

@@ -48,6 +48,16 @@
  * 立刻回读永远是 false。这条账在 loot_matching / sweep_area 里已经记过两次，
  * 这里照同一份判据：等 8 回合，还没落地就再催一次同一笔（重复下达等于续租，不会多搬一件），
  * 再等 4 回合；等也等了、催也催了还不在背包里，才算一次 miss，连续 3 次才收手。
+ *
+ * ── 这一版修的账：毒药被当成饮料 ─────────────────────────────
+ * 现场：扫街一趟报「水 3 件」，其中两件是漂白剂（Base.Bleach）和
+ * 染发剂（Base.HairDyeCommon），都标着 fluid.poisonous = true、amount = 1。
+ * 根因是「液体量 > 0 就算饮料」这个判据在好几个文件里各抄了一份，而这一份的 gradeOf
+ * 正是其中之一：屋内搜刮同样会把漂白剂当水搬回去。现在这里也不再自己下判断：
+ *   · 有毒 / 被污染的液体（poisonous / tainted）一律不判成饮料，
+ *     也不是食物（lib/value.js 的 energyOf 已经不给毒液算热量），
+ *     只有「消毒酒精」这类名字对上医疗词的才按医疗搬；
+ *   · 「能不能装水」这件事只认 lib.holdsFluid，空容器照样可能被拿，但它排在真水后面。
  */
 
 export const SKILL_META = {
@@ -57,7 +67,8 @@ export const SKILL_META = {
     "melee weapon > food > drink > bandage / gauze / tearable clothing. When the 5-tile door " +
     "snapshot has no unbarricaded door or climbable window, scout first: walk 8-10 tiles in the " +
     "most open direction, re-read the doors after every leg, and only give up after 4-5 legs. " +
-    "Aborts at once if any zombie targets the player or is within melee reach.",
+    "Aborts at once if any zombie targets the player or is within melee reach. Poisonous or " +
+    "tainted fluids (bleach, hair dye) are never taken as drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
     maxLegs: "how many 8-10 tile scouting legs to walk when nothing usable is nearby before giving up (default 5)",
@@ -177,6 +188,18 @@ function weaponOf() {
   return shared && typeof shared === "object" ? shared : null;
 }
 
+/**
+ * 有毒 / 被污染的液体（漂白剂、染发剂、脏水）：既不是饮料，也不是热量。
+ * 唯一定义在 lib/value.js 的 isToxicFluid；这里在调用时取，取不到用同规则的副本。
+ */
+function isToxicFluid(item) {
+  const value = lib.value;
+  if (value && typeof value.isToxicFluid === "function") return value.isToxicFluid(item);
+  const fluid = item && item.fluid;
+  if (!fluid) return false;
+  return fluid.poisonous === true || fluid.tainted === true;
+}
+
 /** 这件东西能不能撕成布条（口罩、眼镜不算，撕不出有用的东西）。 */
 function isTearable(item) {
   if (String((item && item.category) || "") !== "Clothing") return false;
@@ -189,18 +212,28 @@ function isTearable(item) {
  * 这一件属于哪一档；null 表示不值得专门搬一次。
  * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物），
  * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 水 > 工具 > 食物）。
+ *
+ * 毒液这一步是本版的重点：漂白剂 / 染发剂 amount > 0 但 poisonous = true，
+ * 绝不能顺着「液体量 > 0」判成饮料搬回家；只有名字对上医疗词（消毒酒精）的才走医疗档。
  */
 function gradeOf(item) {
   if (!item) return null;
   const weapon = weaponOf();
   const score = weapon && typeof weapon.meleeScore === "function" ? weapon.meleeScore(item) : 0;
   if (score > 0) return "weapon";
+
+  const toxic = isToxicFluid(item) && lib.fluidOf(item) > 0;
+  // 毒液没有热量（lib/value.js 的 energyOf 已经这么算），所以它进不了食物档。
   if (lib.energyOf(item) > 0) return lib.isSafeFood(item) ? "food" : null;
-  if (lib.fluidOf(item) > 0 || lib.holdsFluid(item)) return "water";
+
   const shared = lootOf();
   if (shared && typeof shared.isMedical === "function" && shared.isMedical(item)) return "medical";
   const text = String(item.fullType || "") + " " + String(item.name || "");
   if (MEDICAL_WORDS.test(text)) return "medical";
+
+  // 到这一步才轮得上饮料：毒液一律不算，空容器（能装水）照旧可能被拿。
+  if (!toxic && (lib.fluidOf(item) > 0 || lib.holdsFluid(item))) return "water";
+
   if (isTearable(item)) return "medical";
   return null;
 }
@@ -215,7 +248,10 @@ function subScore(grade, item) {
   }
   if (grade === "food") return Math.min(999999, lib.densityOf(item));
   if (grade === "water") {
-    return lib.fluidOf(item) * 400 + (lib.holdsFluid(item) ? 50 : 0) + 100 / weight;
+    // 真装着干净水的永远排在空容器前面；毒液根本进不了这一档。
+    const litres = isToxicFluid(item) ? 0 : lib.fluidOf(item);
+    if (litres > 0) return 3000 + litres * 400 + 100 / weight;
+    return 300 + 100 / weight;
   }
   const canBandage = item.medical && item.medical.canBandage === true;
   return (canBandage ? 4000 : 0) + 200 / weight; // 同一档里先拿能直接包伤口的、轻的
