@@ -40,6 +40,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "coroutine template: bandage every untreated wound"
+    },
+    "skills/arm_up.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "tactics 只在 equippedWeapon 可用时肯应战，而此前没有任何技能会把捡到的武器握在手上；补上「先武装自己」这一步。"
     }
   }
 }
