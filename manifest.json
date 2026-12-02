@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "第 20 代：一、Base.Bandage_LeftHand / _Blood 是缠在手上、equipped:true、bodyLocation base:bandage、weight 0 的绷带贴图，旧 isDressingItem 按名字把它们算成敷料 → carriedDressingCount=2 → gua…"
+      "summary": "第 21 代：现场真值 Foot_L/Foot_R scratched、woundInfected、bandaged:false、health:0，血 57%→42.6%，背包 11 件里只有四角裤/袜带/防汗带/皮带/绷带贴图/身份证/钥匙圈/猪排，bandage 原语回 untreatedForLackOfBan…"
     },
     "lib/travel.js": {
       "version": 1,
