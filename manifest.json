@@ -117,9 +117,9 @@
       "summary": "补齐同线续租的险情例外：guard 在「最近威胁 < 2.5 格」这一段给的是 interrupt:true，若这一帧拿到空动作就等于把身体按在原地，反而不如带着动作回去。因此 stressed 判据加入 nearestOf(raw) <= CLOSE_RANGE(2.5)，与 guard 的贴身线同口径；重发时仍走…"
     },
     "lib/weapon.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "tactics 判能不能接战、arm_up/scavenge 判值不值得捡、guard 判手里是不是等于空手，三处各有一套武器阈值，手上握着伤害 0.1 的开罐器时会出现「一个模块认为有武器、另一个认为空手」的撕裂。新增 lib/weapon.js 作为唯一判据：statsOf 同时认 item.weapon 子对象…"
+      "summary": "第 13 代实测：手持木桩（近战均伤 0.53、触及 0.85 米、5/5 满耐久），usableForCombat 靠「伤害或射程二选一」的射程支路放行，tactics 于是反复下发 clear_pocket，人站在原地被 4 只僵尸轮流咬，3 分钟 66%→0%，control.combat.targetId 恒…"
     },
     "lib/loot.js": {
       "version": 3,
