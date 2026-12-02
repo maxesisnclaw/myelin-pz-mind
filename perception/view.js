@@ -29,6 +29,15 @@ const WEAPON_CATEGORY = /^weapon$/i;
  */
 const DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|绷带|创可贴|纱布/i;
 
+/**
+ * 赤脚判据的两半：鞋槽是空的 / 鞋已经磨穿，以及脚上有磨出来的伤。
+ * 第 7 代全程 shoesCondition = null、Foot_L 与 Foot_R 都 scratched + woundInfected，
+ * Foot_R 疼痛 20.36、局部 health 0 —— 这不是被咬，是赤脚跑步磨烂的。
+ * 所以「赤脚」和「脚上有伤」必须分开报，反射才知道该不该把跑步改成慢走。
+ */
+const FOOT_PART_HINT = /^foot(_|$)/i;
+const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInfected", "infected"];
+
 function isNum(value) {
   return typeof value === "number" && isFinite(value);
 }
@@ -89,7 +98,9 @@ function readWounds(state) {
     part: injury.part,
     bleeding: injury.bleeding === true,
     bleedingTime: lib.roundNumber(injury.bleedingTime, 2),
+    scratched: injury.scratched === true,
     cut: injury.cut === true,
+    bitten: injury.bitten === true,
     deepWound: injury.deepWounded === true,
     deepWoundTime: lib.roundNumber(injury.deepWoundTime, 2),
     haveGlass: injury.haveGlass === true,
@@ -100,6 +111,31 @@ function readWounds(state) {
     fractured: injury.fractured === true,
     health: lib.roundNumber(injury.health)
   }));
+}
+
+/**
+ * 这人是不是赤脚。shoesCondition 为 null（或 undefined 之外的 0）就是没穿鞋 / 鞋已经磨穿。
+ * 字段整个缺失时不猜：宁可不动这条规则，也不要凭空把人降成慢走。
+ */
+function barefootOf(state) {
+  const condition = state.shoesCondition;
+  if (condition === null) return true;
+  if (condition === undefined) return false;
+  const value = Number(condition);
+  if (!Number.isFinite(value)) return false;
+  return value <= 0;
+}
+
+/** 双脚（Foot_L / Foot_R）上有没有磨、割、咬、烂的伤。 */
+function feetWoundOf(injuries) {
+  for (const injury of injuries) {
+    if (!injury) continue;
+    if (!FOOT_PART_HINT.test(String(injury.part || ""))) continue;
+    for (const flag of FOOT_WOUND_FLAGS) {
+      if (injury[flag] === true) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -424,6 +460,15 @@ function supplyText(supply) {
   return " 无敷料(撕不出布)";
 }
 
+/**
+ * 赤脚提示：观众看见这人在慢走时，得知道原因不是懒，是脚磨烂了。
+ * 赤脚没伤只报「赤脚」，有伤才点明「只能慢走」——这句话和 guard 的慢走规则是同一件事。
+ */
+function feetText(barefoot, feetWound) {
+  if (!barefoot) return "";
+  return feetWound ? " 赤脚磨伤(只能慢走)" : " 赤脚";
+}
+
 export function project(raw) {
   const root = raw || {};
   const state = root.state || {};
@@ -431,12 +476,15 @@ export function project(raw) {
   const openings = lib.asList((root.doors || {}).doors);
   const boxes = lib.asList((root.containers || {}).containers);
   const zombieList = lib.asList(state.nearestZombies);
+  const injuries = lib.asList(state.injuries);
   const wounds = readWounds(state);
   const unbandaged = wounds.filter((wound) => wound.bleeding && !wound.bandaged);
   const threats = readThreats(state, control);
   const helicopter = state.helicopter || {};
   const nearestBox = boxes.reduce((best, box) => Math.min(best, Number(box.distance) || Infinity), Infinity);
   const items = lib.asList((root.inventory || {}).items);
+  const barefoot = barefootOf(state);
+  const feetWound = feetWoundOf(injuries);
 
   const vitals = {
     health: lib.roundNumber(state.bodyHealth),
@@ -446,7 +494,10 @@ export function project(raw) {
     thirst: lib.roundNumber(state.thirst, 2),
     pain: lib.roundNumber(state.pain, 2),
     inventoryWeight: lib.roundNumber(state.inventoryWeight, 2),
-    maxWeight: lib.roundNumber(state.maxWeight, 2)
+    maxWeight: lib.roundNumber(state.maxWeight, 2),
+    // 两个布尔放这里：readNeeds 只对数字字段做比较，多两个布尔不会干扰饥渴判断。
+    barefoot: barefoot,
+    feetWound: feetWound
   };
   const needs = readNeeds(vitals);
 
@@ -459,6 +510,7 @@ export function project(raw) {
       roomName: state.roomName || null,
       buildingId: state.buildingId === undefined ? null : state.buildingId
     },
+    // vitals 只留数字和布尔：渲染层不会把对象拼成 [object Object]。
     vitals: {
       health: vitals.health,
       endurance: vitals.endurance,
@@ -467,7 +519,10 @@ export function project(raw) {
       thirst: vitals.thirst,
       pain: vitals.pain,
       inventoryWeight: vitals.inventoryWeight,
-      maxWeight: vitals.maxWeight
+      maxWeight: vitals.maxWeight,
+      // 赤脚 + 脚上有伤 → guard 把跑步强制成慢走（第 7 代死于赤脚跑烂脚）。
+      barefoot: vitals.barefoot,
+      feetWound: vitals.feetWound
     },
     // 放在 signals 顶层：vitals 只留数字，渲染层不会把对象拼成 [object Object]。
     needs: {
@@ -515,10 +570,11 @@ export function project(raw) {
     : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})${supplyText(signals.supply)}`;
   const tags = needTags(vitals, needs);
   const needsText = tags === "" ? "" : ` ${tags}`;
+  const feet = feetText(barefoot, feetWound);
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
-  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText} ${weaponText} ${closest} ${place}`;
+  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText}${feet} ${weaponText} ${closest} ${place}`;
   const summaryText = extras === "" ? base : `${base} ${extras}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }

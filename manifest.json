@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "第 6 代背包只有身份证和钥匙圈、半径 4 格零容器，找敷料与撕布条物理上不可能成功；signals.supply 需要 clothSource 数字字段（统一走 lib.dressing，取不到时本地兜底），让护栏一眼看出「这人根本撕不出布」。"
+      "summary": "第 7 代真正的死因是赤脚跑步把双脚磨烂（shoesCondition 一直 null，Foot_L/Foot_R 全程 scratched + woundInfected，Foot_R 疼痛 20.36、局部 health 0）。反射层需要一眼看出「赤脚」和「脚上有伤」，所以 signals.vitals 里补 b…"
     },
     "reflex/guard.js": {
       "version": 15,
