@@ -115,6 +115,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "第 4 代死亡的真因在 control.events：navigate/head 每次刚开始就被 nav_interrupted_threat 取消，nav_failed reason=blocked_by_zombies，2.8 格内有站立僵尸时导航层直接拒绝起步，navGuard.interrupts 累计 10…"
+    },
+    "lib/weapon.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "tactics 判能不能接战、arm_up/scavenge 判值不值得捡、guard 判手里是不是等于空手，三处各有一套武器阈值，手上握着伤害 0.1 的开罐器时会出现「一个模块认为有武器、另一个认为空手」的撕裂。新增 lib/weapon.js 作为唯一判据：statsOf 同时认 item.weapon 子对象…"
     }
   }
 }
