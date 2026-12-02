@@ -37,9 +37,9 @@
       "summary": "上一版在同一次改动里留了一个多余的标签块（missedCount: { ... }），语义虽然正确但可读性差、容易在后续维护中误读成立即跳出循环。改为顺序执行的普通分支，并补上 pulled 计数以便收尾如实报告「几次搬运没落地」。"
     },
     "skills/treat_wounds.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场：左脚被抓伤且已感染（woundInfected、疼痛 4.88），但技能只认 bleeding/deepWound/cut，抓伤被一律跳过并回报「没有需要处理的伤」。改为把抓伤、感染、骨折、带疼痛的未包扎伤口都纳入判定；缺绷带时如实报告并在附近容器找敷料/可撕布料，包扎后回读确认是否真的生效。"
+      "summary": "技能里两处要害：(1) needsCare 不认 woundInfected（只认 infected），双脚 woundInfected 被当成「不需要处理的伤」；(2) dressingCount 自己抄了一份只认 bandage/绷带/纱布 的正则，三块抹布被判成零敷料并报「身上没有绷带」，容器候选也是同一份窄判…"
     },
     "skills/arm_up.js": {
       "version": 3,
