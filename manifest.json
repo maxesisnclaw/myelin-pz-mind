@@ -22,9 +22,9 @@
       "summary": "nearestHostile 的最后一级回退仍在读 signals.threats.nearest，那是直线距离，会把隔墙僵尸当成贴身威胁，导致无谓逃跑令顶掉搜刮与搬运。改为：hostileNearest 只认 typeof number，其次用 lib.flee.nearestOf（同一套真实威胁判据），都取不到直…"
     },
     "reflex/motion.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "与 reflex/tactics.js 同一条保护：motion 在 nearest < 3.5 时每 250ms 发一次撤离令，是「walk 与 transfer 同 tick 双双 cancelled」preempt 签名的另一半来源。在 step() 所有会返回 action 的分支之前提前返回 { actio…"
+      "summary": "第 18 代：nearestHostile 用 Number(threats.hostileNearest) 把 null 变成 0，导致 nearest<3.5 恒真、每帧发 fleeAction；同时 lib.flee 取不到时的 nav_goto 兜底分支无条件下发，是 navigate/goto 每 200m…"
     },
     "reflex/idle.js": {
       "version": 4,

@@ -10,7 +10,7 @@
  * → 现在唯一来源是 lib.flee：同一份方向、同一个落点、同样关掉导航护栏，
  *   哪怕这一票和 guard 同时下发，也是续租同一个意图，不会互相打断。
  *
- * ── 第 17 代（本次加的）：动作落地保护 —— 一次搬运必须能跑完 ────────────
+ * ── 第 17 代：动作落地保护 —— 一次搬运必须能跑完 ────────────────────
  * 现场铁证：
  *   · state.recentActions 里 ISWalkToTimedAction 与 ISInventoryTransferAction
  *     在**同一个 tick**（143211）双双 cancelled —— 这就是 preempt 的签名；
@@ -26,10 +26,31 @@
  *     有 ISInventoryTransferAction / ISEquipWeaponAction 且 outcome 还不是 done/cancelled
  *     → { action: null, reason: "inventory_action_in_flight" }，本帧不下发任何动作。
  *   唯一例外：真实威胁 ≤ 2.5 格**且** state.bodyHealth ≤ 20 —— 那时逃命优先。
- *   判据直接从 raw 读字段，刻意不经过上面的距离判定：
- *   哪怕上层数值又算错一次，一次搬运也能跑完。
  *   带 12 秒卡死保护：同一条「在飞」的记录挂过 12 秒还没变，说明它自己卡死了，
  *   不能再为它把整个反射静音（否则一次卡死的搬运就能让人永远不逃）。
+ *
+ * ── 第 18 代（本次）：两个假警报，一条真事故 ────────────────────────
+ * 现场证据：三只僵尸全部 targetsPlayer:false / sameBuilding:false /
+ *   sameRoom:false / meleeReachable:false / visible:false（最近 10.69 米）；
+ *   lib.threats.hostileOf 返回空数组，lib.flee.nearestOf = Infinity，
+ *   lib.flee.shouldFlee = false，lib.flee.action 必然返回 null。
+ *   可 control.events 里 navigate/goto 仍然每 200ms 一条（seq 9333→9336），
+ *   而且落点「差 0.45 格穿门」—— nav_failed unreachable，blockedEdges 全是 door_blocked。
+ * 根因两条，都在这一个文件里：
+ *   一、nearestHostile 写的是 `const hostile = Number(threats.hostileNearest)`。
+ *      signals.threats.hostileNearest 在没有真实威胁时是 **null**，
+ *      而 Number(null) === 0 是有限数 —— 于是「附近没有威胁」被读成「僵尸在 0 米」，
+ *      `nearest < 3.5` 恒真，每帧都返回 fleeAction。
+ *      → 只有 typeof value === "number" && Number.isFinite(value) 时才采用；
+ *        否则回退 lib.flee.nearestOf(raw)；再否则回退 threats.nearest
+ *        （直线距离，只做最后兜底）。
+ *   二、lib.flee 在反射沙盒里取不到时，fleeAction 的兜底分支会**无条件**发出
+ *      nav_goto —— 这就是每 200ms 一条 navigate/goto 撞在关着的门上的直接来源。
+ *      → 兜底分支自己算最近的真实威胁（targetsPlayer === true / meleeReachable === true /
+ *        sameBuilding === true && sameRoom === true），一只都没有、或最近的那只超过
+ *        20 格时返回 null。闸门不能依赖 lib.flee，因为它可能根本取不到。
+ *   三、step() 拿到 fleeAction 的 null 时必须返回 { action: null, reason: "no_real_threat" }，
+ *      绝不把 null 当动作下发。
  */
 
 /**
@@ -50,19 +71,73 @@ const LANDING_GRACE_MS = 12000;
 const FRAME_MS = 250;
 
 /**
+ * 撤离闸门（第 18 代）：最近的真实威胁超过这么远就不需要逃。
+ * 20 格外的僵尸不会咬到人，逃跑令只会把身体从正在做的事上拽下来、
+ * 撞在关着的门上（现场：blockedEdges 全是 door_blocked）。
+ */
+const FLEE_TRIGGER = 20;
+
+/**
  * 「这条动作在飞多久了」的观测记忆。
  * 热加载会清空它，代价只是重新起算 12 秒，不会退化成永久静音。
  */
 const landingTrace = { sig: null, at: 0 };
 
+function listOf(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * 最近的真实威胁距离（格），一只都没有时 Infinity。
+ *
+ * 判据与 lib.threats.hostileOf 完全一致：追我 / 伸手够得到 / 同楼同屋。
+ * 隔墙的直线距离一律不算 —— 现场三只僵尸都在 10 米外且全部 visible:false，
+ * 把它们当威胁只会让人一直撞门。
+ */
+function realNearestHostile(raw) {
+  const state = (raw || {}).state || {};
+  let best = Infinity;
+  for (const zombie of listOf(state.nearestZombies)) {
+    if (!zombie) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    if (!hostile) continue;
+    const distance = Number(zombie.distance);
+    if (Number.isFinite(distance) && distance < best) best = distance;
+  }
+  return best;
+}
+
+/**
+ * 最近的威胁距离（格）。第 18 代改写。
+ *
+ * 老写法 `Number(threats.hostileNearest)` 有一个致命的漏洞：
+ * 没有真实威胁时 signals.threats.hostileNearest 是 **null**，
+ * 而 Number(null) === 0 是有限数 —— 「附近没有威胁」被读成「僵尸在 0 米」，
+ * `nearest < 3.5` 恒真，于是每 200ms 一条逃跑令。null 就是 null，不许变成 0。
+ *
+ * 取值顺序：
+ *   1. threats.hostileNearest —— 只接受真正的数字且有限（null / undefined / "" 一律跳过）；
+ *   2. lib.flee.nearestOf(raw) —— 唯一的真实威胁判据（取不到就跳过）；
+ *   3. threats.nearest —— 直线距离，隔墙也算，只做最后兜底。
+ */
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
-  const hostile = Number(threats.hostileNearest);
-  if (Number.isFinite(hostile)) return hostile;
+  const hostile = threats.hostileNearest;
+  if (typeof hostile === "number" && Number.isFinite(hostile)) return hostile;
+
   const shared = lib.flee;
-  if (shared && typeof shared.nearestOf === "function") return shared.nearestOf(raw);
-  const nearest = Number(threats.nearest);
-  return Number.isFinite(nearest) ? nearest : Infinity;
+  if (shared && typeof shared.nearestOf === "function") {
+    const nearestReal = shared.nearestOf(raw);
+    if (typeof nearestReal === "number" && Number.isFinite(nearestReal)) return nearestReal;
+    // lib.flee 说「一只真威胁都没有」：这就是权威答案，不要再用直线距离把它盖掉。
+    if (nearestReal === Infinity) return Infinity;
+  }
+
+  const nearest = threats.nearest;
+  if (typeof nearest === "number" && Number.isFinite(nearest)) return nearest;
+  return Infinity;
 }
 
 function activeIntent(raw) {
@@ -71,19 +146,38 @@ function activeIntent(raw) {
   return control.intent;
 }
 
-/** 撤离动作：唯一来源 lib.flee。 */
+/**
+ * 撤离动作：唯一来源 lib.flee。
+ *
+ * 返回 null 的意思是「这一帧根本不该逃」——调用方必须当作不许推身体处理，
+ * 绝不能自己补一个默认方向。第 18 代的现场就是兜底分支自己补了方向，
+ * 于是每 200ms 一条 nav_goto 撞在关着的门上（nav_failed unreachable）。
+ */
 function fleeAction(raw) {
   const shared = lib.flee;
-  if (shared && typeof shared.action === "function") return shared.action(raw);
+  if (shared && typeof shared.action === "function") {
+    const fromShared = shared.action(raw);
+    if (fromShared) return fromShared;
+    // lib.flee 的闸门说不该逃 —— 照它说的办，不在这里另算一份。
+    return null;
+  }
+
+  // ── 兜底分支：lib.flee 在反射沙盒里取不到 ──
+  // 闸门必须先过：没有真实威胁、或最近的还在 FLEE_TRIGGER 格外，一律不发任何 nav 动作。
+  const nearest = realNearestHostile(raw);
+  if (!Number.isFinite(nearest) || nearest > FLEE_TRIGGER) return null;
+
+  if (typeof lib.awayFrom !== "function" || typeof lib.unitVector !== "function") return null;
   const state = (raw || {}).state || {};
-  const zombies = Array.isArray(state.nearestZombies) ? state.nearestZombies : [];
+  const zombies = listOf(state.nearestZombies);
   const dir = lib.awayFrom({ x: Number(state.x) || 0, y: Number(state.y) || 0 }, zombies, "N");
-  const text = { N: "北", NE: "东北", E: "东", SE: "东南", S: "南", SW: "西南", W: "西", NW: "西北" };
+  const unit = lib.unitVector(dir);
+  if (!unit) return null;
   return {
     name: "nav_goto",
     params: {
-      x: Math.round((Number(state.x) || 0) + (lib.unitVector(dir).x * 20)),
-      y: Math.round((Number(state.y) || 0) + (lib.unitVector(dir).y * 20)),
+      x: Math.round((Number(state.x) || 0) + (unit.x * 20)),
+      y: Math.round((Number(state.y) || 0) + (unit.y * 20)),
       z: Number(state.z) || 0,
       run: true,
       allowHop: true,
@@ -227,25 +321,6 @@ function landingBusy(raw) {
   return true;
 }
 
-/**
- * 真实威胁的最近距离（格），一只都没有时 Infinity。
- * 直接从 raw 算，不经过上面的距离判定 —— 这条保护要能扛住上层数值再出错一次。
- */
-function realNearestHostile(raw) {
-  const state = (raw || {}).state || {};
-  let best = Infinity;
-  for (const zombie of lib.asList(state.nearestZombies)) {
-    if (!zombie) continue;
-    const hostile = zombie.targetsPlayer === true
-      || zombie.meleeReachable === true
-      || (zombie.sameBuilding === true && zombie.sameRoom === true);
-    if (!hostile) continue;
-    const distance = Number(zombie.distance);
-    if (Number.isFinite(distance) && distance < best) best = distance;
-  }
-  return best;
-}
-
 function bodyHealthOf(raw) {
   const state = (raw || {}).state || {};
   const body = Number(state.bodyHealth);
@@ -282,8 +357,12 @@ export function step(view, raw, mem) {
   if (intent && nearest > 2.5) return { action: null, reason: "yield_to_intent" };
 
   if (nearest < 3.5) {
+    const action = fleeAction(raw);
+    // 闸门说「没有真威胁」时 action 是 null —— 那这一帧就什么都不发。
+    // 绝不把 null 当动作下发：那是每 200ms 一条 nav_goto 撞门的直接来源。
+    if (!action) return { action: null, reason: "no_real_threat" };
     return {
-      action: fleeAction(raw),
+      action: action,
       reason: "threat_on_the_way"
     };
   }
@@ -294,5 +373,6 @@ export function step(view, raw, mem) {
 export const CONSTANTS = {
   ESCAPE_RANGE: ESCAPE_RANGE,
   ESCAPE_HEALTH: ESCAPE_HEALTH,
-  LANDING_GRACE_MS: LANDING_GRACE_MS
+  LANDING_GRACE_MS: LANDING_GRACE_MS,
+  FLEE_TRIGGER: FLEE_TRIGGER
 };
