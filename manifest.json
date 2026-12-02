@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "第 11 代的死亡链是「光脚全速跑 → 脚磨烂 → 只能慢走 → 被僵尸追上」。现场 state.shoesCondition 是 null（压根没鞋），Foot_L / Foot_R 双双 scratched，状态被标成「赤脚磨伤(只能慢走)」，而所有撤离动作都带 run:true。「现在是不是光脚」「光脚的脚现在…"
+      "summary": "第 20 代：一、Base.Bandage_LeftHand / _Blood 是缠在手上、equipped:true、bodyLocation base:bandage、weight 0 的绷带贴图，旧 isDressingItem 按名字把它们算成敷料 → carriedDressingCount=2 → gua…"
     },
     "lib/travel.js": {
       "version": 1,
