@@ -21,7 +21,7 @@
  * 挡死（solid / wall 且净空 < 2）的扇区直接排除；背离方位只在分数不低于最优 0.5 时才采用；
  * 全被排除时退回背离方位的字面方向 —— 宁可在开阔地逆行一小段，也不主动跑进别人的扇区。
  *
- * ── 第 7 代（本次改的两笔）──────────────────────────────────────
+ * ── 第 7 代 ──────────────────────────────────────────────────
  * 一、逃命半径从 6 收到 4。街边长期有 5-10 米游荡僵尸的城区里，「6 米内有僵尸就逃」
  *    让身体 4Hz 一直在逃跑、把正在跑的搜刮航点反复顶掉，两趟扫街一件东西没拿到；
  *    而真正贴身的接管线是 guard 的 2.5 米。4~6 米只是「留意」，不是「收队」。
@@ -30,7 +30,7 @@
  *    2.5 米之内同时开火就是互相取消；现在三处下发的是字面同一个意图，桥按续租处理。
  *    方位轮换（跑不过去就换下一个安全方位）也随之下放到 lib.flee，唯一一份。
  *
- * ── 第 16 代（本次改的两笔）：null 被当成 0，人凭空被推着走 ────────────
+ * ── 第 16 代：null 被当成 0，人凭空被推着走 ────────────────────
  * 现场：三只僵尸全部 targetsPlayer:false / sameBuilding:false / meleeReachable:false，
  *       最近 18.12 米。按 lib.threats.hostileOf 一只真实威胁都没有，
  *       signals.threats.hostileNearest 是 **null**（不是 0，也不是缺字段）。
@@ -39,14 +39,13 @@
  *       step 每帧返回 fleeAction(raw)，control.intent 的 seq 从 4025 一路涨到 4138，
  *       身体被一条根本不存在的威胁推着走。
  * → 一、nearestHostile 只认真正的 number（typeof === "number"），
- *      null / undefined / 字符串一律当「没有这个数」，然后依次退回
- *      lib.flee.nearestOf(raw)（唯一判据）与 threats.nearest；
+ *      null / undefined / 字符串一律当「没有这个数」；
  *      取不到任何数值时返回 Infinity —— 缺数据绝不能当成「贴脸」。
  *   二、step 里拿到 lib.flee 的 null 动作时，返回 { action: null, reason: "no_real_threat" }，
  *      绝不下发任何动作。lib.flee.action 现在自带闸门（没有真威胁 / 最近的还在 20 格外
  *      就返回 null），这里是它的第一道消费者，必须能安全接住。
  *
- * ── 第 17 代（本次加的）：动作落地保护 —— 一次搬运必须能跑完 ────────────
+ * ── 第 17 代：动作落地保护 —— 一次搬运必须能跑完 ────────────────
  * 现场铁证：
  *   · state.recentActions 里 ISWalkToTimedAction 与 ISInventoryTransferAction
  *     在**同一个 tick**（143211）双双 cancelled —— 这就是 preempt 的签名；
@@ -66,6 +65,20 @@
  *   哪怕上层距离判定又算错一次，一次搬运也能跑完。
  *   带 12 秒卡死保护：同一条「在飞」的记录挂过 12 秒还没变，说明它自己卡死了，
  *   不能再为它把整个反射静音（否则一次卡死的搬运就能让人永远不逃）。
+ *
+ * ── 第 18 代（本次改的一笔）：直线距离永远不许当威胁 ──────────────
+ * 第 16 代已经把 Number(null) === 0 那笔债还了（realNumber 只认 typeof number），
+ * 但 nearestHostile 的**最后一级回退**还留着 signals.threats.nearest。
+ * 那个字段是**直线距离**：隔着一堵墙、隔着同一栋楼的一层楼板，都会算出「3 米」。
+ * 于是「没有真实威胁」又能绕过 typeof 闸门，从后门塞回来一个数，
+ * 人又被一条穿墙的威胁推着走 —— 和第 16 代一模一样的病，只是换了入口。
+ * → 去掉这一级回退。取值顺序只剩两级：
+ *     threats.hostileNearest（只认 typeof number）
+ *     → lib.flee.nearestOf(raw)（同一套真实威胁判据，signals 缺字段时的兜底）
+ *     → Infinity。
+ *   Infinity 的含义就是「不逃」，这是「一只真实威胁都没有」唯一的答案。
+ *   standingNearby 同样只认 typeof number，取不到就回退 0（那里 0 的语义是「近处没人」，
+ *   与距离判据相反，所以它的缺省值本来就是 0，保持不动）。
  */
 
 const WEAPON = { minDamage: 0.9, minRange: 0.95, minConditionRatio: 0.2 };
@@ -149,31 +162,38 @@ function realNumber(value) {
 }
 
 /**
- * 真实威胁的最近距离。
- * 顺序：signals.threats.hostileNearest（只认 number）→ lib.flee.nearestOf（唯一判据）
- *      → signals.threats.nearest（只认 number）→ Infinity。
+ * 真实威胁的最近距离（格）。
+ * 顺序：signals.threats.hostileNearest（只认 number）→ lib.flee.nearestOf（同一套真实判据）。
+ * 两级都取不到就是 Infinity。
+ *
+ * 第 18 代删掉的那一级：signals.threats.nearest 是**直线距离**，隔墙的僵尸也算数，
+ * 它会把「没有威胁」从后门塞回一个假数值，等于把第 16 代的病又请回来。
  * 一只真实威胁都没有时返回 Infinity，缺数据也是 Infinity：
- * 宁可不逃，也绝不凭空造一个 0 米出来。
+ * 宁可不逃，也绝不凭空造一个距离出来。
  */
 function nearestHostile(view, raw) {
   const threats = threatsOf(view);
-  const hostile = realNumber(threats.hostileNearest);
-  if (hostile !== null) return hostile;
 
+  // 一、唯一权威字段，且必须真的是 number（null 不是 0）。
+  const v = threats.hostileNearest;
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+
+  // 二、signals 缺字段时的兜底：lib.flee 用的是同一套真实威胁判据，不是直线距离。
   const shared = lib.flee;
   if (shared && typeof shared.nearestOf === "function") {
     const nearest = realNumber(shared.nearestOf(raw));
     if (nearest !== null) return nearest;
   }
 
-  const fallback = realNumber(threats.nearest);
-  return fallback === null ? Infinity : fallback;
+  // 三、刻意不读 threats.nearest：那是直线距离，穿墙的僵尸也会被当成威胁。
+  return Infinity;
 }
 
 function standingNearby(view) {
   const threats = threatsOf(view);
-  const hostile = realNumber(threats.hostileWithin3);
-  if (hostile !== null) return hostile;
+  // 同样只认 typeof number：null 不是「近处有 0 只」，是「这个数没给」。
+  const within3 = threats.hostileWithin3;
+  if (typeof within3 === "number" && Number.isFinite(within3)) return within3;
   return realNumber(threats.standingNearby) || 0;
 }
 
