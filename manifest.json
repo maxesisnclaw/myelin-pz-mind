@@ -7,9 +7,9 @@
       "summary": "pure geometry: distance, compass, retreat direction, weight ratio"
     },
     "perception/view.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "摘要漏掉了口渴 0.08 这类致命数值；现在疲劳>=0.7、口渴<=0.15、饥饿<=0.25 时以「疲劳 0.84」式短标签进入 summaryText，并在 signals.vitals.needs 里给出 thirsty/hungry/tired 三个布尔给反射和技能直接用，其余字段保持不变。"
+      "summary": "signals.vitals 里塞了 needs 对象导致现场渲染出 [object Object]；同时 thirst/hunger 阈值方向写反（低值被当成渴/饿），与 guard.js 的 thirst>=0.6 / hunger>=0.6 语义冲突。将 needs 移到 signals 顶层，vitals 恢…"
     },
     "reflex/guard.js": {
       "version": 3,

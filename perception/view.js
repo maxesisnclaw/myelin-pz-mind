@@ -1,7 +1,11 @@
 /** Raw state in, one readable frame out: the only shape reflexes, skills and L2 have to agree on. */
 
-/** Safety floors: below/above these the body is already paying for it, so the summary must say so. */
-const NEED_LIMITS = { thirst: 0.15, hunger: 0.25, fatigue: 0.7 };
+/**
+ * Need thresholds. 这个游戏里 thirst / hunger / fatigue 都是「数值越大越糟」：
+ * guard.js 判渴用 thirst >= 0.6、判饿用 hunger >= 0.6，低数值代表水分和饱腹充足。
+ * 所以这里一律是「超过上限才算需要」，方向不能反过来。
+ */
+const NEED_LIMITS = { thirst: 0.5, hunger: 0.5, fatigue: 0.7 };
 
 function isNum(value) {
   return typeof value === "number" && isFinite(value);
@@ -45,8 +49,8 @@ function readThreats(state, control) {
 /** Booleans read off the already projected vitals, so the summary and the flags can never disagree. */
 function readNeeds(vitals) {
   return {
-    thirsty: isNum(vitals.thirst) && vitals.thirst <= NEED_LIMITS.thirst,
-    hungry: isNum(vitals.hunger) && vitals.hunger <= NEED_LIMITS.hunger,
+    thirsty: isNum(vitals.thirst) && vitals.thirst >= NEED_LIMITS.thirst,
+    hungry: isNum(vitals.hunger) && vitals.hunger >= NEED_LIMITS.hunger,
     tired: isNum(vitals.fatigue) && vitals.fatigue >= NEED_LIMITS.fatigue
   };
 }
@@ -102,8 +106,13 @@ export function project(raw) {
       thirst: vitals.thirst,
       pain: vitals.pain,
       inventoryWeight: vitals.inventoryWeight,
-      maxWeight: vitals.maxWeight,
-      needs: needs
+      maxWeight: vitals.maxWeight
+    },
+    // 放在 signals 顶层：vitals 只留数字，渲染层不会把对象拼成 [object Object]。
+    needs: {
+      thirsty: needs.thirsty,
+      hungry: needs.hungry,
+      tired: needs.tired
     },
     wounds: wounds,
     bleedingCount: unbandaged.length,
