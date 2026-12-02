@@ -19,6 +19,13 @@ const LANDMARK_LIMIT = 5;
 const FOOD_CATEGORY = /^(food|drink)$/i;
 const WEAPON_CATEGORY = /^weapon$/i;
 
+/**
+ * 包扎用品的名字特征。medical.canBandage 是引擎给的权威字段，
+ * 但现场的绷带常常只在内嵌结构里留一个名字（"绷带"、"创可贴"、"纱布"），
+ * 只认 canBandage 会漏，于是背包里明明有东西、反射却当成一件都没有。
+ */
+const DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|绷带|创可贴|纱布/i;
+
 function isNum(value) {
   return typeof value === "number" && isFinite(value);
 }
@@ -43,7 +50,7 @@ function textOf(value) {
 }
 
 /**
- * 真实威胁判据。优先用 lib/threats（唯一的家），取不到时用同规则的本地副本，
+ * 真实威胁判据。优先用 lib.threats（唯一的家），取不到时用同规则的本地副本，
  * 避免加载顺序把整个感知层拖垮。
  */
 function hostileOf(zombies) {
@@ -295,6 +302,41 @@ function readGear(items, equippedWeapon) {
   };
 }
 
+/** 这件东西能不能立刻当敷料用（引擎说能包，或者名字就是绷带/创可贴/纱布）。 */
+function isDressingItem(item) {
+  if (!item) return false;
+  const medical = item.medical;
+  if (medical && medical.canBandage === true) return true;
+  const type = String(item.fullType || "");
+  const name = String(item.name || "");
+  return DRESSING_HINT.test(type) || DRESSING_HINT.test(name);
+}
+
+/** 能撕成布条的衣物：包扎的次优选择，技能拿到手还要先「撕」一下。 */
+function isRippableCloth(item) {
+  if (!item) return false;
+  return item.rippable === true;
+}
+
+/**
+ * 包扎用品的清点。只数「现在能不能用」：dressing 是能直接包的件数，
+ * cloth 是要先撕的衣服件数。两件都是 0，才叫真的没有敷料 ——
+ * 现场的判断就是从这里分岔的：有就包扎，没有就去找，而不是站着流血。
+ */
+function readSupply(items) {
+  let dressing = 0;
+  let cloth = 0;
+  for (const item of items) {
+    if (!item) continue;
+    if (isDressingItem(item)) {
+      dressing += 1;
+      continue;
+    }
+    if (isRippableCloth(item)) cloth += 1;
+  }
+  return { dressing: dressing, cloth: cloth };
+}
+
 /** 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。 */
 function routeText(sectors) {
   if (sectors.length === 0) return "";
@@ -331,6 +373,14 @@ function gearText(gear) {
   parts.push(`食 ${gear.foodCount}`);
   parts.push(`水 ${gear.drinkCount}`);
   return parts.join(" ");
+}
+
+/** 伤口敞着的时候，把「手上到底有没有能包的东西」明说出来（没有就写没有）。 */
+function supplyText(supply) {
+  if (!supply) return "";
+  if (supply.dressing > 0) return " 有敷料";
+  if (supply.cloth > 0) return " 只有可撕布料";
+  return " 无敷料";
 }
 
 export function project(raw) {
@@ -410,14 +460,18 @@ export function project(raw) {
     // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
     landmarks: readLandmarks(root),
     sectors: readSectors(root),
-    gear: readGear(items, state.equippedWeapon || null)
+    gear: readGear(items, state.equippedWeapon || null),
+    // 敷料清点是 guard 分岔的唯一依据：有就包，没有就去找，绝不能因为「没有」而什么都不做。
+    supply: readSupply(items)
   };
 
   const weapon = signals.weapon;
   const weaponText = weapon ? `${weapon.name} ${weapon.condition}/${weapon.conditionMax}` : "空手";
   const place = signals.identity.outside ? "室外" : `室内 ${signals.identity.roomName || ""}`.trim();
   const closest = threats.nearest === null ? "附近无威胁" : `最近僵尸 ${threats.nearest}m`;
-  const blood = unbandaged.length === 0 ? "" : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})`;
+  const blood = unbandaged.length === 0
+    ? ""
+    : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})${supplyText(signals.supply)}`;
   const tags = needTags(vitals, needs);
   const needsText = tags === "" ? "" : ` ${tags}`;
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]

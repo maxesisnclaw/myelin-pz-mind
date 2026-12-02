@@ -7,9 +7,9 @@
       "summary": "逃跑方位以前用向量平均：两只僵尸贴在东侧 0.5m 时平均向量指西，而西面 3 格就是矮栏，于是每帧往栅栏里挪一点、被反复抓住。加入按扇区投票的多数方位（awayVotes，越近权重越大）和扇区净空查询（clearDistanceOf / openestSector），让上层可以在被墙角顶住时改挑净空最大的扇区。旧 …"
     },
     "perception/view.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "signals 里原来没有 landmarks / sectors / gear 三块信息，反射和技能无从判断「哪个方向能走」与「背包里还有没有武器和吃喝」。新增三个只读投影（地标按 distance 升序取前 5、扇区只留 dir/clearDist/blockedBy/zombies/nearestZombie …"
+      "summary": "guard 只能靠 inventory 里 medical.canBandage 判断有没有敷料，而现场绷带常常只在内嵌名字里体现；感知层统一投影 supply{dressing,cloth}，summaryText 同步说出「无敷料 / 只有可撕布料」，反射与技能共用同一份判据。"
     },
     "reflex/guard.js": {
       "version": 7,
