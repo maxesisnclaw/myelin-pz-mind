@@ -42,9 +42,9 @@
       "summary": "coroutine template: bandage every untreated wound"
     },
     "skills/arm_up.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "上一版挑中最强的开罐器却因动作租约没释放而握不上，退回勺子并报了个假结果；补上重试、背包内优先与以真实手牌校验收尾。"
+      "summary": "现场实证：架子上有威力 0.75 的哑铃，技能把它拿进包却没握上，最后握着 0.32 的开罐器仍回报「手上有了开罐器」。根因是用单次快照判定装备结果（装备是异步的，4Hz 快照还没轮到），且重试里调用 release_body 会主动交出身体。改为每次重新下发+回读，收尾诚实区分结果。"
     },
     "lib/value.js": {
       "version": 1,
