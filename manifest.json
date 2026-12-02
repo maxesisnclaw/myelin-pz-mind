@@ -22,9 +22,9 @@
       "summary": "tactics 的 4 格逃跑线同样每 250ms 下发撤离令，会和 guard 一起把引擎自发的 zombie_at_arm / critical_melee_escape 顶成 cancelled（第 7 代斧头在手 60 分钟击杀 0 的签名）。新增独立近战闸门 meleeGate，排在落地保护之前：curre…"
     },
     "reflex/motion.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "第 7 代死因铁证：满耐久单手斧在手上 60 分钟，击杀 0 只。每次僵尸贴到 0.46~0.91 米、引擎已经自己开始挥砍（currentActions 出现 zombie_at_arm / critical_melee_escape）时，motion 因为 nearest < 3.5 每 250ms 下发一次撤离…"
+      "summary": "motion 第 18 代的近战保护只扫 currentActions：挥砍是半秒级短动作，4Hz 采样里常常只来得及挂在 recentActions 上，于是照样每 250ms 发撤离令把 zombie_at_arm / critical_melee_escape 顶掉。现扩到 currentActions 或 r…"
     },
     "reflex/idle.js": {
       "version": 5,
