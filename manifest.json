@@ -182,9 +182,9 @@
       "summary": "现场：沿一条线往东走 300 多格，doors/containers/landmarks 快照全程 count=0，只有 sectors 每帧给出八向的 indoorOutdoorToggleDist / doorDist / windowDist。indoorOutdoorToggleDist 是「走到这一格会从室…"
     },
     "skills/trek.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场两趟 trek 都在 (3255,5700) 一带收工报「被墙挡住」，而同一帧 sectors 里 E/S/W 三向 clearDist=20 全空、只有七向 1 格 solid；手动 nav_head 带 allowHop:true 就能跨矮栅栏走出去。四件事一起改：① 所有 nav_head 带 allowH…"
+      "summary": "在 trek 开头加赤脚自检：只要 barefoot === true 或 shoesCondition === null 且目标直线距离超过 60 格，就整趟拒绝，ctx.done 里如实报「赤脚，不走这种长途（目标 K 格）」并说清赤脚长途 → 磨穿 → 感染 → 无布可包 → 掉血到死的链条，同时提示袜子不算鞋…"
     },
     "skills/wall_follow.js": {
       "version": 2,
