@@ -82,9 +82,9 @@
       "summary": "现场救命链路：左脚抓伤感染、脚部健康从 91 掉到 58，而包里没有任何绷带，bandage 明确报缺敷料、抹布无效。实证出可复用的三步：拿可撕衣物（rippable）→ 用菜单「撕开衣服」(ISInventoryPaneContextMenu.OnNewCraft) 撕成碎布条(canBandage) → 再调 b…"
     },
     "skills/swap_bandage.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
+      "summary": "三处修复：1) spentBandages() 只挑 fullType 含 \"Blood\" 的绷带，现场脚上那条普通 Base.Bandage_LeftFoot 被漏掉，改为 equipped===true 且 clothing.bodyLocation 含 bandage 即候选，再用 bandageLife<=0…"
     },
     "skills/fill_water.js": {
       "version": 8,
