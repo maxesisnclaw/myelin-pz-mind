@@ -12,9 +12,9 @@
       "summary": "view 自带的 barefootOf(state) 是第三份赤脚判据（null=赤脚、undefined=不赤脚），本世代实测 shoesCondition=24 且 state.barefoot 键不存在，虽当前结论碰巧正确但与其他模块口径不同源。改为优先委托 lib.barefootNow({state}) 并…"
     },
     "reflex/guard.js": {
-      "version": 32,
+      "version": 33,
       "revertCount": 3,
-      "summary": "Bridge 0.7.6 起出生默认穿好标准衣裤鞋袜（实测 shoesCondition=24/24、Base.Shoes_Random equipped），「开局必赤脚、先找鞋」的旧前提不成立。把赤脚判据收敛到唯一一处 barefootNow()：鞋槽有值且 > 0 即视为有鞋，赤脚整条链路（找鞋待办、慢走降速、2…"
+      "summary": "guard 的 supplyOf 里留着第二套供给判据（fluid.amount > 0 就算「有水」），完全不看 poisonous/tainted，背包里一瓶漂白剂就被算成有水并派 eat_drink；food 那一侧也没查 dangerousUncooked。改成统一复用 lib/value 的 isEdibl…"
     },
     "reflex/tactics.js": {
       "version": 9,

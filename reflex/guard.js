@@ -17,6 +17,22 @@
  *      缺数据不许凭空把人降成慢走（第 18 / 23 代吃过这条的反面）。
  * 判据只有一处：barefootNow()。所有赤脚相关的分岔都只读它，谁都不许自己再判第二次。
  *
+ * ── 本版修的账：背包里「有水」只许有一个口径（第 34 代）────────────────
+ * 现场：扫街一趟报「水 3 件」，其中两件是漂白剂（Base.Bleach）和染发剂
+ * （Base.HairDyeCommon），两件都标着 fluid.poisonous = true。lib/value.js 早就把
+ * 毒液判死了（isToxicFluid），但**本文件里还留着第二套判据**：supplyOf 里一句
+ * `Number(fluid.amount) > 0` 就算「有水」，毒液、脏水一概不看。后果是渴了照样派
+ * eat_drink，技能上桌一清点才发现能喝的 0 件 —— 白跑一趟，最坏是把漂白剂当水喝。
+ *
+ * 现在本文件不再自己判「能不能吃 / 能不能喝」，口径只有一份，在 lib/value.js：
+ *   · 能吃 = lib.isEdibleFood  —— 有 food 字段且安全（生肉、腐烂、发焦、有毒一律不算）；
+ *   · 能喝 = lib.isDrinkItem   —— 没有 food 字段、装着实实在在能喝的液体（毒液、空瓶不算）；
+ *   · equipped === true 的东西仍然排除（穿在身上的衣物不可能拿来吃喝）；
+ *   · lib 里取不到函数时才退回**本地兜底**，而兜底也必须带毒液判断
+ *     （localToxicFluid）—— 兜底少一条，就等于又埋了同一颗雷。
+ * 顺带把 supplyOf 改成真正按需：只有饥渴数值真的过线那一帧才清点背包，
+ * 平时这一帧连一次库存遍历都不做（原本是无条件调用的）。
+ *
  * ── 底线清单（每条都是现场真出过事的）──────────────────────────────
  *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee（扁平导出：lib.action）。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
@@ -26,6 +42,7 @@
  *     搜索根本没在跑时，这一条绝不许触发——第 7 代就是被它每 4Hz 抢走身体的。
  *  6) 血量见底时，「离僵尸远点」高于一切——前提是撤离真的走得成。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
+ *     「有供应」只认 lib/value 的 isEdibleFood / isDrinkItem —— 见上面那一节。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
  *  9) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
  * 10) 伤口已经不流血了，就别再拿「处理伤口」占着身体。
@@ -91,6 +108,8 @@
  *     换成一条真正拉开距离的 nav_goto；包扎 / 撕布 / 赶路各走自己的闸门，绝不误伤。
  * 30) 第 33 代起：**赤脚不再是一条「待办」，而是一条「故障恢复」**。
  *     鞋在脚上（shoesCondition > 0）时，找鞋这件事在 guard 里等于不存在。
+ * 31) **供给判据只有一份**（第 34 代）：能不能吃 / 能不能喝一律问 lib/value，
+ *     本文件不许再写 `fluid.amount > 0` 这种「液体 = 水」的默认值。
  *
  * ── 鞋子完好时（默认情形）guard 做什么、不做什么 ────────────────────
  *   做：跑药、包扎、吃喝、搜刮、撤离、近战保护、落地保护、搜刮让位，一条都不少。
@@ -138,7 +157,7 @@
  *         → 新增 loot_yield_to_escape：真实威胁 ≤ 10 格且在逼近 → 当场掉头。
  * 第 32 代：**「没绷带」这句话说错了 —— 背包里三块抹布本来就当得了绷带**。
  *         → itemIsDressing 名字兜底补上抹布 / 洗碗布 / 擦碗布 / 破布。
- * 第 33 代（本次，前提更正）：**Bridge 0.7.6 起出生自带衣裤鞋袜**，
+ * 第 33 代：**Bridge 0.7.6 起出生自带衣裤鞋袜**，
  *         实测 shoesCondition = 24/24、鞋 equipped、两脚无伤。
  *         旧代码把「赤脚」判得比谁都积极：字段读不到就按赤脚走，
  *         于是鞋明明在脚上，也照旧被降速、被压 20 格、被排一条 find_shoes 待办。
@@ -147,6 +166,13 @@
  *           ② 缺数据一律按「有鞋」处理，绝不凭空降速；
  *           ③ find_shoes 与 lib/barefoot 保留，但只服务「鞋磨穿 / 脱落」这一种局面；
  *           ④ 第 3–32 代的每一条保命硬闸门、出血链、搜刮让位一个字都没动。
+ * 第 34 代（本次）：**「水 3 件」里两件是漂白剂和染发剂**。
+ *         毒液判据早在 lib/value.js 修好了，可本文件的 supplyOf 还留着第二套：
+ *         `fluid.amount > 0` 就算有水 → 渴了派 eat_drink → 技能上桌发现 0 件能喝。
+ *         → ① 能吃 / 能喝一律问 lib.isEdibleFood / lib.isDrinkItem，本文件不再自判；
+ *           ② 本地兜底保留，但必须带毒液判断（localToxicFluid）；
+ *           ③ equipped === true 的仍排除；
+ *           ④ supplyOf 改成按需调用：饥渴数值没过线的帧一次库存遍历都不做。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -159,6 +185,12 @@ const CRITICAL_HEALTH = 40;
 const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
+
+/**
+ * 饥渴过了这条线才考虑吃喝（第 7 条）。
+ * 同一根线也决定「这一帧要不要清点背包」：没过线就一次遍历都不做。
+ */
+const VITALS_TRIGGER = 0.6;
 
 /**
  * 逃生线（第 24 代）：真实威胁进到这个距离内，即便赤脚也不许被降成慢走。
@@ -1593,18 +1625,89 @@ function noteHealth(mem, clock, health) {
   remember(mem, "healthPrev", health);
 }
 
+/* ── 供给判据（第 34 代：唯一口径在 lib/value.js）────────────────── */
+
+/**
+ * 毒液的本地兜底判据。**语义必须与 lib/value.isToxicFluid 一模一样** ——
+ * 兜底少一条，就等于把同一颗雷又埋回去（漂白剂 / 染发剂 fluid.poisonous = true）。
+ * 只在 lib 里取不到函数时才会被走到。
+ */
+function localToxicFluid(item) {
+  const fluid = item && item.fluid;
+  if (!fluid) return false;
+  return fluid.poisonous === true || fluid.tainted === true;
+}
+
+/**
+ * 能吃的本地兜底：与 lib/value.isEdibleFood 同口径 ——
+ * 必须有 food 字段；生肉（dangerousUncooked）、腐烂、烧焦、有毒、污染一律不算。
+ * 注意 dangerousUncooked 这一档与 cooked 无关：lib 就是这么判的，兜底不许自己发明第三种。
+ */
+function localEdibleFood(item) {
+  const food = item && item.food;
+  if (!food) return false;
+  if (food.dangerousUncooked === true) return false;
+  if (food.rotten === true || food.burnt === true) return false;
+  if (food.poison === true || food.tainted === true) return false;
+  return true;
+}
+
+/** 能喝的本地兜底：与 lib/value.isDrinkItem 同口径 —— 没 food 字段、有量、且不是毒液。 */
+function localDrinkItem(item) {
+  if (!item) return false;
+  if (item.food) return false;
+  const fluid = item.fluid;
+  if (!fluid) return false;
+  if (!(Number(fluid.amount) > 0)) return false;
+  // 这一行就是「水 3 件里两瓶是漂白剂」的病根：兜底也必须查毒液。
+  return !localToxicFluid(item);
+}
+
+/**
+ * 这件东西现在能不能吃。唯一口径是 lib/value.isEdibleFood（第 34 代）。
+ * equipped === true 的东西一律排除：穿在身上的衣物不可能拿来吃。
+ */
+function itemEdibleNow(item) {
+  if (!item) return false;
+  if (item.equipped === true) return false;
+  if (typeof lib.isEdibleFood === "function") return lib.isEdibleFood(item) === true;
+  return localEdibleFood(item);
+}
+
+/**
+ * 这件东西现在能不能喝。唯一口径是 lib/value.isDrinkItem（第 34 代）：
+ * 牛奶这类没有 food 字段的液体走这条；毒液、空瓶都不算。
+ * equipped === true 的东西一律排除。
+ */
+function itemDrinkNow(item) {
+  if (!item) return false;
+  if (item.equipped === true) return false;
+  if (typeof lib.isDrinkItem === "function") return lib.isDrinkItem(item) === true;
+  return localDrinkItem(item);
+}
+
+/**
+ * 背包里到底有没有「真能吃的 / 真能喝的 / 真能当敷料的」。
+ *
+ * **按需调用**：只有饥渴数值真的过了 VITALS_TRIGGER 那一帧才值得清点一次
+ * （见 stepInner 第 7 条）。平时这一帧连一次库存遍历都不做 —— 4Hz 的预算很紧。
+ *
+ * 判据本身不在这个函数里：能吃 / 能喝一律问 lib/value，本文件不再自攒一份。
+ * 第 34 代的现场就是两套口径并存：lib 判毒液，这里判 amount > 0，于是漂白剂算成了水。
+ */
 function supplyOf(raw) {
   const items = listOf(((raw || {}).inventory || {}).items);
   let food = false;
   let drink = false;
   let dressing = false;
   for (const item of items) {
+    if (!item) continue;
     if (item.equipped === true) continue;
-    const foodData = item.food;
-    if (foodData && foodData.rotten !== true && foodData.burnt !== true) food = true;
-    const fluid = item.fluid;
-    if (fluid && Number(fluid.amount) > 0) drink = true;
-    if (itemIsDressing(item)) dressing = true;
+    if (!food && itemEdibleNow(item)) food = true;
+    if (!drink && itemDrinkNow(item)) drink = true;
+    if (!dressing && itemIsDressing(item)) dressing = true;
+    // 三样都齐了就不必再往下扫：一趟背包最多也就二三十件。
+    if (food && drink && dressing) break;
   }
   return { food: food, drink: drink, dressing: dressing };
 }
@@ -2299,7 +2402,6 @@ function stepInner(view, raw, mem) {
     return finish(fleeResult(raw, rejected, "low_health_escape"));
   }
 
-  const supply = supplyOf(raw);
   const searchAt = recall(mem, "dressingSearchAt");
 
   // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
@@ -2384,8 +2486,13 @@ function stepInner(view, raw, mem) {
       : { interrupt: false, action: null, reason: note };
   }
 
-  const parched = Number.isFinite(thirst) && thirst >= 0.6 && supply.drink;
-  const starving = Number.isFinite(hunger) && hunger >= 0.6 && supply.food;
+  // 供给清点是懒的（第 34 代）：饥渴都没过线，这一帧一次库存遍历都不做。
+  const thirstHigh = Number.isFinite(thirst) && thirst >= VITALS_TRIGGER;
+  const hungerHigh = Number.isFinite(hunger) && hunger >= VITALS_TRIGGER;
+  const supply = (thirstHigh || hungerHigh) ? supplyOf(raw) : null;
+  // 能不能喝只看 lib.isDrinkItem：毒液（漂白剂 / 染发剂）与空瓶都不算「有水」。
+  const parched = thirstHigh && supply !== null && supply.drink === true;
+  const starving = hungerHigh && supply !== null && supply.food === true;
 
   if (parched || starving) {
     return finish({
@@ -2437,6 +2544,7 @@ export const CONSTANTS = {
   ABORT_RANGE: ABORT_RANGE,
   CRITICAL_HEALTH: CRITICAL_HEALTH,
   PANIC_HEALTH: PANIC_HEALTH,
+  VITALS_TRIGGER: VITALS_TRIGGER,
   REJECT_WINDOW_MS: REJECT_WINDOW_MS,
   RETRY_MIN_MS: RETRY_MIN_MS,
   SEARCH_ESCALATE_MS: SEARCH_ESCALATE_MS,
