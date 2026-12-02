@@ -92,9 +92,9 @@
       "summary": "lib/menu.js 已提供扫描、打分、探针判断；技能里不该再复制一份探测逻辑。改为调用公共模块，只保留「找格子—站过去—动手—按正确判据回读」这层脚本逻辑。"
     },
     "lib/menu.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "为了喝水连续踩了五个坑，其中四个都是「怎么读菜单」的通用问题（索引从 1 起、0 号恒空、submenu 要下钻、探针只读不点）。把这段经验抽成公共模块，避免以后睡觉做饭再重犯一遍。"
+      "summary": "崩在 lib.menu.worldTarget：软仓的 lib 是扁平命名空间，不存在按文件分组的子对象，导出名统一加 menu 前缀。顺带修 numOr：原来写 Number(x)===undefined 恒为假，导致 maxDepth 变 NaN、子菜单永不下钻，会让找水静默失败。"
     }
   }
 }
