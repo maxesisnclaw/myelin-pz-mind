@@ -83,6 +83,18 @@
  *     一帧都没派过包扎。现在抹布 / 洗碗布 / 擦碗布 / 破布（DishCloth / DishTowel）算「现成敷料」，
  *     闸门直接派 bandage —— 不用绕去 make_bandage（那是给真要撕的衣服用的）。
  *     已经用光的（drainable.usesLeft ≤ 0）不算，空抹布包不住伤口。
+ * 29) **搜刮让位给撤离（第 16 代，本次死因）** —— lootYieldStep：
+ *     ① 最近真实威胁 **≤ 10 格**（LOOT_YIELD_RANGE）、且**最近两帧距离差为负**（真的在逼近）、
+ *        而且身体此刻跑的确实是**搜刮 / 找鞋 / 找敷料类技能**
+ *        （sweep_area / find_shoes / house_raid / enter_and_loot / loot_matching /
+ *          scavenge_run / grid_survey / find_dressing）时，
+ *        **一律 interrupt:true**，换成一条真正拉开距离的 nav_goto
+ *        （threatGuard:false、bleedGuard:false、run:true）；
+ *     ② 这道闸门排在**近战保护之后**、**落地保护 / 赤脚找鞋闸门 / nav_in_flight 让路之前**：
+ *        翻箱子永远不许压过撤离，正在挥的那一刀仍由 meleeGate 保护；
+ *     ③ 身体没在跑搜刮类技能时**一次都不许触发** —— 包扎、换绷带、赶路各走自己的闸门，
+ *        绝不因为这条把救命动作掐掉（第 26 代的教训）；
+ *     ④ 打断冷却照旧（同一条 reason 3000ms 一次），避免 4Hz 把身体抽成风箱。
  *
  * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
  *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
@@ -93,7 +105,8 @@
  *         吃喝、换绷带、感染伤口处理。
  *   禁止：14 格内没有任何真威胁时还带 run:true；一次下发超过 20 格的
  *         nav_head / nav_goto / nav_approach / trek；4Hz 连派找鞋；
- *         为了找鞋顶掉正在跑的 nav / trek / 挥砍。
+ *         为了找鞋顶掉正在跑的 nav / trek / 挥砍；
+ *         **僵尸已经在 10 米内并且还在逼近时，继续一个一个点地翻箱子 / 找鞋 / 找敷料**。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -156,6 +169,22 @@
  *         → itemIsDressing 的名字兜底补上抹布 / 洗碗布 / 擦碗布 / 破布 / DishCloth / DishTowel；
  *           用光的（usesLeft ≤ 0）不算敷料；
  *           有这种布就直接派 bandage，不必再绕 make_bandage。
+ * 第 16 代（本次补记）：**身体一直在走，只是走的方向不是拉开**。
+ *         遥测最后 60 秒：18:00 僵尸 20.6m → 18:07 7.9m → 18:13 3.99m → 18:14 1.87m →
+ *         18:15 0.73m 开始被咬，18:16 血 46%、三处流血（Hand_L / Hand_R / Torso_Upper）、pain 86；
+ *         全程身体跑的都是 sweep_area 这种翻箱技能，那一趟报「走了 10 个点、看到 36 件、
+ *         6 个点走不过去、3 次搬运没落地、0 件拿到」，而可走方向一直是 20 格无遮挡。
+ *         也就是说：不是走不动，是**没人喊它别翻了**。
+ *         根因：翻箱技能自己的 safeDist 只跳过航点，ABORT_DIST 只有 3 米，太晚；
+ *         而 guard 这边 0.4「赤脚找鞋」与 0.5「nav 在飞就让路」两条让路条款又都排在前面，
+ *         于是僵尸从 20 米一路逼近到半米，一次都没转成拉开距离。
+ *         → ① 新增 loot_yield_to_escape 闸门：真实威胁 ≤ 10 格、两帧距离差为负、
+ *              且身体正在跑搜刮 / 找鞋 / 找敷料类技能 → 当场 interrupt:true，
+ *              换成 nav_goto（threatGuard:false / bleedGuard:false / run:true）；
+ *           ② 这道闸门排在赤脚找鞋闸门与 nav_in_flight 让路之前，
+ *              近战保护、落地保护、包扎豁免一条都没动；
+ *           ③ skills/sweep_area.js 自己也在每次选货 / 每次移动前回读距离，
+ *              10 米内整趟收队（不再是只跳过这个航点）。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -175,6 +204,18 @@ const REJECT_WINDOW_MS = 2500;
  * 磨脚远不如被咬致命；血掉到 25 以下才放开跑已经太晚（第 13 代就是那样死的）。
  */
 const ESCAPE_RUN_RANGE = 14;
+
+/**
+ * 搜刮让位线（第 16 代）：真实威胁进到这个距离、而且真的在逼近时，
+ * 手上任何「翻箱子 / 找鞋 / 找敷料」的活都必须当场放下，先拉开距离。
+ *
+ * 为什么是 10 而不是原来的 3 / 4：
+ *   第 16 代的遥测里，僵尸从 20.6m 一路吊到 0.73m 用了 15 分钟，中间每一个瞬间
+ *   离「贴脸」都还很远 —— 3 米、4 米这两条线永远踩不到，于是身体一直在一格一格地翻箱子，
+ *   直到开始被咬。10 米是「这一带真的有人朝我来」还能掉头的最后一段距离：
+ *   以人跑的步速，从 10 米拉开到 20 米大约几秒，而翻一趟箱子要走十几个点。
+ */
+const LOOT_YIELD_RANGE = 10;
 
 /**
  * 打断的四道新闸门（第 26 代）。
@@ -315,6 +356,15 @@ const TRAVEL_SKILL_HINT = /trek|wall_follow|march|scavenge_run|sweep_area|grid_s
 const SHOE_SKILL_HINT = /find_shoes|findshoes|shoe_hunt|shoes_hunt|find_footwear/i;
 
 /**
+ * 「搜刮 / 找鞋 / 找敷料类技能」的名字特征（第 16 代，本次新增）。
+ * 只认这些**可以不慌不忙做**的活：翻箱子、扫街、找鞋、找敷料。
+ * 刻意不含 bandage / make_bandage / treat ——
+ * 包扎与撕布是救命动作，第 26 代给过它们豁免，这一条绝不能把它们也一起掐掉。
+ */
+const LOOT_YIELD_SKILL_HINT =
+  /sweep_area|find_shoes|findshoes|shoe_hunt|shoes_hunt|find_footwear|house_raid|enter_and_loot|loot_matching|scavenge_run|grid_survey|find_dressing/i;
+
+/**
  * 「救命动作」的名字特征（第 26 代）。
  * intent.kind 含 bandage、或 state.currentActions 里有包扎 / 撕布类动作，
  * 这一帧就进入 treat_priority_hold：除贴身 1.5 格且 targetsPlayer 外绝不许打断。
@@ -325,6 +375,8 @@ const TREAT_ACTION_HINT = /bandage|RipClothing|ISRip|rip_?cloth|make_bandage|tea
 /**
  * 「因为僵尸靠近才想跑」的理由（第 26 代）：只有这两条受距离 / 逼近两道闸门约束。
  * 其余撤离理由各有自己的硬闸门，不在这里受审。
+ * 第 16 代的 loot_yield_to_escape 自己在下发前就已判过「≤ 10 格且两帧距离差为负」，
+ * 所以不在这一组里 —— 它只吃打断冷却。
  */
 const ZOMBIE_PROXIMITY_REASON = /zombie_closing|dressing_search_abort/i;
 
@@ -372,7 +424,8 @@ const fallbackMemory = {
   dressingIdleCloth: null,
   dressingIdleDressing: null,
   putridBandageAt: null,
-  intrAt: null
+  intrAt: null,
+  lootYieldAt: null
 };
 
 /**
@@ -690,6 +743,10 @@ function interruptCooling(mem, clock, key) {
  *   3) 「僵尸靠近型」的理由 → 必须 < 2.5 格、且最近两帧距离差为负，否则 zombie_near_no_interrupt；
  *   4) 同一条 reason 3000ms 内不重复打断；
  *   5) 放行，并记下这一刻。
+ *
+ * 第 16 代的 loot_yield_to_escape（搜刮让位给撤离）不在第 3 组：
+ * 它在下发前就已经判过「≤ 10 格、且两帧距离差为负」，
+ * 所以这里只按第 4 条吃打断冷却，绝不被 zombie_near_no_interrupt 反向压掉。
  */
 function guardInterrupts(result, ctx) {
   if (!result || typeof result !== "object") return result;
@@ -825,6 +882,92 @@ function travelSkillRunning(raw) {
     if (TRAVEL_SKILL_HINT.test(actionLabel(entry))) return true;
   }
   return false;
+}
+
+/* ── 搜刮让位给撤离（第 16 代）────────────────────────────────── */
+
+/**
+ * 身体此刻手上 / 意图里关于「搜刮类技能」的文字（intent 两层 + currentActions）。
+ * 与 treatActionText 同一个扫法，只扫一层，4Hz 也便宜。
+ */
+function lootActionText(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  let text = "";
+  if (intent && typeof intent === "object") {
+    const params = intent.params || {};
+    const inner = (params.params && typeof params.params === "object") ? params.params : {};
+    text += " " + String(intent.kind || "") + " " + String(intent.stance || "")
+      + " " + String(params.skill || "") + " " + String(params.name || "")
+      + " " + String(inner.skill || "") + " " + String(inner.name || "");
+  }
+  const state = (raw || {}).state || {};
+  for (const entry of listOf(state.currentActions)) {
+    text += " " + actionLabel(entry);
+  }
+  return text;
+}
+
+/**
+ * 身体正在跑的搜刮 / 找鞋 / 找敷料类技能名字；没有就返回 null。
+ * 返回名字是为了写进 reason，日志里一眼能看出「这一帧打断的是哪一趟活」。
+ */
+function lootSkillRunning(raw) {
+  const hit = LOOT_YIELD_SKILL_HINT.exec(lootActionText(raw));
+  if (!hit) return null;
+  return String(hit[0] || "loot_skill").toLowerCase();
+}
+
+/**
+ * 搜刮让位时用的撤离动作：优先 lib.flee 那一份（三处下发同一个意图＝续租）；
+ * 它说「这一帧不该逃」时（同线续租）就自己沿背离方向算一条落点 ——
+ * 这一帧绝不能留在原地继续翻箱子，也绝不能下发空动作把人按在原地。
+ * 两种结果都带 threatGuard:false / bleedGuard:false / run:true。
+ */
+function yieldFleeAction(raw) {
+  const fromFlee = fleeAction(raw);
+  if (fromFlee) return fromFlee;
+
+  const state = (raw || {}).state || {};
+  const here = { x: Number(state.x) || 0, y: Number(state.y) || 0 };
+  const zombies = listOf(state.nearestZombies);
+  const dir = typeof lib.awayFrom === "function" ? lib.awayFrom(here, zombies, "N") : "N";
+  const unit = typeof lib.unitVector === "function" ? lib.unitVector(dir) : { x: 1, y: 0 };
+  const ux = Number(unit && unit.x);
+  const uy = Number(unit && unit.y);
+  return fleeNavTo({
+    x: Math.round(here.x + (Number.isFinite(ux) ? ux : 1) * 20),
+    y: Math.round(here.y + (Number.isFinite(uy) ? uy : 0) * 20),
+    z: Number.isFinite(Number(state.z)) ? Number(state.z) : 0,
+    run: true
+  });
+}
+
+/**
+ * 搜刮让位给撤离（第 16 代）。返回 null 表示这一帧不归它管。
+ *
+ * 三个条件同时成立才动手：
+ *   ① 最近真实威胁 ≤ LOOT_YIELD_RANGE（10 格）；
+ *   ② 最近两帧距离差为负 —— 真的在逼近，不是站在那儿没动；
+ *   ③ 身体此刻跑的确实是搜刮 / 找鞋 / 找敷料类技能（LOOT_YIELD_SKILL_HINT）
+ *      —— 包扎、撕布、赶路、挥砍各走自己的闸门，这一条一次都不许碰它们。
+ *
+ * 命中就 interrupt:true，换成一条拉开距离的 nav_goto
+ * （threatGuard:false、bleedGuard:false、run:true —— 第 4 / 24 代定下的撤离口径）。
+ */
+function lootYieldStep(raw, mem, clock, nearest, closing) {
+  if (!(Number.isFinite(nearest) && nearest <= LOOT_YIELD_RANGE)) return null;
+  if (closing !== true) return null;
+  const skill = lootSkillRunning(raw);
+  if (skill === null) return null;
+
+  remember(mem, "lootYieldAt", clock);
+  return {
+    interrupt: true,
+    action: yieldFleeAction(raw),
+    reason: "loot_yield_to_escape(" + skill
+      + ",dist=" + (Math.round(nearest * 10) / 10) + ")"
+  };
 }
 
 /**
@@ -2099,6 +2242,19 @@ function stepInner(view, raw, mem) {
     return { interrupt: false, action: null, reason: "melee_action_in_flight" };
   }
 
+  // ── 0.15) 搜刮让位给撤离（第 16 代，本次新增）────────────────────
+  // 遥测铁证：僵尸 18:00 在 20.6m，一路吊到 18:15 的 0.73m 才开始咬；全程身体跑的都是
+  // sweep_area 这种翻箱技能（那一趟「走了 10 个点、看到 36 件、0 件拿到」），
+  // 而可走方向一直是 20 格无遮挡 —— 不是走不动，是没人喊它别翻了。
+  // 所以：最近真实威胁 ≤ 10 格、且最近两帧距离差为负（真的在逼近），
+  //   只要身体跑的是搜刮 / 找鞋 / 找敷料类技能，就当场 interrupt:true，
+  //   换成一条拉开距离的 nav_goto（threatGuard:false / bleedGuard:false / run:true）。
+  // 位置：在近战保护之后，**在**落地保护 / 赤脚找鞋闸门 / nav_in_flight 让路之前 ——
+  //   翻箱子永远不许压过撤离；正在挥的那一刀仍由 meleeGate 独占，
+  //   包扎 / 撕布类动作不在这条技能的名单里，第 26 代的豁免一个字没动。
+  const lootYield = lootYieldStep(raw, mem, clock, nearest, closing);
+  if (lootYield) return finish(lootYield);
+
   // 0.2) 手上正有一条「搬东西 / 握武器」在落地：除了濒死贴身逃生，任何分支都不许 interrupt。
   if (bodyActionLanding(mem, clock, raw)) {
     return { interrupt: false, action: null, reason: "body_action_landing" };
@@ -2345,6 +2501,7 @@ export const CONSTANTS = {
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
   ESCAPE_RUN_RANGE: ESCAPE_RUN_RANGE,
+  LOOT_YIELD_RANGE: LOOT_YIELD_RANGE,
   ZOMBIE_CLOSING_RANGE: ZOMBIE_CLOSING_RANGE,
   ZOMBIE_NEAR_RANGE: ZOMBIE_NEAR_RANGE,
   POINT_BLANK_RANGE: POINT_BLANK_RANGE,

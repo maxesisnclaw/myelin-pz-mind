@@ -12,9 +12,9 @@
       "summary": "感知层的 DRESSING_HINT 与 lib 口径对齐（补 dishcloth / dishtowel / washcloth / 抹布 / 洗碗布 / 擦碗布 / 破布），用光的 drainable.usesLeft<=0 不算敷料；摘要里「有敷料」带上件数，并新增「感染未包 N 处(...)」，让不流血但感染…"
     },
     "reflex/guard.js": {
-      "version": 30,
+      "version": 31,
       "revertCount": 3,
-      "summary": "guard 的本地敷料兜底正则与 lib 口径对齐：补上 dishcloth / dishtowel / 抹布 / 洗碗布 / 擦碗布 / 破布，并排除 drainable.usesLeft<=0 的用光布料；putridGate 的 hasCloth 也认附近容器里的现成敷料。这样双脚 woundInfected、…"
+      "summary": "第 16 代死因：僵尸 20.6m → 7.9m → 3.99m → 1.87m → 0.73m 全程逼近，身体却一直跑 sweep_area，一次没转成拉开距离，最后血 46%、三处流血。新增 loot_yield_to_escape 闸门：最近真实威胁 ≤ 10 格且最近两帧距离差为负（真的在逼近）、且身体正在跑…"
     },
     "reflex/tactics.js": {
       "version": 9,
