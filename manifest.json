@@ -147,9 +147,9 @@
       "summary": "出屋那一段（leaveBuilding）和进屋那一段判据不一致：exitWindows/exitDoors 自己筛门窗，不看 locked、也不走 lib/doors 的分类，于是锁着没钥匙的门照样被 nav_approach + door_toggle(open) 硬试，收尾只能说「被堵在屋里出不去」，分不清是门锁…"
     },
     "skills/enter_and_loot.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
+      "summary": "旧的 openDoor 是「open 不行就 unlock 再 open」，完全不问身上有没有对得上的钥匙 —— 正是 building 16 四条 cancelled 的 ISLockDoor 的来源；pickDoor 也自己挑门、自己造一扇 locked:false 的假门。现在挑入口整体交给 lib/doors…"
     },
     "lib/dressing.js": {
       "version": 14,
