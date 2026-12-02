@@ -202,9 +202,9 @@
       "summary": "第 34 代口径统一：全仓唯一赤脚判据收敛到 lib/barefoot.barefootNow()（鞋槽有限数字 >0 即有鞋、≤0 磨穿；数字不成立时才看 state.barefoot===true；null/undefined/非数字一律按有鞋）。历史 shoesMissing「null=赤脚」写法在实测 sho…"
     },
     "skills/break_in.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "按实测菜单重写破窗路径：①窗候选只取 type===\"window\" 且 barricaded!==true（barricaded:true 的窗 climb_window 直接回 window_barricaded，连砸窗菜单都没有）；②走到窗前用 expectFn=PROBE_NEVER_MATCH 先探 pat…"
+      "summary": "break_in 仍留着自己写的 skipReason：只看 locked === true，完全不问身上有没有对得上的钥匙，也自己拼中文判词，和 lib/doors 各说各话（building 18 现状：两扇窗能翻、三扇门 locked 且没钥匙）。候选表改成整体交给 lib/doors.pickEntries，…"
     },
     "skills/take_curtain.js": {
       "version": 1,
