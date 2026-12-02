@@ -12,9 +12,9 @@
       "summary": "感知层的 DRESSING_HINT 与 lib 口径对齐（补 dishcloth / dishtowel / washcloth / 抹布 / 洗碗布 / 擦碗布 / 破布），用光的 drainable.usesLeft<=0 不算敷料；摘要里「有敷料」带上件数，并新增「感染未包 N 处(...)」，让不流血但感染…"
     },
     "reflex/guard.js": {
-      "version": 31,
+      "version": 32,
       "revertCount": 3,
-      "summary": "第 16 代死因：僵尸 20.6m → 7.9m → 3.99m → 1.87m → 0.73m 全程逼近，身体却一直跑 sweep_area，一次没转成拉开距离，最后血 46%、三处流血。新增 loot_yield_to_escape 闸门：最近真实威胁 ≤ 10 格且最近两帧距离差为负（真的在逼近）、且身体正在跑…"
+      "summary": "Bridge 0.7.6 起出生默认穿好标准衣裤鞋袜（实测 shoesCondition=24/24、Base.Shoes_Random equipped），「开局必赤脚、先找鞋」的旧前提不成立。把赤脚判据收敛到唯一一处 barefootNow()：鞋槽有值且 > 0 即视为有鞋，赤脚整条链路（找鞋待办、慢走降速、2…"
     },
     "reflex/tactics.js": {
       "version": 9,
