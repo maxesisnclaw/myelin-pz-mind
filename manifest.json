@@ -17,9 +17,9 @@
       "summary": "第 3 代僵尸贴 0.5m 咬死，原因是 guard 用直线距离判威胁、只逃 6 格，还和 tactics/motion 每帧互相取消。改为：真实威胁判据（hostileNearest / pinned），逃跑动作统一取自 lib/flee（固定 22 格、run true，与另外两个槽位字面一致即续租）；血量 ≤4…"
     },
     "reflex/tactics.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 2 代死于劣质武器对拼：weaponReady 只判 condition>0，勺子（伤害 0.1、射程 0.8）被当成可用武器，跳进 clear_pocket 后被两只僵尸 20 秒内从满血打到 3%。改为：只有单次伤害够或射程够、且耐久剩两成以上才算能打；没有真武器时 6 格内直接跑 16 格，逃跑方位按真实威…"
+      "summary": "tactics 原来自己算方向、自己定步长（无武器逃 16 格、有武器 14 格），和 guard 的 22 格、motion 的 4 格每帧互相取消；且 nav_head 没有关掉导航护栏的余地，2.8 格内有僵尸时命令直接被驳回。现改为所有撤离统一调用 lib.flee.action（nav_goto 具体落点 …"
     },
     "reflex/motion.js": {
       "version": 2,
