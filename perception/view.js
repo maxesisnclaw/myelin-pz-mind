@@ -43,6 +43,10 @@ const DRESSING_HINT =
  * 第 7 代全程 shoesCondition = null、Foot_L 与 Foot_R 都 scratched + woundInfected，
  * Foot_R 疼痛 20.36、局部 health 0 —— 这不是被咬，是赤脚跑步磨烂的。
  * 所以「赤脚」和「脚上有伤」必须分开报，反射才知道该不该把跑步改成慢走。
+ *
+ * 第 34 代（本次）：判据与 lib/barefoot.barefootNow() 收成同一条 ——
+ * 鞋槽有数字就看数字（> 0 有鞋、≤ 0 磨穿），数字不成立时才看 state.barefoot，
+ * **其余一律按「有鞋」**。理由见下面 barefootOf 的注释。
  */
 const FOOT_PART_HINT = /^foot(_|$)/i;
 const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInfected", "infected"];
@@ -123,16 +127,27 @@ function readWounds(state) {
 }
 
 /**
- * 这人是不是赤脚。shoesCondition 为 null（或 undefined 之外的 0）就是没穿鞋 / 鞋已经磨穿。
- * 字段整个缺失时不猜：宁可不动这条规则，也不要凭空把人降成慢走。
+ * 这人是不是赤脚。**与 lib/barefoot.barefootNow() 逐字同一条判据**（第 34 代）。
+ *
+ *   1) state.shoesCondition 是有限数字 → 它说了算：> 0 有鞋，≤ 0 磨穿；
+ *   2) 数字这一支不成立时，才看引擎布尔 state.barefoot === true；
+ *   3) 其余（null / undefined / 键不存在 / 不是数字）→ **按有鞋**。
+ *
+ * 第 34 代的血债：旧写法是「null 算赤脚、undefined 不算」，
+ * 而本世代实测 shoesCondition = 24、state 里**连 barefoot 这个键都没有**。
+ * 于是同一个身体在不同模块里得出不同结论：guard 认为有鞋、别处认为赤脚，
+ * 撤离被无故降成慢走。缺数据不是光脚的证据 —— 本世代出生自带鞋袜，
+ * 读不到就该按有鞋算，绝不凭空把人降成慢走。
+ * 唯一实现在 lib/barefoot；这里优先委托它，取不到时才走字面相同的本地副本。
  */
 function barefootOf(state) {
+  const shared = typeof lib !== "undefined" ? lib.barefootNow : undefined;
+  if (typeof shared === "function") return shared({ state: state }) === true;
+
   const condition = state.shoesCondition;
-  if (condition === null) return true;
-  if (condition === undefined) return false;
-  const value = Number(condition);
-  if (!Number.isFinite(value)) return false;
-  return value <= 0;
+  if (typeof condition === "number" && Number.isFinite(condition)) return condition <= 0;
+  if (state.barefoot === true) return true;
+  return false;
 }
 
 /** 双脚（Foot_L / Foot_R）上有没有磨、割、咬、烂的伤。 */
@@ -610,6 +625,8 @@ function supplyText(supply) {
 /**
  * 赤脚提示：观众看见这人在慢走时，得知道原因不是懒，是脚磨烂了。
  * 赤脚没伤只报「赤脚」，有伤才点明「只能慢走」——这句话和 guard 的慢走规则是同一件事。
+ * 第 34 代：barefoot 只在鞋槽明确磨穿 / 引擎明说赤脚时才为真，
+ * 所以本世代（鞋在脚上）这里一个字都不会出现，摘要不会再误报「赤脚磨伤」。
  */
 function feetText(barefoot, feetWound) {
   if (!barefoot) return "";
@@ -682,6 +699,7 @@ export function project(raw) {
       inventoryWeight: vitals.inventoryWeight,
       maxWeight: vitals.maxWeight,
       // 赤脚 + 脚上有伤 → guard 把跑步强制成慢走（第 7 代死于赤脚跑烂脚）。
+      // 第 34 代：barefoot 与 lib/barefoot.barefootNow() 同一条判据，缺数据按有鞋算。
       barefoot: vitals.barefoot,
       feetWound: vitals.feetWound
     },

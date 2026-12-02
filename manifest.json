@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "现场实测：armed=false、paused=true、frame=0 时 summaryText 与正常态完全一样，但所有 syscall 都回 intent_lost。读 control.armed/paused/frame/faulted/faultText，在两个状态异常时于摘要结尾追加明确提示，并把 pa…"
+      "summary": "view 自带的 barefootOf(state) 是第三份赤脚判据（null=赤脚、undefined=不赤脚），本世代实测 shoesCondition=24 且 state.barefoot 键不存在，虽当前结论碰巧正确但与其他模块口径不同源。改为优先委托 lib.barefootNow({state}) 并…"
     },
     "reflex/guard.js": {
       "version": 32,
