@@ -149,9 +149,12 @@ function readThreats(state, control) {
   const nearest = zombies.reduce((best, zombie) => Math.min(best, Number(zombie.distance) || Infinity), Infinity);
   const hostile = hostileOf(zombies);
   const hostileNearest = hostile.reduce((best, zombie) => Math.min(best, Number(zombie.distance) || Infinity), Infinity);
+  // hostileNearest 只输出数字，绝不输出 null：下游（tactics / motion）都用 Number(hostileNearest) 读，
+  // Number(null) === 0 会被当成「僵尸就在 0 米」，于是每 250ms 下发一条逃跑令，把搬运和握武器全 preempt 成 cancelled。
+  // 没有真实威胁时给 999（远到不可能构成威胁），hostileCount 照实为 0。
   return {
     nearest: Number.isFinite(nearest) ? lib.roundNumber(nearest, 2) : null,
-    hostileNearest: Number.isFinite(hostileNearest) ? lib.roundNumber(hostileNearest, 2) : null,
+    hostileNearest: Number.isFinite(hostileNearest) ? lib.roundNumber(hostileNearest, 2) : 999,
     hostileCount: hostile.length,
     hostileWithin3: hostile.filter((zombie) => Number(zombie.distance) <= 3).length,
     hostileWithin6: hostile.filter((zombie) => Number(zombie.distance) <= 6).length,

@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "第 7 代真正的死因是赤脚跑步把双脚磨烂（shoesCondition 一直 null，Foot_L/Foot_R 全程 scratched + woundInfected，Foot_R 疼痛 20.36、局部 health 0）。反射层需要一眼看出「赤脚」和「脚上有伤」，所以 signals.vitals 里补 b…"
+      "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
     },
     "reflex/guard.js": {
       "version": 17,
