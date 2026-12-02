@@ -205,6 +205,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场死结：building 15/16 的门全 locked、钥匙圈空，其余房子门窗全锁/全钉死，唯一能进的 building 18 已搜完也没鞋。没有入口 → 拿不到鞋/布 → 赤脚磨伤感染掉血到死（第 15/16 代）。lib/doors 的 pickEntries 只会跳过钉死与上锁的门窗、永远不会主动破开，所…"
+    },
+    "skills/take_curtain.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "零布死链的最后一环：lib/dressing 早把 curtain / blanket / 床单列进棉布白名单，却没有任何技能真的去取窗帘，guard 因此判「现场无布」全程不派活。本技能从 doors 快照筛 hasCurtain=true 的窗（同层、按距离、最多 4 扇），run:false 靠近（站不到就从同…"
     }
   }
 }
