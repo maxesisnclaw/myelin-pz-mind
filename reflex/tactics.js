@@ -29,6 +29,22 @@
  *    原来这里发 nav_head dist 14/16，guard 发 nav_goto dist 22，两者是不同的动词，
  *    2.5 米之内同时开火就是互相取消；现在三处下发的是字面同一个意图，桥按续租处理。
  *    方位轮换（跑不过去就换下一个安全方位）也随之下放到 lib.flee，唯一一份。
+ *
+ * ── 第 16 代（本次改的两笔）：null 被当成 0，人凭空被推着走 ────────────
+ * 现场：三只僵尸全部 targetsPlayer:false / sameBuilding:false / meleeReachable:false，
+ *       最近 18.12 米。按 lib.threats.hostileOf 一只真实威胁都没有，
+ *       signals.threats.hostileNearest 是 **null**（不是 0，也不是缺字段）。
+ * 病因：nearestHostile() 里 `Number(threats.hostileNearest)` —— Number(null) === 0。
+ *       于是「一只威胁都没有」被读成「僵尸贴脸 0 米」，nearest < FLEE_RADIUS 恒成立，
+ *       step 每帧返回 fleeAction(raw)，control.intent 的 seq 从 4025 一路涨到 4138，
+ *       身体被一条根本不存在的威胁推着走。
+ * → 一、nearestHostile 只认真正的 number（typeof === "number"），
+ *      null / undefined / 字符串一律当「没有这个数」，然后依次退回
+ *      lib.flee.nearestOf(raw)（唯一判据）与 threats.nearest；
+ *      取不到任何数值时返回 Infinity —— 缺数据绝不能当成「贴脸」。
+ *   二、step 里拿到 lib.flee 的 null 动作时，返回 { action: null, reason: "no_real_threat" }，
+ *      绝不下发任何动作。lib.flee.action 现在自带闸门（没有真威胁 / 最近的还在 20 格外
+ *      就返回 null），这里是它的第一道消费者，必须能安全接住。
  */
 
 const WEAPON = { minDamage: 0.9, minRange: 0.95, minConditionRatio: 0.2 };
@@ -77,20 +93,44 @@ function threatsOf(view) {
   return (view && view.signals && view.signals.threats) || {};
 }
 
-/** 真实威胁的最近距离；没有 hostileNearest 时退回直线距离。 */
-function nearestHostile(view) {
+/**
+ * 只认「真的是个数字」的字段。
+ * 第 16 代的血债：Number(null) === 0，把「一只威胁都没有」读成「僵尸贴脸」，
+ * 于是每帧下发逃跑令，人被一条不存在的威胁推着走（intent seq 4025 → 4138）。
+ * null / undefined / 空串 / 布尔 一律不算数。
+ */
+function realNumber(value) {
+  if (typeof value === "number" && isFinite(value)) return value;
+  return null;
+}
+
+/**
+ * 真实威胁的最近距离。
+ * 顺序：signals.threats.hostileNearest（只认 number）→ lib.flee.nearestOf（唯一判据）
+ *      → signals.threats.nearest（只认 number）→ Infinity。
+ * 一只真实威胁都没有时返回 Infinity，缺数据也是 Infinity：
+ * 宁可不逃，也绝不凭空造一个 0 米出来。
+ */
+function nearestHostile(view, raw) {
   const threats = threatsOf(view);
-  const hostile = Number(threats.hostileNearest);
-  if (Number.isFinite(hostile)) return hostile;
-  const nearest = Number(threats.nearest);
-  return Number.isFinite(nearest) ? nearest : Infinity;
+  const hostile = realNumber(threats.hostileNearest);
+  if (hostile !== null) return hostile;
+
+  const shared = lib.flee;
+  if (shared && typeof shared.nearestOf === "function") {
+    const nearest = realNumber(shared.nearestOf(raw));
+    if (nearest !== null) return nearest;
+  }
+
+  const fallback = realNumber(threats.nearest);
+  return fallback === null ? Infinity : fallback;
 }
 
 function standingNearby(view) {
   const threats = threatsOf(view);
-  const hostile = Number(threats.hostileWithin3);
-  if (Number.isFinite(hostile)) return hostile;
-  return Number(threats.standingNearby) || 0;
+  const hostile = realNumber(threats.hostileWithin3);
+  if (hostile !== null) return hostile;
+  return realNumber(threats.standingNearby) || 0;
 }
 
 function healthOf(view) {
@@ -215,8 +255,8 @@ function fleeDirection(raw) {
 
 /**
  * 逃跑动作：唯一来源 lib.flee.action。
- * 出发前先用 lib.flee.direction 把方位定死，保证落点会随「上一次失败」轮换，
- * 同一次失败之内又完全稳定（guard / motion 下发的是同一个意图）。
+ * 那个函数自带闸门：场上没有任何真实威胁、或者最近的还在 20 格外时返回 null。
+ * 这里把 null 原样传回去，让 step 用 no_real_threat 收场——绝不自己补一个默认方向。
  */
 function fleeAction(raw) {
   const shared = lib.flee;
@@ -229,7 +269,7 @@ function fleeAction(raw) {
 }
 
 export function step(view, raw, mem) {
-  const nearest = nearestHostile(view);
+  const nearest = nearestHostile(view, raw);
   const standing = standingNearby(view);
   const health = healthOf(view);
   const armed = usableWeapon(view);
@@ -246,8 +286,12 @@ export function step(view, raw, mem) {
   // 真威胁才拉开：4 格以内（贴身那条线由 guard 的 2.5 米接管）；
   // 4~6 米的游荡僵尸不构成收队理由，否则搜刮航点会被逃命令反复顶掉。
   if (nearest < FLEE_RADIUS) {
+    const action = fleeAction(raw);
+    // lib.flee 的闸门说「这一帧不该逃」：闭嘴，绝不下发动作。
+    // 哪怕上面的距离判定又算错了一次，没有真的锁定玩家的僵尸，身体就不许被推着走。
+    if (!action) return { action: null, reason: "no_real_threat" };
     return {
-      action: fleeAction(raw),
+      action: action,
       reason: armed ? "open_distance" : "unarmed_flee"
     };
   }

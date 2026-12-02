@@ -17,9 +17,9 @@
       "summary": "第 3 条 dressing_search_abort 只判「有流血 + 4 米内有僵尸」，街区里恒真，4Hz 抢身体下发 fleeAction，把 transfer_item / equip_weapon / nav_approach / run_skill 全部顶掉（两次 transfer_item 桥都 acc…"
     },
     "reflex/tactics.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "tactics 的无武器逃命半径 6 米，让街边 5-10 米的游荡僵尸把人 4Hz 一直驱赶、反复顶掉搜刮航点；真正的接管线是 guard 的 2.5 米，所以收到 4 米。同时把逃跑动作从 nav_head(14/16) 换成 lib.flee.action，和 guard/motion 下发字面同一份 nav_…"
+      "summary": "nearestHostile 里 Number(threats.hostileNearest) 把 null（一只真实威胁都没有）读成 0，nearest < FLEE_RADIUS 恒成立，每帧下发 fleeAction，intent seq 4025→4138 把身体推着走。改为只认 typeof === \"nu…"
     },
     "reflex/motion.js": {
       "version": 3,
