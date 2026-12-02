@@ -12,9 +12,9 @@
       "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
     },
     "reflex/guard.js": {
-      "version": 19,
-      "revertCount": 2,
-      "summary": "第 8 代死因铁证：颈部与上臂被咬出血，血量 94.4%→0.4% 每 20 秒掉 6.3%，全程「无敷料(撕不出布)」，而软仓里的 make_bandage 在整段 death spiral 的 8 分钟里一次都没被任何槽位调用——guard 只在「已有现成绷带」时才下令，没有就把伤口晾着；同时最近僵尸距离在 1.…"
+      "version": 20,
+      "revertCount": 3,
+      "summary": "新旧版本里新增的「流血自救」闸门每 4 秒无条件下发 make_bandage 并打断一切，但身边 12 格内没有任何布源，技能必然空转；实测它反复打断赶路和战斗，血从 100% 流到 64.8%，人还被追着往反方向跑了 75 格，战斗姿态被改成 peel_retreat、swings 恒为 0。先回滚到没有这条闸门…"
     },
     "reflex/tactics.js": {
       "version": 9,

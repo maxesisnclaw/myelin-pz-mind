@@ -25,12 +25,6 @@
  * 16) **引擎自己正在挥砍时，这一帧绝不许开口**：currentActions / recentActions 最近 2 条里
  *     出现 zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome
  *     未结束 → 只返回 { interrupt:false, action:null }，绝不发 nav_* 或 combat_stance。
- * 17) **流着血、身上又没有一件能直接包的敷料 → 由 guard 自己派人去撕布条**：
- *     存在 bleeding 且未包扎的伤口、又没有任何 medical.canBandage 的东西时，
- *     下发 make_bandage，并且在这条技能跑起来之后替它挡住整段 guard。
- *     第 8 代整段 death spiral 里没有一个槽位调用过 make_bandage —— 因为每个槽位都在等「有敷料」。
- * 18) 血 ≤ 40 且还有没包的流血伤口 → 收集 / 搜刮 / 开门 / 握武器类的活一律拦掉，
- *     只准撤离和撕布条。17、18 两条都带 15 秒卡死保护，绝不允许「一次卡死把护栏永久静音」。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -116,7 +110,7 @@
  *      带 LANDING_GRACE_MS 卡死保护：一条动作挂过 12 秒还没完，说明它自己卡死了，
  *      不能再为它把整个 guard 静音（否则一次卡死的搬运就能让人永远不敢逃）。
  *
- * ── 第 16 代：斧头挥到一半就被自己人拉走 ──────────────
+ * ── 第 16 代（本次改的）：斧头挥到一半就被自己人拉走 ──────────────
  * 第 7 代铁证：单手斧 10/10 在手上整整 60 分钟，zombieKills = 0，一次都没挥出去。
  * 现场签名：僵尸距离在 0.54m 到 6.85m 之间反复摆动 15 分钟却始终不死 ——
  * 那就是「挥到一半被拉走」的签名：引擎自己已经发起了 zombie_at_arm /
@@ -135,45 +129,6 @@
  *      说明它自己卡住了，不能再为它把整个 guard 静音。
  *   四、只屏蔽「动作」，不屏蔽状态：不把「僵尸在靠近」这类描述算进来，
  *      否则整段交战都会被静音，那是另一种死法。
- *
- * ── 第 17 代（本次改的两条）：流血自救 + 低血撤离硬闸门 ─────────────
- * 现场铁证（第 8 代，约 19 分钟，击杀 0）：
- *   13:58 颈部与上臂被咬出血，血量 94.4% → 88.1% → … → 0.4%，每 20 秒掉 6.3%，
- *   摘要全程写着「无敷料(撕不出布)」；软仓里明明有 skills/make_bandage.js
- *   （拿可撕衣物 → 菜单「撕开衣服」→ bandage），可这 8 分钟的 death spiral 里
- *   **没有任何槽位调用过它** —— guard 只在「有现成绷带」时才下令，没有就把伤口晾着。
- *   同一段时间最近僵尸距离在 1.3 ~ 9 米反复跳动：
- *   人一边流血，一边还在僵尸堆里来回找楼。而 make_bandage 本身是可用的
- *   （maxDist 5、tries 5 参数有效），缺的只有「谁来触发它」。
- *
- * → 一、流血自救闸门 selfRescueGate()，位置在濒死逃生（0）之后、
- *      近战保护（0.1）/ 落地保护（0.2）/ nav 让路（0.5）之前：
- *      · 触发条件：存在 bleeding === true 且 bandaged !== true 的伤口，
- *        背包里没有任何能直接包扎的敷料（medical.canBandage 与感知层的 supply.dressing 都算），
- *        附近容器里也没有现成敷料（那种局面该由原来的 find_dressing 路线去取，不抢）；
- *      · 动作为 { name:"run_skill", params:{ skill:"make_bandage", params:{ maxDist:5, maxTakes:3 } } }；
- *      · 技能跑起来之后，整段 guard 替它挡住：本帧只返回 { interrupt:false, action:null }，
- *        绝不发第二个动作（这是「早退」，所以 guard 后面那些分支在这一帧根本不会跑）；
- *      · 唯一让路条件：真实威胁 ≤ 1.5 格 **且** 血量 ≤ 15 —— 那时先跑路；
- *      · 卡死保护 SELF_RESCUE_STUCK_MS = 15 秒：同一条自救挂了 15 秒还没把伤口包上，
- *        就解除静音、清掉这一轮记忆重新决断，绝不允许「一次卡死把整个 guard 永久静音」；
- *        另加 SELF_RESCUE_RETRY_MS = 4 秒重派间隔，绝不 4Hz 重下；
- *      · 手上正有一条搬运 / 挥砍在落地时，只让路不顶掉（那不是它能插嘴的地方）；
- *      · 耐力 < 0.15 不派这种要走路的活（第 11 代的债：那不是救人，是让人走两步就趴下）；
- *      · 真实威胁已经进了 ABORT_RANGE（4 格）时不下发：make_bandage 自己就要求 4 格内无僵尸，
- *        派出去只会空转，这一帧让给下面的贴身逃跑 / 搜索作废分支。
- *   二、低血撤离硬闸门 lowBloodGate()，做成对所有出口动作的统一过滤（step 的最后一层）：
- *      · 条件：血量 ≤ 40（state.bodyHealth，感知层同值）**且** 仍有未包扎的流血伤口；
- *      · 拦掉：run_skill 里 skill 为 house_raid / sweep_area / scavenge_run / loot_matching /
- *        arm_up / enter_and_loot 的一律不许下发，door_toggle / equip_weapon /
- *        transfer_item（开门、握武器、搬东西）同样不许；
- *      · 换上的动作只可能是：lib.flee 的 nav_goto 撤离 → 没有威胁就 make_bandage → 都没有就闭嘴；
- *      · 刻意保留 bandage 与 find_dressing：前者是原子救命动作（绷带已经在手上，
- *        却因为「只许撤离」不让人包，那是另一种死法），后者是「绷带就在几格外的箱子里」
- *        时唯一正确的路；
- *      · 同带卡死保护：整条自救持续时间超过 15 秒就重新起算，永不把自己锁死。
- *   三、两条闸门都只读本帧 raw / view，不新增任何跨槽位状态；
- *      记忆两边都写（mem + 模块级兜底），热加载丢了最多多派一次。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -219,27 +174,6 @@ const SURROUND_MIN = 2;
 const MELEE_RECENT_WINDOW = 2;
 /** 4Hz 一帧约 250ms：拿不到毫秒时钟时，用桥的 frame 折算一个。 */
 const FRAME_MS = 250;
-
-/**
- * 流血自救（第 17 代）的五个数字。
- * 第 8 代：颈部与上臂被咬出血，血量 94.4% → 0.4%，每 20 秒掉 6.3%，
- * 摘要全程「无敷料(撕不出布)」，而 make_bandage 在整段 8 分钟里一次都没被调用过。
- * 15 秒是「这条自救自己卡住了」的上限，4 秒是重派间隔——
- * 既不像 4Hz 那样每帧重下，也不至于一卡就再也不试。
- */
-const SELF_RESCUE_RETRY_MS = 4000;
-const SELF_RESCUE_STUCK_MS = 15000;
-/** 唯一允许「先跑路」的条件：真实威胁 ≤ 1.5 格 **且** 血 ≤ 15。 */
-const SELF_RESCUE_FLEE_RANGE = 1.5;
-const SELF_RESCUE_FLEE_HEALTH = 15;
-/** 真实威胁进了这个距离就别派撕布条的活：技能自己要求 4 格内无僵尸。 */
-const SELF_RESCUE_ABORT_RANGE = ABORT_RANGE;
-/** 撕布条只要 5 格内、最多 3 件（现场验证过的参数）。 */
-const SELF_RESCUE_MAX_DIST = 5;
-const SELF_RESCUE_MAX_TAKES = 3;
-
-/** 低血撤离硬闸门的血量线（第 17 代）：与 CRITICAL_HEALTH 同值，单独命名便于读。 */
-const LOW_BLOOD_HEALTH = 40;
 
 /** 血量观测窗口：这么久之内血量有下降，才算伤口真的还在掉血。 */
 const HEALTH_DROP_WINDOW_MS = 10000;
@@ -313,23 +247,6 @@ const MELEE_ACTION_HINT = /zombie_at_arm|ISMeleeAction|ISAttackAction|ISMeleeAtt
 const SETTLED_MELEE_OUTCOME = /done|complet|cancel|abort|fail|interrupt|reject|releas|preempt|supersed|replac/i;
 
 /**
- * 「这一帧跑的是不是撕布条 / 包扎这条自救线」（第 17 代）。
- * 先看 control.intent 的 kind / stance / params.skill，再看 state.currentActions 的动作名：
- * make_bandage 内部会先搬运衣物、再走菜单 ISInventoryPaneContextMenu.OnNewCraft（撕开衣服），
- * 所以这三个词都算。
- */
-const SELF_RESCUE_SKILL_HINT = /make_bandage|OnNewCraft|tear|rip/i;
-
-/**
- * 低血撤离硬闸门（第 17 代）拦的「收集 / 搜刮 / 握武器」技能名。
- * 现场：第 8 代一边每 20 秒掉 6.3% 血，一边还在僵尸堆里来回找楼（距离 1.3 ~ 9 米反复跳）。
- * 这些活没有一个能止血，却每一个都要走很多路。
- */
-const FORAGE_SKILL_BLOCK = /house_raid|sweep_area|scavenge_run|loot_matching|arm_up|enter_and_loot/i;
-/** 同一闸门要拦的原子动作：开门、握武器、搬东西。 */
-const LOW_BLOOD_ACTION_BLOCK = /door_toggle|equip_weapon|transfer_item|InventoryTransfer|EquipWeapon|OpenCloseDoor/i;
-
-/**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
  * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
  */
@@ -347,9 +264,7 @@ const fallbackMemory = {
   healthPrev: null,
   barefootTravel: 0,
   barefootRestUntil: null,
-  bodyActionSince: null,
-  selfRescueAt: null,
-  selfRescueSince: null
+  bodyActionSince: null
 };
 
 /**
@@ -567,11 +482,6 @@ function meleeClockOf(raw) {
   return 0;
 }
 
-/** 自救 / 冷却都用同一个时钟：tick 优先，其次桥的 frame 折算。 */
-function clockNow(raw) {
-  return meleeClockOf(raw);
-}
-
 /** 当前动作列表里有没有一条挥砍。 */
 function meleeCurrent(raw) {
   const state = (raw || {}).state || {};
@@ -684,257 +594,6 @@ function meleeGate(view, raw) {
 
   if (clock > 0 && meleeTrace.at > 0 && clock - meleeTrace.at > MELEE_GRACE_MS) return false;
   return true;
-}
-
-/* ── 流血自救（第 17 代）──────────────────────────────────────── */
-
-/**
- * 还有没有「在流血、又没包上」的伤口。
- * 感知层的 wounds 是唯一口径（它就是从 state.injuries 投出来的），取不到时退回原始 injuries。
- */
-function bleedingUnbandagedNow(view, raw) {
-  const fromView = view && view.signals && view.signals.wounds;
-  if (Array.isArray(fromView) && fromView.length > 0) {
-    for (const wound of fromView) {
-      if (!wound) continue;
-      if (wound.bleeding === true && wound.bandaged !== true) return true;
-    }
-    return false;
-  }
-  for (const wound of lib.asList(((raw || {}).state || {}).injuries)) {
-    if (!wound) continue;
-    if (wound.bleeding === true && wound.bandaged !== true) return true;
-  }
-  return false;
-}
-
-/**
- * 身上有没有能直接包扎的敷料。
- * 引擎的 medical.canBandage 是最硬的判据；名字特征也算（现场绷带常常只在内嵌名字里），
- * 那一半统一走感知层的 supply.dressing，别在这里另立口径。
- */
-function directDressingNow(view, raw) {
-  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
-    if (!item) continue;
-    const medical = item.medical;
-    if (medical && medical.canBandage === true) return true;
-  }
-  return dressingAvailable(view, raw);
-}
-
-/**
- * 附近容器里有没有现成的敷料。
- * 有的话这一帧就不许抢：那种局面该由原来的 find_dressing 路线走过去取，
- * make_bandage 只会撕衣服，箱子里的绷带它拿不到。
- */
-function containerDressingNow(raw) {
-  const shared = lib.dressing;
-  if (shared && typeof shared.containerSources === "function") {
-    const near = shared.containerSources(raw);
-    if (near && Number(near.dressing) > 0) return true;
-  }
-  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
-    if (!box) continue;
-    const distance = Number(box.distance);
-    if (Number.isFinite(distance) && distance > CLOTH_SOURCE_RADIUS) continue;
-    for (const item of lib.asList(box.items)) {
-      const medical = item && item.medical;
-      if (medical && medical.canBandage === true) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * 身体此刻跑的是不是「撕布条 / 包扎」这条自救线。
- * 先看 control.intent（kind / stance / params.skill），再看 state.currentActions：
- * make_bandage 内部要搬运衣物、再走菜单 ISInventoryPaneContextMenu.OnNewCraft（撕开衣服），
- * 这几个词都算它在干活。
- */
-function selfRescueRunning(raw) {
-  const control = (raw || {}).control || {};
-  const intent = control.intent;
-  if (intent && typeof intent === "object") {
-    const params = intent.params || {};
-    const text = String(intent.kind || "") + " " + String(intent.stance || "")
-      + " " + String(params.skill || "") + " " + String(params.name || "");
-    if (SELF_RESCUE_SKILL_HINT.test(text)) return true;
-  }
-  for (const entry of lib.asList(((raw || {}).state || {}).currentActions)) {
-    if (entry && SELF_RESCUE_SKILL_HINT.test(actionLabel(entry))) return true;
-  }
-  return false;
-}
-
-/** 自救动作：拿一件可撕衣物、撕成布条、再包上（参数是现场验证过的那一组）。 */
-function selfRescueAction() {
-  return {
-    name: "run_skill",
-    params: {
-      skill: "make_bandage",
-      params: { maxDist: SELF_RESCUE_MAX_DIST, maxTakes: SELF_RESCUE_MAX_TAKES }
-    }
-  };
-}
-
-/** 这一轮自救结束（伤口包好了 / 有敷料了 / 卡死了）：把计时清干净。 */
-function clearSelfRescue(mem) {
-  remember(mem, "selfRescueAt", null);
-  remember(mem, "selfRescueSince", null);
-}
-
-/**
- * 流血自救闸门（第 17 代）。位置：濒死逃生（0）之后，其它所有闸门之前。
- *
- * 第 8 代的 death spiral：颈部与上臂咬伤，血量 94.4% → 0.4%，每 20 秒掉 6.3%，
- * 摘要全程「无敷料(撕不出布)」；make_bandage 明明可用（maxDist 5、tries 5），
- * 可整段 8 分钟没有任何槽位调用过它 —— 因为每个槽位都在等「身上有现成绷带」。
- * 这条闸门就是那个「谁来触发」。
- *
- * 返回 null 表示「这一帧不归我管」（继续往下走正常逻辑）；
- * 返回动作对象表示「这一帧由我说话」，step 会立刻早退，
- * 所以 guard 后面那些分支在这一帧根本不会跑 —— 这就是「不被其它闸门顶掉」。
- *
- * 让路条件只有两个：
- *   · 真实威胁 ≤ 1.5 格 **且** 血量 ≤ 15（先跑路）；
- *   · 真实威胁已经进了 4 格（技能自己要求 4 格内无僵尸，派出去只会空转）。
- */
-function selfRescueGate(view, raw, mem, nearest, health) {
-  if (!bleedingUnbandagedNow(view, raw)) {
-    clearSelfRescue(mem);
-    return null;
-  }
-  // 有现成敷料 / 附近容器里有绷带：交给正常的分支（bandage / find_dressing）去处理。
-  if (directDressingNow(view, raw) || containerDressingNow(raw)) {
-    clearSelfRescue(mem);
-    return null;
-  }
-
-  const state = (raw || {}).state || {};
-  if (state.playerDead === true || state.isAsleep === true) return null;
-
-  // 唯一允许先跑路的局面：真威胁 ≤ 1.5 格且血 ≤ 15。
-  if (Number.isFinite(nearest) && nearest <= SELF_RESCUE_FLEE_RANGE
-    && health !== null && health <= SELF_RESCUE_FLEE_HEALTH) {
-    return null;
-  }
-
-  const clock = clockNow(raw);
-  const since = recall(mem, "selfRescueSince");
-
-  // 一、自救正在跑：这一帧只让路，绝不发第二个动作。
-  if (selfRescueRunning(raw)) {
-    if (since === null) remember(mem, "selfRescueSince", clock > 0 ? clock : null);
-    if (clock > 0 && since !== null && since > 0 && clock - since > SELF_RESCUE_STUCK_MS) {
-      // 卡死保护：同一条自救挂了 15 秒还没把伤口包上，说明它自己卡住了，
-      // 不能再为它把整个 guard 静音。清掉这一轮记忆，下一帧重新决断。
-      clearSelfRescue(mem);
-      return { interrupt: false, action: null, reason: "bleed_self_rescue_stuck" };
-    }
-    return { interrupt: false, action: null, reason: "bleed_self_rescue_running" };
-  }
-
-  // 二、整段自救持续时间也有上限：超了就重新起算，决不允许永久静音。
-  if (clock > 0 && since !== null && since > 0 && clock - since > SELF_RESCUE_STUCK_MS) {
-    clearSelfRescue(mem);
-  }
-
-  // 三、真实威胁已经进到 4 格：make_bandage 自己就会放弃（它要求 4 格内无僵尸），
-  //    这一帧让给下面的贴身逃跑 / 搜索作废分支，别拿一条注定空转的令占着身体。
-  if (Number.isFinite(nearest) && nearest <= SELF_RESCUE_ABORT_RANGE) return null;
-
-  // 四、手上正有一条搬运 / 挥砍在落地：这一帧只让路，等它完了立刻接手。
-  if (bodyActionInFlight(raw) || meleeInFlight(raw)) {
-    return { interrupt: false, action: null, reason: "bleed_self_rescue_waiting_body" };
-  }
-
-  // 五、耐力见底时不派要走路的活（第 11 代的债）：那不是救人，是让人走两步就趴下。
-  const endurance = enduranceOf(view, raw);
-  if (endurance !== null && endurance < MIN_ENDURANCE) {
-    return { interrupt: false, action: null, reason: "bleed_self_rescue_exhausted" };
-  }
-
-  // 六、重派间隔：绝不 4Hz 重下同一条自救令。
-  const lastAt = recall(mem, "selfRescueAt");
-  if (clock > 0 && lastAt !== null && lastAt > 0 && clock - lastAt < SELF_RESCUE_RETRY_MS) {
-    return { interrupt: false, action: null, reason: "bleed_self_rescue_cooldown" };
-  }
-
-  remember(mem, "selfRescueAt", clock > 0 ? clock : null);
-  if (recall(mem, "selfRescueSince") === null) remember(mem, "selfRescueSince", clock > 0 ? clock : null);
-
-  const bodyFree = !hasIntent(raw) && !busyDoing(raw);
-  return {
-    interrupt: !bodyFree,
-    reason: "bleed_self_rescue_make_bandage",
-    action: selfRescueAction()
-  };
-}
-
-/* ── 低血撤离硬闸门（第 17 代）──────────────────────────────────── */
-
-/**
- * 是不是「血见底 + 还在流血」。
- * 这时任何一个收集 / 搜刮 / 开门 / 握武器的动作都是在流血上做文章：
- * 第 8 代就是一边每 20 秒掉 6.3% 血，一边还在僵尸堆里来回找楼（距离 1.3 ~ 9 米反复跳）。
- */
-function lowBloodCrisis(view, raw) {
-  const health = healthStrict(view, raw);
-  if (health === null || !(health <= LOW_BLOOD_HEALTH)) return false;
-  return bleedingUnbandagedNow(view, raw);
-}
-
-/** 这条动作是不是低血时被一律拦掉的那一类。 */
-function lowBloodForbidden(action) {
-  if (!action || typeof action !== "object") return false;
-  const name = String(action.name || "");
-  const params = (action.params && typeof action.params === "object") ? action.params : {};
-  const skill = String(params.skill || "");
-  if (name === "run_skill" && FORAGE_SKILL_BLOCK.test(skill)) return true;
-  if (FORAGE_SKILL_BLOCK.test(name)) return true;
-  return LOW_BLOOD_ACTION_BLOCK.test(name);
-}
-
-/**
- * 拦掉之后换成什么。只可能是三样：
- *   · lib.flee 的 nav_goto 撤离（真有威胁时）；
- *   · make_bandage（没有敷料、只能撕布条时）；
- *   · null（都不适用就干脆闭嘴，绝不硬塞一个空转的动作）。
- * 刻意把 bandage 与 find_dressing 留在允许范围里：前者是原子救命动作，
- * 后者是「绷带就在几格外的箱子里」时唯一正确的路。
- */
-function lowBloodReplace(view, raw) {
-  const shared = lib.flee;
-  if (shared && typeof shared.action === "function") {
-    const flee = shared.action(raw);
-    if (flee) return flee;
-  }
-  if (!directDressingNow(view, raw) && !containerDressingNow(raw)) return selfRescueAction();
-  return null;
-}
-
-/**
- * 低血撤离硬闸门：对所有出口动作的统一过滤（step 的最后一层）。
- * 血 ≤ 40 且还有没包的流血伤口时，house_raid / sweep_area / scavenge_run /
- * loot_matching / arm_up / enter_and_loot 以及 door_toggle / equip_weapon /
- * transfer_item 一律不许下发；换成撤离或撕布条，都没有就闭嘴。
- */
-function lowBloodGate(result, view, raw) {
-  if (!result || typeof result !== "object") return result;
-  const action = result.action;
-  if (!action) return result;
-  if (!lowBloodCrisis(view, raw)) return result;
-  if (!lowBloodForbidden(action)) return result;
-
-  const replacement = lowBloodReplace(view, raw);
-  if (!replacement) {
-    return { interrupt: false, action: null, reason: "low_blood_no_chores" };
-  }
-  return {
-    interrupt: result.interrupt === true,
-    reason: "low_blood_escape_only",
-    action: replacement
-  };
 }
 
 /**
@@ -1523,12 +1182,7 @@ function dressingSearchFresh(searchAt, clock) {
   return age <= SEARCH_ESCALATE_MS;
 }
 
-/**
- * 护栏主体。按顺序逐条判，第一条给出动作的槽位胜出。
- * 注意 0.05) 那条流血自救一旦开跑就会早退，后面所有分支这一帧都不会执行——
- * 那正是「技能在跑期间不许被其它闸门顶掉」的实现方式。
- */
-function stepCore(view, raw, mem) {
+export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
   const melee = meleeNow(raw);
@@ -1569,14 +1223,6 @@ function stepCore(view, raw, mem) {
       action: pace(rejected ? peelAction() : fleeAction(raw))
     };
   }
-
-  // 0.05) 流血自救（第 17 代）：身上流着血、又没有一件能直接包的敷料时，
-  //       必须有人真的去撕一件衣服。第 8 代整整 8 分钟的 death spiral 里，
-  //       全仓没有一个槽位调用过 make_bandage —— 因为每个槽位都在等「有敷料」。
-  //       这条闸门仅次于濒死逃生，而且一旦开跑就替它挡住整段 guard（早退）；
-  //       唯一让路条件是「真威胁 ≤ 1.5 格 且 血 ≤ 15」，那时先跑路。
-  const selfRescue = selfRescueGate(view, raw, mem, nearest, healthStrict(view, raw));
-  if (selfRescue) return selfRescue;
 
   // 0.1) 近战保护（第 16 代）：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
   //      第 7 代铁证：满耐久单手斧在手上 60 分钟、击杀 0；僵尸在 0.54~6.85 米之间
@@ -1807,20 +1453,6 @@ function stepCore(view, raw, mem) {
   return { interrupt: false, action: null };
 }
 
-/**
- * 对外的 step：先跑护栏主体，再过一道低血撤离硬闸门。
- *
- * 硬闸门（第 17 代）放在最后是为了覆盖**所有**出口：主体里任何一个分支
- * 想派 house_raid / sweep_area / scavenge_run / loot_matching / arm_up /
- * enter_and_loot，或者开门 / 握武器 / 搬东西，只要此刻血 ≤ 40 且还有没包的
- * 流血伤口，就一律换成撤离或撕布条。
- * 现场：第 8 代一边每 20 秒掉 6.3% 血，一边还在僵尸堆里来回找楼（距离 1.3~9 米反复跳）。
- */
-export function step(view, raw, mem) {
-  const result = stepCore(view, raw, mem);
-  return lowBloodGate(result, view, raw);
-}
-
 export const CONSTANTS = {
   TREAT_RANGE: TREAT_RANGE,
   ABORT_RANGE: ABORT_RANGE,
@@ -1847,13 +1479,5 @@ export const CONSTANTS = {
   CONTAINER_RADIUS: CONTAINER_RADIUS,
   CLOTH_SOURCE_RADIUS: CLOTH_SOURCE_RADIUS,
   BAREFOOT_REST_DIST: BAREFOOT_REST_DIST,
-  BAREFOOT_REST_MS: BAREFOOT_REST_MS,
-  SELF_RESCUE_RETRY_MS: SELF_RESCUE_RETRY_MS,
-  SELF_RESCUE_STUCK_MS: SELF_RESCUE_STUCK_MS,
-  SELF_RESCUE_FLEE_RANGE: SELF_RESCUE_FLEE_RANGE,
-  SELF_RESCUE_FLEE_HEALTH: SELF_RESCUE_FLEE_HEALTH,
-  SELF_RESCUE_ABORT_RANGE: SELF_RESCUE_ABORT_RANGE,
-  SELF_RESCUE_MAX_DIST: SELF_RESCUE_MAX_DIST,
-  SELF_RESCUE_MAX_TAKES: SELF_RESCUE_MAX_TAKES,
-  LOW_BLOOD_HEALTH: LOW_BLOOD_HEALTH
+  BAREFOOT_REST_MS: BAREFOOT_REST_MS
 };
