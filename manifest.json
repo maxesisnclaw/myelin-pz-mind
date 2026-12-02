@@ -87,9 +87,9 @@
       "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
     },
     "skills/fill_water.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "对照实验证明按坐标的世界菜单解析不出物体——连确定有冰箱的格子也是空菜单。之前 160 次探查得出的「附近没有水源」是误读。技能必须先自检通道是否可用，失败就立刻停手并如实报告，不再浪费几百次调用。"
+      "summary": "两次错判同源——菜单索引 0 恒为空、从 1 起算。换 [1] 立刻读到「子菜单标题」，[1,1] 读到真实 fn 与文案。技能改为 1 起算并递归钻子菜单。"
     }
   }
 }
