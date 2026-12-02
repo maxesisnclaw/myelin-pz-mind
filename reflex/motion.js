@@ -69,7 +69,7 @@
  *   五、本项目的问题从来不是「算得不够准」，而是「算了就算到了」——
  *      所以这里唯一的验收判据是坐标，不是桥的回复。
  *
- * ── 第 33 代（本次，前提更正）：出生自带鞋 —— 护脚降级成兜底 ────────
+ * ── 第 33 代（前提更正）：出生自带鞋 —— 护脚降级成兜底 ────────
  * Bridge 0.7.6 起角色出生默认穿着标准衣裤、袜子和鞋。实测本世代现场：
  *   · state.shoesCondition = 24/24、state.barefoot 不是 true；
  *   · inventory 里 Base.Shoes_Random（bodyLocation base:shoes）equipped = true。
@@ -81,9 +81,27 @@
  *      ② shoesCondition === null → 引擎明说鞋槽空；
  *      ③ 都没有才看 state.barefoot 布尔；
  *      ④ 字段整个缺失 → **按有鞋处理**（缺数据不许凭空降速）。
- *   二、有鞋时 walkOnlyNow() 第一句就 false，walkAction() 一次都不调用，
+ *   二、有鞋时 walkOnlyNow() 第一句就 false，walkAction() 一次都不会调用，
  *      reason 里永远不会出现 _barefoot 后缀 —— 撤离在本世代默认就是全速跑。
  *   三、第 17 / 18 / 19 / 21 代的落地保护、近战保护、拆段状态机一个字都没动。
+ *
+ * ── 第 36 代：一条禁令 —— 门能不能过只问 doors 快照，本文件不许判门 ──────
+ * **门能不能过只问 doors 快照（locked / barricaded / climbable），
+ *   禁止在此加入任何扇区 doorState / doorDist 判据。**
+ *
+ * 为什么把这条禁令写在走路反射的文件头上：
+ * 现场同一帧快照里，sectors 的 S 方向写着 clearDist=20、doorDist=5、
+ * doorState="door_openable"，看上去南面 5 格就有扇能开的门；
+ * 而它指的那扇 door:2152,6094,0:3 在 doors 快照里 locked:true、barricaded:false，
+ * inventory 里一把钥匙都没有 —— 那条暗示是假的，照着走只会换来一条 cancelled。
+ * 所以扇区里的 doorState / doorDist **只是「这个方向大概有扇门」的线索**，
+ * 它既不是通行许可，也不是通行拒绝；唯一的裁决口子在 lib/doors
+ * （sectorDoorHint / entryVerdict / pickEntries），sectors 只借 clearDist 这一件事。
+ *
+ * 本代 motion.js 的**逻辑一个字都没改**：本文件从来只读 nearestZombies、
+ * sectors 的净空（经 lib.flee）以及动作记录，从来没有、今后也不许有
+ * 「这个方向 doorState 是 openable，所以往那边走」这类判断。
+ * 走不动就是走不动，换方向靠净空与方位，不靠对门的猜测。
  */
 
 /**
