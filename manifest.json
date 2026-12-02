@@ -77,9 +77,9 @@
       "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
     },
     "skills/make_bandage.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "软仓的 lib 是扁平命名空间，导出直接挂在 lib 上（lib.isRippableCloth / lib.isDressingItem / lib.waitUntil），不存在 lib.dressing / lib.wait 这类按文件分组的子对象。旧代码 shared() 取 lib.dressing 恒为 u…"
+      "summary": "第 20 代：旧版把 bandage 原语的 ok:true 当成功（真值里 Foot_R 仍 bleeding:true、原语回 untreatedForLackOfBandages），且身上唯一布源「衬衫 (伐木工)」只有 rippableWorn 字段被 lib 的穿戴件判据挡掉。改为：一、包伤口后回读 sta…"
     },
     "skills/swap_bandage.js": {
       "version": 2,
