@@ -97,9 +97,9 @@
       "summary": "实测「睡觉」是 needs_input 项，不带 confirm 会被 409 拒绝，技能因此静默退而点了「休息」（坐下歇着，压不下疲劳）。让公共模块支持把 confirm 等输入透传给 interact_invoke，并自动重试一次；同时把「休息」降到 1 分，避免它冒充睡觉。"
     },
     "skills/sleep_bed.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "「睡觉」是要确认框的菜单项，不带 confirm 会被拒；技能因此静默退成「休息」，疲劳纹丝不动。现在只认 onSleep，自动补 confirm，并按疲劳数值判定成败。"
+      "summary": "上一版用 nav_approach 充当等待，移动意图把睡眠动作顶掉，导致不断起身、疲劳反涨。改用 lib/wait.js 的静默等待，全程只回读状态不下发身体意图。"
     },
     "lib/wait.js": {
       "version": 1,
