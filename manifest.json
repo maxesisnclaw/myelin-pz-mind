@@ -67,9 +67,9 @@
       "summary": "现场证据：豌豆罐头 calories=280 但 food.hungerChange=0，被当正餐吃掉后饥饿 0.30→0.31 没降，技能还判失败中断（罐头已变成 Base.TinCanEmpty）。改为以 hungerChange<0 为唯一正餐标准，hungerChange>=0 跳过并说明；成功判定接受「目标…"
     },
     "skills/sweep_area.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "sweep_area 里也复制了一份 isWater（只判 fluidOf>0），导致 poisonous 的漂白剂/染发剂被报成水。改为 tierOf / subScore / isWater 一律在调用时先问 lib.loot（唯一判据，毒液返回 null、空容器进水档但排后），本地只留同规则兜底；并在文件头记下…"
+      "summary": "lib/loot.js 新增 fabric 档后，sweep_area 内部仍有一份本地优先级表（无 fabric），bestPick 里 rank[fabric] 为 undefined 会让 score 变成 NaN，导致布料永远选不中（换了个地方犯同一个错）；且收工摘要用本地 TIER_LABEL/TIER_O…"
     },
     "skills/find_dressing.js": {
       "version": 1,

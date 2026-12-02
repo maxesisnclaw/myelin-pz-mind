@@ -22,29 +22,38 @@
  *    （重复下达只是续租，不会多搬一件），再等 4 回合；等也等了、催也催了仍不在背包里，
  *    才算一次真 miss，连续 3 次才收手。
  * 四、选货只按每公斤热量，结果扫完整栋楼只捡回一罐豌豆。
- *    现在医疗、水、工具、容器、食物各有独立权重：绷带/止痛药这类救命的东西永远排第一，
+ *    现在医疗、布料、水、工具、容器、食物各有独立权重：绷带/止痛药这类救命的东西永远排第一，
+ *    然后是能撕成布条的衣物（抹布、袜子、旧 T 恤 —— 一条绷带的原料），
  *    其次是能喝的水，再是刀/武器/开罐器这类工具，再是能背的容器，
- *    食物只作为垫底（同一档内仍按每公斤热量排，重的沉底）。
- *    医疗小件允许跨过软性负重预算（硬线仍是真实 maxWeight），
+ *    食物只作为垫底（同一档内仍按价值排，重的沉底）。
+ *    医疗小件与 0.5 公斤以内的布料允许跨过软性负重预算（硬线仍是真实 maxWeight），
  *    因为 18% 血量加七处流血的时候，一条绷带比三罐豆子值钱得多。
  * 五、只要有一只僵尸进了安全距离就整趟 return 收队 —— 现场周围长期有 4~8 米游荡僵尸，
  *    于是「扫街」永远在第一站就结束，一件东西都没捡回来。
  *    现在分两档：safeDist（默认 4 米）以内**只跳过当前航点**，绕开这一片继续搜下一处；
  *    只有贴到 ABORT_DIST（3 米）以内才真正收队。出发点也一样：3 米以外只是提醒一句，
  *    不再一动身就放弃整趟。
- * 六、【本版修的】毒药被当成水搬回家。现场一趟报「水 3 件」，其中两件是
+ * 六、毒药被当成水搬回家。现场一趟报「水 3 件」，其中两件是
  *    漂白剂（Base.Bleach）和染发剂（Base.HairDyeCommon），都标着 fluid.poisonous = true。
  *    原来这份文件里的 isWater 只看「液体量 > 0」，凡是装着液体的都算水。
  *    现在**判据不再复制在这里**：类别判定与档内排序一律先问 lib/loot.js（唯一的一份），
  *    那一份的规矩是「amount > 0 且不 poisonous、不 tainted 才算水；
  *    空容器仍算水档但排在有水的后面；poisonous / tainted 的液体直接不进候选」。
  *    本地只留同规则的兜底副本，防止加载顺序把整趟扫街拖垮。
+ *
+ * ── 这一版修的账：布料拿不到、也不报 ──────────────────────────
+ * lib/loot.js 新增了 fabric 档（抹布、袜子、旧 T 恤这些能撕成布条的衣物），
+ * 可这份文件里**优先级表和标签表是本地另一份副本**：表里没有 fabric，
+ * 于是 bestPick 算出 rank[fabric] === undefined、score 变成 NaN；
+ * NaN 和任何分数都比不过，结果抹布照样一件不拿 —— 换了个地方犯同一个错。
+ * 现在优先级 / 标签 / 阅读顺序都在调用时先问 lib.loot（唯一的一份），
+ * 本地副本同步补上 fabric 档，兜底也不会再漏。
  */
 
 export const SKILL_META = {
   name: "sweep_area",
   description:
-    "Walk an expanding square ring on the current floor, taking the best medical / water / tool / container / food at each stop.",
+    "Walk an expanding square ring on the current floor, taking the best medical / fabric / water / tool / container / food at each stop.",
   params: {
     rings: "how many square rings to walk (default 2)",
     step: "tiles per ring side (default 8)",
@@ -63,8 +72,10 @@ const CONFIRM_ROUNDS = 8;
 const RETRY_ROUNDS = 4;
 /** 连续这么多件都确认不到才算「手不听使唤」。 */
 const MISS_LIMIT = 3;
-/** 医疗/水以外的小件，允许跨过软性预算的极限重量。 */
+/** 医疗/布料以外的小件，允许跨过软性预算的极限重量。 */
 const TINY_ITEM = 0.25;
+/** 布料档里轻到「顺手就能塞进包」的极限重量（公斤）。 */
+const FABRIC_FREE_WEIGHT = 0.5;
 /** 容器距离超过这个值就先去 nav_approach，别隔着半间屋子伸手。 */
 const REACH = 1.6;
 /** 这只距离以内才真的收队（米）。比 safeDist 更狠的一档，是「不想死」的红线。 */
@@ -72,20 +83,52 @@ const ABORT_DIST = 3;
 /** safeDist 的默认值（米）：在这个距离内只是绕开，不是逃跑。 */
 const DEFAULT_SAFE_DIST = 4;
 
-/** 类别优先级：数字越大越先拿。食物垫底，医疗永远第一。 */
-const TIER_RANK = { medical: 5, water: 4, tool: 3, container: 2, food: 1 };
-const TIER_LABEL = { medical: "医疗", water: "水", tool: "工具", container: "容器", food: "食物" };
-const TIER_ORDER = ["medical", "water", "tool", "container", "food"];
+/**
+ * 兜底类别优先级（lib.loot 没就位时才用）：数字越大越先拿。
+ * 食物垫底，医疗永远第一，布料紧跟医疗 —— 一块抹布就是一条绷带的原料。
+ */
+const TIER_RANK = { medical: 6, fabric: 5, water: 4, tool: 3, container: 2, food: 1 };
+const TIER_LABEL = { medical: "医疗", fabric: "布料", water: "水", tool: "工具", container: "容器", food: "食物" };
+const TIER_ORDER = ["medical", "fabric", "water", "tool", "container", "food"];
 
 const MEDICAL_WORDS =
   /bandage|rag|disinfect|antiseptic|alcohol|pills|painkiller|antibiotic|suture|stitch|splint|tourniquet|vitamin|firstaid|medkit|needle|绷带|布条|碎布|创可贴|消毒|药|酒精|缝|止痛|抗生素|夹板/i;
 const TOOL_WORDS =
   /knife|axe|machete|hammer|crowbar|screwdriver|saw|wrench|tinopener|canopener|bottleopener|scissors|shovel|spear|cleaver|club|bat\b|刀|斧|锤|撬棍|螺丝刀|锯|扳手|管钳|开罐器|剪刀|铲|撬/i;
+const FABRIC_WORDS =
+  /dish ?cloth|towel|sheets?\b|t ?shirt|shirt|jeans|trousers|socks?|underwear|hoodie|skirt|dresses?\b|blouse|sweater|jumper|rags?\b|抹布|衬衫|牛仔|裤|袜|毛巾|床单|内衣/i;
+const FABRIC_EXCLUDE = /\brain|leather|jacket|coat|雨衣|雨披|皮革|皮衣|夹克|外套|大衣/i;
+const NOT_FABRIC_WEAR =
+  /\b(shoe|shoes|boot|boots|sandal|sandals|sneaker|sneakers|trainer|trainers|slipper|slippers|helmet|hat|hats|cap|beret|glasses|goggles|mask)\b|鞋|靴|帽|头盔|眼镜/i;
 
 /** lib.loot 的唯一入口：只在调用时取，绝不在模块顶层读它的表（加载顺序会踩空）。 */
 function lootOf() {
   const shared = lib.loot;
   return shared && typeof shared === "object" ? shared : null;
+}
+
+/** 先拿谁：优先 lib/loot.js 的那一份，取不到用本地同一套数值。 */
+function tierRank() {
+  const shared = lootOf();
+  const table = shared && shared.TIER_RANK;
+  if (table && typeof table === "object") return table;
+  return TIER_RANK;
+}
+
+/** 摘要里的类别名：优先 lib/loot.js，取不到用本地同一套。 */
+function tierLabel(tier) {
+  const shared = lootOf();
+  const table = shared && shared.TIER_LABEL;
+  const fromShared = table && typeof table === "object" ? table[tier] : "";
+  if (fromShared) return String(fromShared);
+  return TIER_LABEL[tier] || "";
+}
+
+/** 摘要的阅读顺序：优先 lib/loot.js，取不到用本地同一套。 */
+function tierOrder() {
+  const shared = lootOf();
+  const list = shared && Array.isArray(shared.TIER_ORDER) ? shared.TIER_ORDER : null;
+  return list && list.length > 0 ? list : TIER_ORDER;
 }
 
 function nearestZombie(raw) {
@@ -178,9 +221,30 @@ function isCarrier(item) {
   return Number(bag.capacity) > 0 || Number(bag.weightReduction) > 0;
 }
 
+/** 匹配用文本：下划线当空格、驼峰拆开，Base.Socks_Long 也能按词对齐。 */
+function fabricText(item) {
+  const raw = String((item && item.fullType) || "") + " " + String((item && item.name) || "");
+  return raw.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+}
+
+/** 布料档：能撕成碎布条的衣物；防水外套、皮衣、鞋帽、工具都不算，身上穿着的不算。 */
+function isFabric(item) {
+  if (!item) return false;
+  const shared = lootOf();
+  if (shared && typeof shared.isFabric === "function") return shared.isFabric(item);
+  if (item.equipped === true) return false;
+  const text = fabricText(item);
+  if (FABRIC_EXCLUDE.test(text)) return false;
+  if (NOT_FABRIC_WEAR.test(text)) return false;
+  if (isTool(item)) return false;
+  const clothing = String(item.category || "") === "Clothing";
+  const tagged = String(item.fullType || "").indexOf("Base.") === 0 && FABRIC_WORDS.test(text);
+  return clothing || tagged;
+}
+
 /**
  * 类别判定；返回 null 表示这件东西不值得专门搬一次。
- * 先问 lib.loot.tierOf（唯一的一份）：它已经把 poisonous / tainted 的液体判成 null。
+ * 先问 lib.loot.tierOf（唯一的一份）：它把毒液判成 null、把抹布这类算成布料档。
  */
 function tierOf(item) {
   if (!item) return null;
@@ -189,6 +253,7 @@ function tierOf(item) {
   // 兜底：和 lib/loot.js 完全同一套规矩。
   if (isMedical(item)) return "medical";
   if (isToxicFluid(item) && lib.fluidOf(item) > 0) return null;
+  if (isFabric(item)) return "fabric";
   if (isWater(item)) return "water";
   if (isTool(item)) {
     const weapon = item.weapon;
@@ -210,6 +275,9 @@ function subScore(tier, item) {
     const pad = item.medical && item.medical.canBandage === true ? 4000 : 0;
     return pad + 200 / weight; // 同一档里先拿轻的、能直接包伤口的
   }
+  if (tier === "fabric") {
+    return 100 / weight; // 布料：同档先拿轻的
+  }
   if (tier === "water") {
     // 真装着水的永远排在空容器前面；毒液早就进不了这一档。
     const litres = isToxicFluid(item) ? 0 : lib.fluidOf(item);
@@ -229,13 +297,16 @@ function subScore(tier, item) {
 
 /**
  * 现在装不装得下。硬线是真实 maxWeight，软线是预算。
- * 医疗品（以及极轻的小件）允许跨过软线，只要没顶到硬线。
+ * 医疗品、轻布料（<= 0.5 公斤）以及极轻的小件允许跨过软线，只要没顶到硬线。
  */
 function fitsNow(entry, carried, budget, maxWeight) {
+  const shared = lootOf();
+  if (shared && typeof shared.fitsNow === "function") return shared.fitsNow(entry, carried, budget, maxWeight);
   const after = carried + entry.weight;
   if (after > maxWeight + 1e-6) return false;
   if (after <= budget + 1e-6) return true;
   if (entry.tier === "medical") return true;
+  if (entry.tier === "fabric" && entry.weight <= FABRIC_FREE_WEIGHT + 1e-6) return true;
   return entry.weight <= TINY_ITEM;
 }
 
@@ -244,6 +315,7 @@ function fitsNow(entry, carried, budget, maxWeight) {
  * stats 顺带记下「看到多少件、其中多少件装不下」，收尾时如实报告。
  */
 function bestPick(raw, radius, held, carried, budget, maxWeight, allowDangerous, stats) {
+  const rank = tierRank();
   let best = null;
   for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
     const distance = Number(box.distance);
@@ -261,7 +333,7 @@ function bestPick(raw, radius, held, carried, budget, maxWeight, allowDangerous,
         tier: tier,
         weight: lib.weightOf(item),
         distance: Number.isFinite(distance) ? distance : 0,
-        score: TIER_RANK[tier] * 1e6 + subScore(tier, item)
+        score: (Number(rank[tier]) || 0) * 1e6 + subScore(tier, item)
       };
       if (!fitsNow(entry, carried, budget, maxWeight)) {
         if (stats) stats.unfit += 1;
@@ -403,7 +475,7 @@ export function* run(params, ctx) {
 
         const itemId = pick.item.id;
         const name = String(pick.item.name || pick.item.fullType || "东西");
-        const label = TIER_LABEL[pick.tier] || "";
+        const label = tierLabel(pick.tier);
         const key = String(pick.box.containerKey);
 
         // 太远就先走过去；同一个容器扑空过一次就不再试。
@@ -503,8 +575,8 @@ export function* run(params, ctx) {
   }
 
   const parts = [];
-  for (const tier of TIER_ORDER) {
-    if ((tierTakes[tier] || 0) > 0) parts.push(TIER_LABEL[tier] + " " + tierTakes[tier]);
+  for (const tier of tierOrder()) {
+    if ((tierTakes[tier] || 0) > 0) parts.push(tierLabel(tier) + " " + tierTakes[tier]);
   }
   const detail = parts.length > 0 ? "（" + parts.join("、") + "）" : "";
   return ctx.done(
