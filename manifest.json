@@ -107,9 +107,9 @@
       "summary": "睡觉时用 nav_approach 充当“等一帧”，移动意图把睡眠动作顶掉，导致不断 ISWaitWhileGettingUp、疲劳从 0.79 涨到 0.82。这和当初 idle 反复关门打断包扎是同一类错误。新增只打浮字、不碰身体的安全等待原语。"
     },
     "lib/threats.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "raw 的 distance 是直线距离，墙外/窗外僵尸会被算成贴身（现场样本 distance 0.89~1.67 但 sameBuilding/sameRoom/meleeReachable/visible/targetsPlayer 全 false）。把「谁是真威胁」收敛成 lib/threats.js 里的唯…"
+      "summary": "上一提交后 perception 的门禁报 lib.threats 未定义，说明新模块首次提交的加载注册还没生效；用同样内容重提一次以完成注册（逻辑不变）。"
     }
   }
 }
