@@ -27,9 +27,9 @@
       "summary": "motion 反射每帧无视在场意图强推 nav_head，导致技能里的 approach/transfer 被反复取消（recentActions 全是 cancelled）。改为意图存在时让路，且只在僵尸逼近时干预。"
     },
     "reflex/idle.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "上一版在反射里写了 run_skill，但反射动作必须是无原子 syscall，导致 skills 一次都没被启动（control.events 无启动记录）。改为只用原子动作：door_toggle 关最近的开门、nav_approach 走向最近的未翻箱子，并保留 tick 冷却与意图让路。"
+      "summary": "事故：脚伤感染、健康掉到 54 时，包扎动作被 idle 反射反复下发的 door_toggle 顶掉，recentActions 里全是 ISOpenCloseDoor cancelled，bandaged 一直是 false。根因是反射只看 control.intent、不看身体手上有没有活，且对同一扇门反复下发…"
     },
     "skills/loot_matching.js": {
       "version": 4,
