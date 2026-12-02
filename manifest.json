@@ -17,9 +17,9 @@
       "summary": "第 7 代铁证：满耐久单手斧在手上 60 分钟、击杀 0；僵尸在 0.54~6.85 米反复摆动就是「挥到一半被拉走」的签名。guard 的落地保护只认搬运/握武器/开门，不认近战，于是僵尸贴身那几帧 guard 每 4Hz 下发撤离令把 zombie_at_arm / critical_melee_escape 顶…"
     },
     "reflex/tactics.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "nearestHostile 的最后一级回退仍在读 signals.threats.nearest，那是直线距离，会把隔墙僵尸当成贴身威胁，导致无谓逃跑令顶掉搜刮与搬运。改为：hostileNearest 只认 typeof number，其次用 lib.flee.nearestOf（同一套真实威胁判据），都取不到直…"
+      "summary": "tactics 的 4 格逃跑线同样每 250ms 下发撤离令，会和 guard 一起把引擎自发的 zombie_at_arm / critical_melee_escape 顶成 cancelled（第 7 代斧头在手 60 分钟击杀 0 的签名）。新增独立近战闸门 meleeGate，排在落地保护之前：curre…"
     },
     "reflex/motion.js": {
       "version": 7,
