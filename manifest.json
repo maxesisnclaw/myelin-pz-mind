@@ -32,9 +32,9 @@
       "summary": "hold position when nothing needs doing"
     },
     "skills/loot_matching.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "coroutine template: search containers, take matching items"
+      "summary": "厨房里食物类型五花八门，只靠名字片段筛选太笨；补上类别过滤、危险生食默认跳过、件数上限与就近优先。"
     },
     "skills/treat_wounds.js": {
       "version": 1,
