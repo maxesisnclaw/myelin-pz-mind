@@ -12,9 +12,9 @@
       "summary": "signals 里原来没有 landmarks / sectors / gear 三块信息，反射和技能无从判断「哪个方向能走」与「背包里还有没有武器和吃喝」。新增三个只读投影（地标按 distance 升序取前 5、扇区只留 dir/clearDist/blockedBy/zombies/nearestZombie …"
     },
     "reflex/guard.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "撤离一旦被导航层驳回（nav_failed / blocked_by_zombies），重复下发同一个 nav_goto 只是重复失败；在 REJECT_WINDOW_MS 窗口内改为下发 combat_stance peel_retreat 把身体从僵尸身上解出来。同时把兜底撤离动作从 nav_head 换成 na…"
+      "summary": "guard 的 recentlyRejected 只要 reason 含 \"nav\" 就算驳回，于是 nav_arrived 被当成跑不动，刚逃到安全处就切 peel_retreat 站桩；而真正堵死的 blocked_by_zombies 不含 nav 反而不算。改为复用 lib.flee.navFailure（认…"
     },
     "reflex/tactics.js": {
       "version": 4,

@@ -19,6 +19,11 @@
  *         18.56 格一步没走，人从 0.49m 被咬到 0。
  *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false（见 lib/flee）。
  *         → 连这个也被驳回时，说明身体被僵尸卡住了，此时该换「脱身」姿态。
+ * 第 6 代：这个「被驳回」的判据把 **nav_arrived 也算成了失败**（reason 里含 "nav"）。
+ *         于是刚跑到安全处就被判跑不动、切脱身姿态站桩；
+ *         而真正被堵死的 blocked_by_zombies 反而不匹配、判不成失败。
+ *         → 判据统一交给 lib.flee.navFailure：认 fail/block/unreach/stuck/timeout/interrupt，
+ *           见到 arriv/reach/ok/done 一律当成功。
  */
 
 /** 一只有多远才算可以停下来包扎。 */
@@ -30,7 +35,7 @@ const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
 
-/** 撤离动作与方向：统一走 lib/flee。 */
+/** 撤离动作与方向：统一走 lib.flee。 */
 function fleeAction(raw) {
   const shared = lib.flee;
   if (shared && typeof shared.action === "function") return shared.action(raw);
@@ -63,7 +68,7 @@ function fleeAction(raw) {
   };
 }
 
-/** 真实威胁距离：只认 lib/flee / lib/threats 的判据，隔墙的不参与。 */
+/** 真实威胁距离：只认 lib.flee / lib.threats 的判据，隔墙的不参与。 */
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
   if (typeof threats.hostileNearest === "number") return threats.hostileNearest;
@@ -90,12 +95,26 @@ function pinnedNow(view, raw) {
   return false;
 }
 
-/** 上一次撤离是被导航层驳回的吗？（reason=nav_failed / blocked_by_zombies） */
+/** 这条 release 理由是不是真的「没走到」：到达、抵达、完成都不算（本地兜底副本）。 */
+function looksLikeFailure(reason) {
+  const text = String(reason || "").toLowerCase();
+  if (text === "") return false;
+  if (/arriv|reach|ok|done|complet/.test(text)) return false;
+  return /fail|block|unreach|stuck|no_path|nopath|timeout|interrupt/.test(text);
+}
+
+/**
+ * 上一次撤离是被导航层驳回的吗？（nav_failed / blocked_by_zombies / interrupted …）
+ * nav_arrived 是成功，绝不能再被当成撞墙。
+ */
 function recentlyRejected(raw) {
+  const shared = lib.flee;
+  if (shared && typeof shared.navFailure === "function") {
+    return shared.navFailure(raw, REJECT_WINDOW_MS);
+  }
   const control = (raw || {}).control || {};
   const release = control.lastRelease || {};
-  const reason = String(release.reason || "");
-  if (!(reason.indexOf("nav") >= 0 || reason.indexOf("blocked") >= 0)) return false;
+  if (!looksLikeFailure(release.reason)) return false;
   const atMs = Number(release.atMs);
   const now = Number((raw || {}).tick);
   if (!Number.isFinite(atMs) || !Number.isFinite(now)) return true;
@@ -170,7 +189,7 @@ export function step(view, raw, mem) {
   const rejected = recentlyRejected(raw);
 
   // 1) 贴身就是最高优先级。同一份意图重复下发＝续租；
-  //    但如果刚刚已经被导航层驳回过，就换脱身姿态，别拿同一个动作撞三次。
+  //    但如果刚刚真的被驳回过（到达不算），就换脱身姿态，别拿同一个动作撞三次。
   if (pinned || nearest < 2.5) {
     return {
       interrupt: true,
