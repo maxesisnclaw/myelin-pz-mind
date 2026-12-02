@@ -195,6 +195,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "渴是当前最可能的死因（thirst 0.82 且持续上涨，背包 11 件里没有水，周边容器/门窗都是 0）。需要一条专门把渴解决掉的链路：背包→容器→靠 sectors 进屋，并且所有喝水都走 interact_invoke 的 onDrinkFluid 菜单（带着 expectFn 核对，避免索引错位误触），以回读…"
+    },
+    "lib/barefoot.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 11 代的死因是赤脚走了五百多格把脚磨穿、感染后每十秒掉两三个点血直到归零，而找鞋从来没真正跑过（护脚闸门要求 bodyFree，trek 却一直握着 nav 意图）。需要一个不依赖记忆、不读时钟的纯判据库，把「脚伤到哪一档」「还能不能继续赶路」「找鞋半径该多大」说清楚，供 guard 与 skills 共用。"
     }
   }
 }
