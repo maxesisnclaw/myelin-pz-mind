@@ -56,11 +56,21 @@
  *     bodyLocation === "base:socks" 的一律剔除（见 lib/barefoot.socksOnly）。
  * 24) 贴身逃跑（僵尸极近时撤离）与流血优先这两条硬闸门**仍然最高优先**：
  *     barefootGate 见到 flee 的标记（threatGuard:false 且 bleedGuard:false）原样放行。
- * 25) **撤离令永不被「护脚」降速（第 24 代，本次）**：
+ * 25) **撤离令永不被「护脚」降速（第 24 代）**：
  *     任何带 threatGuard:false 且 bleedGuard:false 的动作，pace() / slowDownAction 一律原样放行，
  *     绝不把 run 改成 false。第 13 代的死因就是这条：血 86%→66% 的 8 分钟里每一次撤离
  *     都被降成慢走，僵尸以同样速度恒定吊在 4–6 米外反复打断动作，最后 4 只一起贴身致死；
  *     手动发 run:true 的两次距离立刻从 5.35m 拉到 9.3m —— 只要允许跑就能甩开。
+ * 26) **「靠近」不再是打断理由（第 26 代，本次死因）** —— 出口处统一执行（guardInterrupts）：
+ *     ① zombie_closing 只有在最近真实威胁 **< 2.5 格**、且**最近两帧距离差为负（真的在逼近）**
+ *        时才允许 interrupt:true；**2.5–8 格之间一律 interrupt:false**，
+ *        reason 只写 zombie_near_no_interrupt；
+ *     ② **救命动作豁免**：当前 intent 的 kind 含 bandage，或 state.currentActions 里有
+ *        包扎 / 撕布类动作时，除「贴身 1.5 格且 targetsPlayer 为真」外绝不允许打断，
+ *        reason 写 treat_priority_hold；
+ *     ③ **打断冷却**：同一条 reason 打断过一次就记 raw.tick，3000ms 内不再重复打断；
+ *     ④ zombie_at_arm / critical_melee_escape / 贴身濒死撤离 / 流血优先这四条老硬闸门
+ *        **一个字都没动**，仍然最高优先，连冷却都不受约束。
  *
  * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
  *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
@@ -98,7 +108,7 @@
  *         更糟的是「有鞋」的口径没把袜子踢出去，穿上一双厚袜就以为有鞋了。
  *         于是：出口处统一加赤脚硬闸门（禁 run / 压 20 格 / 60 秒一次找鞋 / interrupt 恒 false），
  *         袜子从「有鞋」口径里彻底剔除。贴身逃跑与流血优先两道硬闸门一个字都没动。
- * 第 24 代（本次）：**护脚把逃生也一起护没了**。血 86%→66% 的 8 分钟里，
+ * 第 24 代：**护脚把逃生也一起护没了**。血 86%→66% 的 8 分钟里，
  *         runBlocked = barefoot && health > 25 恒真，每一次 flee 结果都过 paced() 被降成慢走；
  *         僵尸以同样速度恒定吊在 5–6 米外，4Hz 反复打断每一条动作，最后 4 只一起贴身致死。
  *         手动发 run:true 的两次，距离立刻 5.35m → 9.3m。
@@ -106,6 +116,13 @@
  *           ② 带 threatGuard:false 且 bleedGuard:false 的撤离动作，pace() / slowDownAction
  *              一律原样放行，绝不 slowDownAction；
  *           ③ barefootGate 对撤离动作的放行、以及第 23 代其余闸门，一个字都没动。
+ * 第 26 代（本次）：**一只僵尸在 4–7 米外「跟着」就把所有自救动作掐死**。
+ *         bandage 原语连续三次 accepted 后都在执行中被 zombie_closing 打断，伤口 bandaged
+ *         一直是 false；make_bandage 两次被打断；而那只僵尸从未进入 1 米，血从 86% 磨到 0%。
+ *         → ① 「靠近」要有门槛：必须 < 2.5 格，而且最近两帧距离差为负（真的在逼近）；
+ *           ② 救命动作（包扎 / 撕布 / 找敷料）自带豁免，只有贴脸 1.5 格且 targetsPlayer 才算；
+ *           ③ 同一条 reason 3 秒内只许打断一次，别用同一句话把身体抽成风箱；
+ *           ④ 四条老硬闸门一个字都没动，仍然最高优先。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -125,6 +142,20 @@ const REJECT_WINDOW_MS = 2500;
  * 磨脚远不如被咬致命；血掉到 25 以下才放开跑已经太晚（第 13 代就是那样死的）。
  */
 const ESCAPE_RUN_RANGE = 14;
+
+/**
+ * 打断的四道新闸门（第 26 代）。
+ * 第 13 代的铁证：一只僵尸一直吊在 4–7 米外、从未进入 1 米，靠「靠近」这一个理由
+ * 把 bandage 连掐三次、make_bandage 连掐两次，伤口 bandaged 一直是 false，血从 86% 磨到 0%。
+ *   · ZOMBIE_CLOSING_RANGE = 2.5 —— 只有真威胁进到这个距离、**并且还在逼近**，才叫贴身；
+ *   · ZOMBIE_NEAR_RANGE    = 8   —— 2.5–8 格之间只记账（zombie_near_no_interrupt），绝不打断；
+ *   · POINT_BLANK_RANGE    = 1.5 —— 救命动作唯一的例外：贴身 1.5 格且 targetsPlayer 为真；
+ *   · INTERRUPT_COOLDOWN_MS = 3000 —— 同一条 reason 打断过一次，3 秒内不再重复打断。
+ */
+const ZOMBIE_CLOSING_RANGE = 2.5;
+const ZOMBIE_NEAR_RANGE = 8;
+const POINT_BLANK_RANGE = 1.5;
+const INTERRUPT_COOLDOWN_MS = 3000;
 
 /** 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。 */
 const RETRY_MIN_MS = 12000;
@@ -247,6 +278,29 @@ const TRAVEL_SKILL_HINT = /trek|wall_follow|march|scavenge_run|sweep_area|grid_s
 const SHOE_SKILL_HINT = /find_shoes|findshoes|shoe_hunt|shoes_hunt|find_footwear/i;
 
 /**
+ * 「救命动作」的名字特征（第 26 代）。
+ * intent.kind 含 bandage、或 state.currentActions 里有包扎 / 撕布类动作，
+ * 这一帧就进入 treat_priority_hold：除贴身 1.5 格且 targetsPlayer 外绝不许打断。
+ * 口径刻意宽到「找敷料 / 撕布 / 处理伤口」—— 第 13 代被掐掉的正是 bandage 与 make_bandage。
+ */
+const TREAT_ACTION_HINT = /bandage|RipClothing|ISRip|rip_?cloth|make_bandage|tear_?cloth|treat|dressing/i;
+
+/**
+ * 「因为僵尸靠近才想跑」的理由（第 26 代）：只有这两条受距离 / 逼近两道闸门约束。
+ * 其余撤离理由各有自己的硬闸门，不在这里受审。
+ */
+const ZOMBIE_PROXIMITY_REASON = /zombie_closing|dressing_search_abort/i;
+
+/**
+ * 四条老硬闸门（第 26 代一个字都没动）：
+ *   zombie_at_arm（贴身）/ critical_melee_escape（濒死贴身撤离）/
+ *   low_health_escape（血见底撤离）/ bleeding_* 与 treat_hold_bandage_direct（流血优先）。
+ * 命中它们的 interrupt 原样放行，连打断冷却都不受约束。
+ */
+const HARD_GATE_REASON =
+  /critical_melee_escape|zombie_at_arm|low_health_escape|bleeding_|treat_hold_bandage_direct/i;
+
+/**
  * 「落地型」动作：搬一件东西进背包、把武器握到手上。
  * 这两件事被顶掉一次就等于白干一次，桥那边只看到 accepted:true，背包永远是空的。
  */
@@ -280,7 +334,8 @@ const fallbackMemory = {
   dressingIdleAt: null,
   dressingIdleCloth: null,
   dressingIdleDressing: null,
-  putridBandageAt: null
+  putridBandageAt: null,
+  intrAt: null
 };
 
 /**
@@ -297,6 +352,20 @@ const footTrace = { x: null, y: null, z: null };
  * 「这一刀在飞多久了」的观测记忆。
  */
 const meleeTrace = { sig: null, at: 0 };
+
+/**
+ * 最近两帧的「真实威胁距离」（第 26 代）。
+ * 同一帧（同一个 raw.tick）被多次调用时只覆盖最新样本、不重复入栈 ——
+ * guard 在每个 syscall 之前都会跑一次，同一份快照会被读好几遍。
+ */
+const threatTrace = { tick: null, last: null, prev: null };
+
+/**
+ * 打断冷却账本（第 26 代）：规范化后的 reason → 上一次真的打断时的 raw.tick。
+ * mem 里只能存数字，所以理由字符串单独存一份（热加载丢了就退回模块级这份）。
+ */
+const interruptAt = Object.create(null);
+const interruptLast = { key: "", at: 0 };
 
 /** 拿不到任何时钟时的兜底：赤脚找鞋在这一段里最多只派一次。 */
 let shoeBlindSent = false;
@@ -458,6 +527,161 @@ function nearestHostile(view, raw) {
     if (Number.isFinite(distance) && distance < best) best = distance;
   }
   return best;
+}
+
+/* ── 第 26 代：距离趋势 / 救命动作 / 打断冷却 ─────────────────── */
+
+/**
+ * 记一帧真实威胁距离，并回答「是不是真的在逼近」。
+ * 判据只有一条：最近两帧的距离差为负（距离差 = 本帧 − 上帧）。
+ *   · 同一个 raw.tick 里的重复调用只覆盖最新样本，不算新的一帧；
+ *   · 一个样本都没有（首帧 / 场上没威胁）时返回 false —— 缺数据不许当「在逼近」用。
+ */
+function noteThreat(raw, nearest) {
+  const tickRaw = Number((raw || {}).tick);
+  const tick = Number.isFinite(tickRaw) && tickRaw > 0 ? tickRaw : 0;
+  const value = Number.isFinite(nearest) && nearest > 0 ? nearest : null;
+
+  if (tick > 0 && threatTrace.tick === tick) {
+    threatTrace.last = value;
+    return threatClosing();
+  }
+  threatTrace.prev = threatTrace.last;
+  threatTrace.last = value;
+  threatTrace.tick = tick > 0 ? tick : null;
+  return threatClosing();
+}
+
+/** 最近两帧的距离差是不是负的（真的在变小）。 */
+function threatClosing() {
+  const last = threatTrace.last;
+  const prev = threatTrace.prev;
+  if (typeof last !== "number" || typeof prev !== "number") return false;
+  if (!(last > 0) || !(prev > 0)) return false;
+  return last - prev < 0;
+}
+
+/**
+ * 贴身 1.5 格、而且真的冲着人来（targetsPlayer）—— 救命动作唯一的例外情形。
+ * meleeReachable 也算：引擎说伸手就够得到，那就是贴脸。
+ */
+function pointBlankTargeting(raw) {
+  for (const zombie of listOf(((raw || {}).state || {}).nearestZombies)) {
+    if (!zombie) continue;
+    if (zombie.meleeReachable === true) return true;
+    const distance = strictNumber(zombie.distance);
+    if (distance === null || distance > POINT_BLANK_RANGE) continue;
+    if (zombie.targetsPlayer === true) return true;
+  }
+  return false;
+}
+
+/** 身体此刻手上 / 意图里关于「救命动作」的文字（只扫一层，够用且便宜）。 */
+function treatActionText(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  let text = "";
+  if (intent && typeof intent === "object") {
+    const params = intent.params || {};
+    const inner = (params.params && typeof params.params === "object") ? params.params : {};
+    text += " " + String(intent.kind || "") + " " + String(intent.stance || "")
+      + " " + String(params.skill || "") + " " + String(params.name || "")
+      + " " + String(inner.skill || "") + " " + String(inner.name || "");
+  }
+  const state = (raw || {}).state || {};
+  for (const entry of listOf(state.currentActions)) {
+    text += " " + actionLabel(entry);
+  }
+  return text;
+}
+
+/**
+ * 现在是不是正在做救命动作（第 26 代）：
+ *   · 当前 intent 的 kind 含 bandage；
+ *   · 或 state.currentActions 里有包扎 / 撕布类动作。
+ * 命中就进 treat_priority_hold：除了贴身 1.5 格且 targetsPlayer，任何分支都不许打断。
+ */
+function treatInProgress(raw) {
+  return TREAT_ACTION_HINT.test(treatActionText(raw));
+}
+
+/** 冷却账本用的稳定键：去掉括号里的明细，只留理由本名。 */
+function reasonKey(reason) {
+  const text = String(reason || "");
+  const cut = text.indexOf("(");
+  return (cut >= 0 ? text.slice(0, cut) : text).trim();
+}
+
+/** 上一次真的打断用的是哪条 reason（mem 优先，模块级兜底）。 */
+function lastInterruptKey(mem) {
+  if (mem && typeof mem === "object" && typeof mem.intrReason === "string" && mem.intrReason !== "") {
+    return mem.intrReason;
+  }
+  return interruptLast.key;
+}
+
+/** 记一笔：这条 reason 在这一刻真的打断过。 */
+function noteInterrupt(mem, clock, key) {
+  if (!(clock > 0)) return;
+  interruptAt[key] = clock;
+  interruptLast.key = key;
+  interruptLast.at = clock;
+  remember(mem, "intrAt", clock);
+  if (mem && typeof mem === "object") mem.intrReason = key;
+}
+
+/** 同一条 reason 是不是还在 3000ms 的打断冷却里。拿不到时钟就不冷却。 */
+function interruptCooling(mem, clock, key) {
+  if (!(clock > 0)) return false;
+  let at = Number(interruptAt[key]);
+  if (!Number.isFinite(at) || !(at > 0)) {
+    const stored = recall(mem, "intrAt");
+    if (stored !== null && stored > 0 && lastInterruptKey(mem) === key) at = stored;
+  }
+  if (!Number.isFinite(at) || !(at > 0)) return false;
+  if (clock < at) return true;
+  return clock - at < INTERRUPT_COOLDOWN_MS;
+}
+
+/**
+ * 打断的统一仲裁（第 26 代）。所有出口的结果都过这里。
+ *
+ * 顺序就是优先级，一行都不许调换：
+ *   0) interrupt 不是 true → 不动；
+ *   1) 四条老硬闸门 → 原样放行（连冷却都不吃）；
+ *   2) 救命动作正在进行 → 除贴身 1.5 格且 targetsPlayer，一律 treat_priority_hold；
+ *   3) 「僵尸靠近型」的理由 → 必须 < 2.5 格、且最近两帧距离差为负，否则 zombie_near_no_interrupt；
+ *   4) 同一条 reason 3000ms 内不重复打断；
+ *   5) 放行，并记下这一刻。
+ */
+function guardInterrupts(result, ctx) {
+  if (!result || typeof result !== "object") return result;
+  if (result.interrupt !== true) return result;
+  const key = reasonKey(result.reason);
+
+  // 1) 四条老硬闸门：贴身 / 濒死贴身撤离 / 血见底撤离 / 流血优先。
+  if (HARD_GATE_REASON.test(key)) return result;
+
+  // 2) 救命动作豁免：包扎、撕布、找敷料正在进行时，只有贴脸才算真危险。
+  if (ctx && ctx.treatHold === true && ctx.pointBlank !== true) {
+    return { interrupt: false, action: null, reason: "treat_priority_hold" };
+  }
+
+  // 3) 靠近不是理由：必须够近（< 2.5 格）而且真的在逼近（两帧距离差为负）。
+  if (ZOMBIE_PROXIMITY_REASON.test(key)) {
+    const close = ctx && Number.isFinite(ctx.nearest) && ctx.nearest < ZOMBIE_CLOSING_RANGE;
+    if (!close || !ctx || ctx.closing !== true) {
+      return { interrupt: false, action: null, reason: "zombie_near_no_interrupt" };
+    }
+  }
+
+  // 4) 打断冷却：同一句话 3 秒内只打断一次，别把身体抽成风箱。
+  if (ctx && interruptCooling(ctx.mem, ctx.clock, key)) {
+    return { interrupt: false, action: null, reason: "interrupt_cooldown(" + key + ")" };
+  }
+
+  if (ctx) noteInterrupt(ctx.mem, ctx.clock, key);
+  return result;
 }
 
 /**
@@ -1724,6 +1948,14 @@ function stepInner(view, raw, mem) {
   const intent = hasIntent(raw);
   const bodyFree = !intent && !busy;
 
+  // ── 第 26 代的三份判据：距离趋势 / 救命动作 / 贴脸冲着人来 ────────
+  // 距离趋势：只有「最近两帧距离差为负」才算真的在逼近（缺数据一律不算）。
+  const closing = noteThreat(raw, nearest);
+  // 救命动作：intent.kind 含 bandage，或 currentActions 里有包扎 / 撕布类动作。
+  const treatHold = treatInProgress(raw);
+  // 贴脸 1.5 格且 targetsPlayer —— 救命动作豁免的唯一例外。
+  const pointBlank = treatHold ? pointBlankTargeting(raw) : false;
+
   const endurance = enduranceOf(view, raw);
   const exhausted = endurance !== null && endurance < MIN_ENDURANCE;
 
@@ -1749,7 +1981,7 @@ function stepInner(view, raw, mem) {
   footTravelNow(mem, raw, barefoot && !inDanger);
 
   // 第 22 条：赤脚且**附近没有真实威胁**、血还够（> 25）时，guard 下发的移动只改参数 run:false。
-  // 第 24 代（本次）：只要真实威胁进了 ESCAPE_RUN_RANGE（14 格），runBlocked 一律为 false ——
+  // 第 24 代：只要真实威胁进了 ESCAPE_RUN_RANGE（14 格），runBlocked 一律为 false ——
   //   赤脚也允许跑。第 13 代的死法就是这条线定得太高：血 86%→66% 的 8 分钟里每一帧撤离都被降成
   //   慢走，僵尸以同样速度恒定吊在 5–6 米外反复打断动作，最后 4 只一起贴身致死。
   //   磨脚远不如被咬致命；「血掉到 25 以下才放开跑」已经太晚。
@@ -1766,11 +1998,26 @@ function stepInner(view, raw, mem) {
   const shoeNow = () => (barefoot
     ? shoeSearchStep(mem, clock, nearest, raw, feet.feetWound)
     : null);
+  /**
+   * 唯一的出口（第 26 代）。所有返回都必须过这里：
+   *   ① 先 pace()（赤脚慢走 + 第 25 条的撤离放行，一个字没动）；
+   *   ② 再 guardInterrupts() 过三道新闸门（距离趋势 / 救命动作 / 打断冷却）。
+   * 四条老硬闸门在 guardInterrupts 里第一顺位原样放行。
+   */
+  const finish = (result) => guardInterrupts(paced(result, pace), {
+    mem: mem,
+    clock: clock,
+    nearest: nearest,
+    closing: closing,
+    treatHold: treatHold,
+    pointBlank: pointBlank
+  });
 
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
+  //    第 26 代：这是老硬闸门，不受任何新闸门约束。
   if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
-    return paced(fleeResult(raw, rejected, "critical_melee_escape"), pace);
+    return finish(fleeResult(raw, rejected, "critical_melee_escape"));
   }
 
   // 0.1) 近战保护：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
@@ -1823,11 +2070,11 @@ function stepInner(view, raw, mem) {
       return idleResult(idleNote);
     } else if (dressed && !busy) {
       remember(mem, "treatRetryAt", clock);
-      return {
+      return finish({
         interrupt: false,
         reason: "treat_hold_bandage_direct",
         action: bandageAction()
-      };
+      });
     } else {
       if (cooling) {
         return { interrupt: false, action: null, reason: "treat_hold_cooling" };
@@ -1847,27 +2094,37 @@ function stepInner(view, raw, mem) {
       if (!dispatchedNow.action) {
         return idleResult(dispatchedNow.reason);
       }
-      return paced(dispatchedNow, pace);
+      return finish(dispatchedNow);
     }
   }
 
   // 1) 贴身就是最高优先级。（硬闸门，一个字都没动。）
-  if (pinned || nearest < 2.5) {
-    return paced(fleeResult(raw, rejected, pinned ? "zombie_at_arm" : "zombie_closing"), pace);
+  if (pinned) {
+    return finish(fleeResult(raw, rejected, "zombie_at_arm"));
+  }
+
+  // 1.1) 第 26 代：**「靠近」不再是打断理由**。
+  //   只有真实威胁 < 2.5 格、且最近两帧距离差为负（真的在逼近）时，zombie_closing 才允许
+  //   interrupt:true；差一步的距离、或者吊在 2.5–8 米外的跟随者，一律由 guardInterrupts
+  //   降成 interrupt:false + reason zombie_near_no_interrupt。
+  //   第 13 代就是「一只僵尸在 4–7 米跟着」把三次 bandage、两次 make_bandage 全部掐掉。
+  if (Number.isFinite(nearest) && nearest < ZOMBIE_CLOSING_RANGE && closing === true) {
+    return finish(fleeResult(raw, rejected, "zombie_closing"));
   }
 
   // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。（硬闸门，未动。）
   if (lowHealth && nearest < 12) {
-    return paced(fleeResult(raw, rejected, "low_health_escape"), pace);
+    return finish(fleeResult(raw, rejected, "low_health_escape"));
   }
 
   const supply = supplyOf(raw);
   const searchAt = recall(mem, "dressingSearchAt");
 
   // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
+  //    第 26 代：这一条也受「靠近不是理由」约束 —— 2.5 格外的跟随者不许掐掉正在跑的找敷料。
   const searchLive = dressingSearchFresh(searchAt, clock);
   if (bleeding.length > 0 && searchLive && supplySkillRunning(raw) && nearest <= ABORT_RANGE) {
-    return paced(fleeResult(raw, false, "dressing_search_abort"), pace);
+    return finish(fleeResult(raw, false, "dressing_search_abort"));
   }
 
   // 4) 流血 + 一件现成敷料都没有 → 必须有一条真正能拿到布的路线在走。
@@ -1900,7 +2157,7 @@ function stepInner(view, raw, mem) {
       if (!dispatchedNow.action) {
         return idleResult(dispatchedNow.reason);
       }
-      return paced(dispatchedNow, pace);
+      return finish(dispatchedNow);
     }
   } else {
     // 敷料到手、或伤口已经包上不再流血：把这几条记忆清干净。
@@ -1909,21 +2166,21 @@ function stepInner(view, raw, mem) {
 
   // 5) 流血 + 真的安全 + 身上有敷料 → 包扎。没有敷料就别下空令。
   if (bleeding.length > 0 && dressed && !busy && nearest > TREAT_RANGE) {
-    return {
+    return finish({
       interrupt: false,
       reason: "bleeding_safe_to_treat",
       action: bandageAction()
-    };
+    });
   }
 
   // 6) 敷料快失效：立刻换。伤口敞着比饿着更危险。
   const fading = fadingBandage(raw);
   if (fading && dressed && !busy && nearest > TREAT_RANGE) {
-    return {
+    return finish({
       interrupt: false,
       reason: "bandage_failing_rewrap",
       action: bandageAction()
-    };
+    });
   }
 
   // ── 6.3) 赤脚 ⇒ 去找鞋（第 21 条，第 23 代收紧口径）─────────────
@@ -1934,7 +2191,7 @@ function stepInner(view, raw, mem) {
 
   // ── 6.4) 感染 / 局部见底的伤口（第 21 代，第 20 条）──────────────
   const putrid = putridGate(mem, clock, raw, counts);
-  if (putrid) return putrid;
+  if (putrid) return finish(putrid);
 
   // 7) 饥渴兜底。
   const hunger = Number(vitals.hunger);
@@ -1951,7 +2208,7 @@ function stepInner(view, raw, mem) {
   const starving = Number.isFinite(hunger) && hunger >= 0.6 && supply.food;
 
   if (parched || starving) {
-    return {
+    return finish({
       interrupt: false,
       reason: starving ? "starving_fix_vitals" : "parched_fix_vitals",
       action: {
@@ -1961,7 +2218,7 @@ function stepInner(view, raw, mem) {
           params: { hungerThreshold: 0.5, thirstThreshold: 0.5, maxItems: 3 }
         }
       }
-    };
+    });
   }
 
   // 什么都没派：赤脚时 still 留一行账，方便观众与日志对上号。
@@ -1971,17 +2228,30 @@ function stepInner(view, raw, mem) {
 }
 
 /**
- * 对外的 step：先跑主体，再把动作过一遍赤脚硬闸门（第 23 代）。
+ * 对外的 step：先跑主体，再补一行「僵尸就在旁边但没打断」的账，
+ * 最后把动作过一遍赤脚硬闸门（第 23 代）。
  * 这一层是「不管哪个分支派了什么，赤脚下都别想带 run:true、别想一趟走超 20 格」的保证。
  * interrupt / reason / log 一个字都不改。
  * 撤离动作（threatGuard:false 且 bleedGuard:false）在 barefootGate 里原样放行 —— 第 24 代未动。
+ * 第 26 代只补一件事：这一帧静默、而真实威胁就在 8 格以内时，reason 写 zombie_near_no_interrupt，
+ * 让日志一眼看出「是它站在旁边，而不是 guard 瞎了」；interrupt 一个字都不改。
  */
 export function step(view, raw, mem) {
   const result = stepInner(view, raw, mem);
-  if (!result || !result.action) return result;
-  const gated = barefootGate(result.action, raw);
-  if (gated === result.action) return result;
-  return Object.assign({}, result, { action: gated });
+  if (!result) return result;
+
+  let out = result;
+  if (!out.reason) {
+    const nearest = nearestHostile(view, raw);
+    if (Number.isFinite(nearest) && nearest <= ZOMBIE_NEAR_RANGE) {
+      out = Object.assign({}, out, { reason: "zombie_near_no_interrupt" });
+    }
+  }
+  if (!out.action) return out;
+
+  const gated = barefootGate(out.action, raw);
+  if (gated === out.action) return out;
+  return Object.assign({}, out, { action: gated });
 }
 
 export const CONSTANTS = {
@@ -1996,6 +2266,10 @@ export const CONSTANTS = {
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
   ESCAPE_RUN_RANGE: ESCAPE_RUN_RANGE,
+  ZOMBIE_CLOSING_RANGE: ZOMBIE_CLOSING_RANGE,
+  ZOMBIE_NEAR_RANGE: ZOMBIE_NEAR_RANGE,
+  POINT_BLANK_RANGE: POINT_BLANK_RANGE,
+  INTERRUPT_COOLDOWN_MS: INTERRUPT_COOLDOWN_MS,
   LANDING_GRACE_MS: LANDING_GRACE_MS,
   MELEE_GRACE_MS: MELEE_GRACE_MS,
   MELEE_ESCAPE_HEALTH: MELEE_ESCAPE_HEALTH,
