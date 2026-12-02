@@ -142,9 +142,9 @@
       "summary": "现场铁证：building 16 南侧四扇 locked:true 的门被挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全 cancelled（没有匹配钥匙），白跑四趟；唯一进过的 building 18 那扇门是 locked:fals…"
     },
     "skills/scavenge_run.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "现场实测：人站在一间已翻干净的 hall 里连跑两趟，两趟都报「本来就在屋里，翻了 1 轮，没有值得拿的东西」并直接 ctx.done，一步没动，而门外整条街没搜。根因是 loot 循环 pick===null 就地收工，技能里没有「离屋」这一步，也没有「再找下一栋」的循环。本版把三件事拆开：①离屋（优先翻 barr…"
+      "summary": "现场：冰箱距离 4 格、explored=true、7 件货（火腿 1560 卡 / 橘子酱 / 桃子 / 牛奶 amount=1 / 巧克力奶 0.25），lootRadius 传 7，技能却报「搜了 1 栋楼（1 栋是空的），被堵在屋里出不去」，同一时刻 control.armed=false、paused=tr…"
     },
     "skills/enter_and_loot.js": {
       "version": 2,
