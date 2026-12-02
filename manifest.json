@@ -17,9 +17,9 @@
       "summary": "guard 的 recentlyRejected 只要 reason 含 \"nav\" 就算驳回，于是 nav_arrived 被当成跑不动，刚逃到安全处就切 peel_retreat 站桩；而真正堵死的 blocked_by_zombies 不含 nav 反而不算。改为复用 lib.flee.navFailure（认…"
     },
     "reflex/tactics.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 5 代逃跑方位把角色送进另一群僵尸：背离方位净空<3 就丢弃，改挑 clearDist 最大的扇区，造成「净空 20 但里面站着 2 只」。改为扇区打分 clearDist - 6*zombies - (有僵尸再 -5)，solid/wall 且净空<2 的扇区直接排除，背离方位只在分数不低于最优 0.5 时采用…"
+      "summary": "tactics 的无武器逃命半径 6 米，让街边 5-10 米的游荡僵尸把人 4Hz 一直驱赶、反复顶掉搜刮航点；真正的接管线是 guard 的 2.5 米，所以收到 4 米。同时把逃跑动作从 nav_head(14/16) 换成 lib.flee.action，和 guard/motion 下发字面同一份 nav_…"
     },
     "reflex/motion.js": {
       "version": 3,
