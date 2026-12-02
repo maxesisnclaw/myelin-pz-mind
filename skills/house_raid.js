@@ -15,6 +15,19 @@
  * 现在照 reflex/tactics.js 读 lib.flee 的写法：在函数里 `lib.loot && lib.loot.TIER_RANK`，
  * 取不到就用本地同一套数值（医疗 5 > 水 4 > 工具 3 > 食物 2 > 容器 1）。
  *
+ * ── 这一版修的账：拿身体去撞锁着的门 ─────────────────────────────
+ * 现场铁证：building 16 南侧四扇门 locked:true、barricaded:false。
+ * 上一版把它们当候选，挨个 nav_approach 走过去、door_toggle(unlock)、door_toggle(open)，
+ * recentActions 里 seq27/28/30/32 连续四条 ISLockDoor outcome 全是 cancelled ——
+ * 没有匹配的钥匙，游戏连动作都不肯做完。四扇门、四趟步法、四条废动作。
+ * 而这一代唯一成功进去的 building 18，那扇门是 locked:false。
+ * 所以判据整体搬到 lib/doors.js（全仓唯一一份）：
+ *   · locked === true 的门**默认直接跳过**，不走过去、不试 unlock；
+ *   · 只有背包里真有钥匙类物品、且能和这扇门对上（门快照带 keyId 这类显式标识，
+ *     或者门快照带楼名 / 名牌而钥匙名字里有对应特征词）才允许试一次；
+ *   · 一个入口都不剩时，收尾要说清是「门窗全被钉死」「门锁着没钥匙」还是「够不到」，
+ *     而不是笼统的「试了 4 个门/窗都没能进去」—— 前者该换楼，后者值得绕一小步再试。
+ *
  * ── 行为 ───────────────────────────────────────────────────────
  * 就近找一栋有门或窗的楼 → 从门进（没门、开不了就 climb_window 翻窗）→
  * 进门后用 door_toggle 关上身后的门 → 在室内按优先级把容器搜一遍：
@@ -27,7 +40,11 @@
 export const SKILL_META = {
   name: "house_raid",
   description:
-    "Enter the nearest building through a door (or climb a window), shut the door behind you, then loot its containers by priority — medical, water, tool, food, container — equipping any weapon at once and climbing out a window if a zombie gets inside.",
+    "Enter the nearest building through a door (or climb a window), shut the door behind you, " +
+    "then loot its containers by priority — medical, water, tool, food, container — equipping " +
+    "any weapon at once and climbing out a window if a zombie gets inside. Locked doors are " +
+    "skipped outright unless a carried key really matches that door; the final report separates " +
+    "barricaded entries, locked-without-key entries and unreachable ones.",
   params: {
     maxDist: "how far to look for a door or window, in tiles (default 14)",
     lootRadius: "only grab from containers within this many tiles (default 5)",
@@ -69,13 +86,150 @@ const TOOL_WORDS =
 
 /** lib.loot 没就位时的兜底：和 lib/loot.js 里 TIER_RANK 完全同一套数值。 */
 const FALLBACK_TIER_RANK = { medical: 5, water: 4, tool: 3, food: 2, container: 1 };
-const FALLBACK_TIER_LABEL = { medical: "医疗", water: "水", tool: "工具", food: "食物", container: "容器" };
+const FALLBACK_TIER_LABEL = {
+  medical: "医疗",
+  water: "水",
+  tool: "工具",
+  food: "食物",
+  container: "容器"
+};
 const FALLBACK_TIER_ORDER = ["medical", "water", "tool", "food", "container"];
 
 function num(value, fallback) {
   const number = Number(value);
   if (Number.isFinite(number)) return number;
   return Number.isFinite(Number(fallback)) ? Number(fallback) : 0;
+}
+
+/**
+ * lib.doors 的唯一入口：只在调用时取（加载顺序会踩空）。
+ * 取不到时用同一套最要紧的判据兜底 —— 宁可保守，也不许再拿身体去撞锁着的门。
+ */
+function doorsOf() {
+  const shared = lib.doors;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+/** 「这把钥匙对得上这扇门吗」；取不到 lib.doors 时一律当对不上（默认跳过）。 */
+function keyMatches(raw, row) {
+  const shared = doorsOf();
+  if (shared && typeof shared.keyMatches === "function") return shared.keyMatches(raw, row);
+  return false;
+}
+
+/** 这一行是门还是窗；取不到 lib.doors 时用同规则的本地副本。 */
+function kindOf(row) {
+  const shared = doorsOf();
+  if (shared && typeof shared.kindOf === "function") return shared.kindOf(row);
+  if (!row) return "";
+  const kind = String(row.type || "");
+  const klass = String(row.class || "");
+  if (kind === "window" || klass === "IsoWindow") return "window";
+  if (kind === "door" || klass === "IsoDoor") return "door";
+  return "";
+}
+
+/** 失败种类的短标签；取不到 lib.doors 时用同一套中文。 */
+function failLabel(reason) {
+  const shared = doorsOf();
+  const table = shared && shared.FAIL_LABEL;
+  if (table && typeof table === "object" && typeof table[String(reason)] === "string") {
+    return table[String(reason)];
+  }
+  const local = {
+    barricade: "门窗全被钉死",
+    locked: "门锁着没钥匙",
+    unreachable: "够不到",
+    blocked: "打不开",
+    far: "离得太远",
+    other: "认不出入口"
+  };
+  return local[String(reason)] || "进不去";
+}
+
+/** 「门锁着没钥匙 4 扇，门窗全被钉死 2 处」这种一句话；一条都没命中返回空串。 */
+function failureText(votes) {
+  const shared = doorsOf();
+  if (shared && typeof shared.countReasons === "function" && typeof shared.failureText === "function") {
+    return String(shared.failureText(shared.countReasons(votes)) || "");
+  }
+  const counts = {};
+  const order = ["barricade", "locked", "unreachable", "blocked", "far", "other"];
+  for (const key of Object.keys(votes || {})) {
+    const reason = String(votes[key] || "other");
+    counts[reason] = num(counts[reason], 0) + 1;
+  }
+  const parts = [];
+  for (const reason of order) {
+    if (num(counts[reason], 0) > 0) parts.push(failLabel(reason) + " " + num(counts[reason], 0));
+  }
+  return parts.join("，");
+}
+
+/**
+ * 候选入口：交给 lib/doors 裁 —— 被钉死的、锁着又没对应钥匙的、别的楼层的、太远的
+ * 全部在筛选阶段就出局，这里拿到的每一个都值得走一趟。
+ * 返回 { list, rejected }；取不到 lib.doors 时用保守的本地版本（照样跳过 locked）。
+ */
+function pickEntries(raw, maxDist, floor) {
+  const shared = doorsOf();
+  if (shared && typeof shared.pickEntries === "function") {
+    const picked = shared.pickEntries(raw, { maxDist: maxDist, z: floor, limit: MAX_CANDIDATES });
+    return {
+      list: lib.asList(picked && picked.list),
+      rejected: lib.asList(picked && picked.rejected)
+    };
+  }
+
+  const doors = [];
+  const windows = [];
+  const rejected = [];
+  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (!row) continue;
+    const kind = kindOf(row);
+    if (kind === "") {
+      rejected.push({ objectKey: row.objectKey, reason: "other" });
+      continue;
+    }
+    if (row.barricaded === true) {
+      rejected.push({ objectKey: row.objectKey, reason: "barricade" });
+      continue;
+    }
+    const distance = Number(row.distance);
+    if (Number.isFinite(distance) && distance > maxDist) {
+      rejected.push({ objectKey: row.objectKey, reason: "far" });
+      continue;
+    }
+    const rowZ = Number(row.z);
+    if (Number.isFinite(rowZ) && Number.isFinite(Number(floor)) && rowZ !== Number(floor)) {
+      rejected.push({ objectKey: row.objectKey, reason: "far" });
+      continue;
+    }
+    const near = Number.isFinite(distance) ? distance : Infinity;
+    if (kind === "window") {
+      if (row.climbable === false) {
+        rejected.push({ objectKey: row.objectKey, reason: "blocked" });
+        continue;
+      }
+      windows.push({ row: row, distance: near, keyed: 0, shut: row.open === true ? 0 : 1 });
+      continue;
+    }
+    if (row.locked === true && keyMatches(raw, row) !== true) {
+      // 锁着又没有对得上的钥匙：一步都不走，直接记成「门锁着没钥匙」。
+      rejected.push({ objectKey: row.objectKey, reason: "locked" });
+      continue;
+    }
+    const keyed = row.locked === true ? 1 : 0;
+    doors.push({ row: row, distance: near, keyed: keyed, shut: row.open === true ? 0 : 1 });
+  }
+  const order = (left, right) =>
+    left.keyed - right.keyed || left.shut - right.shut || left.distance - right.distance;
+  doors.sort(order);
+  windows.sort(order);
+  const list = [];
+  for (const one of doors) list.push(one.row);
+  for (const one of windows) list.push(one.row);
+  return { list: list.slice(0, MAX_CANDIDATES), rejected: rejected };
 }
 
 /** lib.loot 的唯一入口：只在调用时取，绝不在模块顶层读它的表。 */
@@ -105,7 +259,9 @@ function tierOf(item) {
     if (num(item.weapon.condition, 1) <= 0) return null;
     return "tool";
   }
-  if (item.bag && (num(item.bag.capacity, 0) > 0 || num(item.bag.weightReduction, 0) > 0)) return "container";
+  if (item.bag && (num(item.bag.capacity, 0) > 0 || num(item.bag.weightReduction, 0) > 0)) {
+    return "container";
+  }
   if (lib.energyOf(item) > 0) return "food";
   return null;
 }
@@ -120,7 +276,9 @@ function subScore(tier, item) {
 /** 现在装不装得下：硬线是真实 maxWeight，软线是预算，医疗小件允许跨软线。 */
 function fits(entry, carried, budget, maxWeight) {
   const shared = lootOf();
-  if (shared && typeof shared.fitsNow === "function") return shared.fitsNow(entry, carried, budget, maxWeight);
+  if (shared && typeof shared.fitsNow === "function") {
+    return shared.fitsNow(entry, carried, budget, maxWeight);
+  }
   const after = carried + entry.weight;
   if (after > maxWeight + 1e-6) return false;
   if (after <= budget + 1e-6) return true;
@@ -232,45 +390,18 @@ function insideOf(raw) {
   return Boolean(state.roomName);
 }
 
-/**
- * 候选入口：门优先（没上锁的排在前面，再按距离），门走不通才轮到窗。
- * 栅栏封死的、被钉死的直接跳过 —— 那是给下一趟留的活。
- */
-function entries(raw, maxDist) {
-  const doors = [];
-  const windows = [];
+/** 快照里这一扇门 / 窗的当前状态；找不到就返回 null（门可能已经不在视野里）。 */
+function doorRow(raw, objectKey) {
   for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
-    if (!row) continue;
-    if (row.barricaded === true) continue;
-    const distance = Number(row.distance);
-    if (Number.isFinite(distance) && distance > maxDist) continue;
-    const kind = String(row.type || "");
-    const isDoor = kind === "door" || String(row.class || "") === "IsoDoor";
-    const isWindow = kind === "window" || String(row.class || "") === "IsoWindow";
-    if (!isDoor && !isWindow) continue;
-    const scored = {
-      entry: row,
-      distance: Number.isFinite(distance) ? distance : Infinity,
-      locked: isDoor && row.locked === true ? 1 : 0
-    };
-    if (isDoor) doors.push(scored);
-    else windows.push(scored);
+    if (String(row.objectKey) === String(objectKey)) return row;
   }
-  const order = (left, right) => (left.locked - right.locked) || (left.distance - right.distance);
-  doors.sort(order);
-  windows.sort(order);
-  const out = [];
-  for (const row of doors) out.push(row.entry);
-  for (const row of windows) out.push(row.entry);
-  return out.slice(0, MAX_CANDIDATES);
+  return null;
 }
 
 /** 这扇门现在还开着吗（桥说 ok 不等于门真的开了）。 */
 function doorOpen(raw, objectKey) {
-  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
-    if (String(row.objectKey) === String(objectKey)) return row.open === true;
-  }
-  return false;
+  const row = doorRow(raw, objectKey);
+  return row ? row.open === true : false;
 }
 
 /** 手上握着的就是这件吗（装备是异步的，一帧之内看不到结果很正常）。 */
@@ -281,50 +412,70 @@ function heldMatches(raw, itemId, name) {
   return Boolean(name) && String(held.name || "") === String(name);
 }
 
-/** 进屋：门就开锁开门再走进 insideSquare；窗就翻过去。任何一步失败都返回 false，交给下一个候选。 */
+/**
+ * 进屋：门就开门再走进 insideSquare；窗就翻过去。
+ * 返回 { ok:true, row } 或 { ok:false, reason }，reason 直接来自 lib/doors 的分类
+ * （barricade / locked / unreachable / blocked），收尾报告照这个分类说话。
+ *
+ * 锁着的门在这里再核一次钥匙：走到门口的这段时间门可能刚被人关上锁上，
+ * 而且只有真的对得上才下发 unlock —— 没对上就直接返回 locked，一步都不多走。
+ */
 function* enter(ctx, row) {
   const z = num(row.z, 0);
   const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
-  if (!approach || approach.ok !== true) return false;
+  if (!approach || approach.ok !== true) return { ok: false, reason: "unreachable" };
 
-  const isWindow = String(row.type) === "window" || String(row.class) === "IsoWindow";
-  if (isWindow) {
-    let climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+  // 走动这几帧里门的状态可能变了（被人关上、刚被钉死），一律以最新快照为准。
+  const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+  const kind = kindOf(live) || kindOf(row);
+
+  if (live.barricaded === true) return { ok: false, reason: "barricade" };
+
+  if (kind === "window") {
+    if (live.climbable === false) return { ok: false, reason: "blocked" };
+    let climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     if (!climb || climb.ok !== true) {
       // 关着 / 卡住的窗：先打开再翻一次。
-      yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
-      climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+      yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
+      climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     }
-    if (!climb || climb.ok !== true) return false;
+    if (!climb || climb.ok !== true) return { ok: false, reason: "blocked" };
   } else {
-    let opened = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
-    if (!opened || opened.ok !== true) {
-      // 上锁的门：先解锁再开一次；还不行就走下一个候选。
-      yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "unlock" });
-      opened = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
+    if (live.locked === true) {
+      // 只有手上真有对得上的钥匙才允许这一次 unlock，否则立刻放弃这一扇。
+      if (keyMatches(ctx.raw() || {}, live) !== true) return { ok: false, reason: "locked" };
+      const unlocked = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "unlock" });
+      if (!unlocked || unlocked.ok !== true) return { ok: false, reason: "locked" };
+      const after = doorRow(ctx.raw() || {}, live.objectKey);
+      if (after && after.locked === true) return { ok: false, reason: "locked" };
     }
-    if (!opened || opened.ok !== true) return false;
-    const square = row.insideSquare;
+    if (live.open !== true) {
+      const opened = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
+      if (!opened || opened.ok !== true) return { ok: false, reason: "blocked" };
+    }
+    const square = live.insideSquare || row.insideSquare;
     if (square) {
-      yield ctx.call("nav_goto", {
+      const walked = yield ctx.call("nav_goto", {
         x: Number(square.x),
         y: Number(square.y),
         z: Number.isFinite(Number(square.z)) ? Number(square.z) : z,
         run: false,
         arrivalRadius: 1
       });
+      if (!walked || walked.ok !== true) return { ok: false, reason: "unreachable" };
     }
   }
 
-  // 验收：状态真的翻成室内才算进屋了。
-  return yield* lib.waitUntil(ctx, () => insideOf(ctx.raw() || {}), ENTER_ROUNDS);
+  // 验收：状态真的翻成室内才算进屋了。门开了却没迈进去，算「够不到」。
+  const inNow = yield* lib.waitUntil(ctx, () => insideOf(ctx.raw() || {}), ENTER_ROUNDS);
+  if (inNow) return { ok: true, row: live };
+  return { ok: false, reason: "unreachable" };
 }
 
 /** 进门后把身后的门带上；窗不算，不用关。 */
 function* shutBehind(ctx, row) {
   if (!row) return false;
-  const isDoor = String(row.type) === "door" || String(row.class) === "IsoDoor";
-  if (!isDoor) return false;
+  if (kindOf(row) !== "door") return false;
   if (doorOpen(ctx.raw() || {}, row.objectKey) !== true) return false;
   const closed = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "close" });
   if (!closed || closed.ok !== true) return false;
@@ -337,10 +488,11 @@ function* climbOut(ctx) {
   const raw = ctx.raw() || {};
   const floor = num((raw.state || {}).z, 0);
   const windows = [];
-  for (const row of lib.asList(((raw.doors || {}).doors)) ) {
+  for (const row of lib.asList((raw.doors || {}).doors)) {
     if (!row) continue;
-    if (String(row.type) !== "window" && String(row.class) !== "IsoWindow") continue;
+    if (kindOf(row) !== "window") continue;
     if (row.barricaded === true) continue;
+    if (row.climbable === false) continue;
     windows.push(row);
   }
   windows.sort((left, right) => num(left.distance, Infinity) - num(right.distance, Infinity));
@@ -399,29 +551,39 @@ export function* run(params, ctx) {
   // 已经在楼里就直接搜，不必再找门。
   let entry = null;
   if (!insideOf(first)) {
-    const candidates = entries(first, maxDist);
-    if (candidates.length === 0) {
-      return ctx.done("附近 " + Math.round(maxDist) + " 格内没有能进的门或窗");
+    const picked = pickEntries(first, maxDist, num(start.z, 0));
+    // 每个被筛掉的入口都记一条它的失败原因，收尾才能说清是哪一种进不去。
+    const verdicts = {};
+    for (const one of picked.rejected) {
+      verdicts[String((one && one.objectKey) || "")] = String((one && one.reason) || "other");
     }
-    for (const candidate of candidates) {
+
+    if (picked.list.length === 0) {
+      const why = failureText(verdicts);
+      const head = "附近 " + Math.round(maxDist) + " 格内没有能进的门窗";
+      return ctx.done(why !== "" ? head + "：" + why : head);
+    }
+
+    for (const candidate of picked.list) {
       const near = nearestHostile(ctx.raw() || {});
       if (near < abortDist) {
         return ctx.done("走到门口时僵尸已经贴到 " + near.toFixed(1) + " 米，这趟不进了");
       }
-      const ok = yield* enter(ctx, candidate);
-      if (ok) {
-        entry = candidate;
+      const result = yield* enter(ctx, candidate);
+      if (result && result.ok === true) {
+        entry = result.row || candidate;
         break;
       }
-      yield ctx.emit(
-        (String(candidate.type) === "window" ? "这扇窗" : "这扇门") + "进不去，换下一个",
-        "warn"
-      );
+      const reason = String((result && result.reason) || "other");
+      verdicts[String(candidate.objectKey)] = reason;
+      const what = kindOf(candidate) === "window" ? "这扇窗" : "这扇门";
+      yield ctx.emit(what + failLabel(reason) + "，换下一个", "warn");
     }
     if (entry === null) {
-      return ctx.done("试了 " + candidates.length + " 个门/窗都没能进去");
+      const why = failureText(verdicts);
+      return ctx.done(why !== "" ? "这栋楼进不去：" + why : "这栋楼一时找不到入口");
     }
-    yield ctx.emit(String(entry.type) === "window" ? "翻窗进屋" : "进屋了", "act");
+    yield ctx.emit(kindOf(entry) === "window" ? "翻窗进屋" : "进屋了", "act");
     yield* shutBehind(ctx, entry);
     carried = num(((ctx.raw() || {}).state || {}).inventoryWeight, carried);
   } else {
@@ -470,7 +632,9 @@ export function* run(params, ctx) {
 
     // 太远就先走过去；扑空过一次的容器不再试。
     if (choice.distance > REACH) {
-      const boxZ = Number.isFinite(Number(choice.box.z)) ? Number(choice.box.z) : num((raw.state || {}).z, 0);
+      const boxZ = Number.isFinite(Number(choice.box.z))
+        ? Number(choice.box.z)
+        : num((raw.state || {}).z, 0);
       const approach = yield ctx.call("nav_approach", {
         x: Number(choice.box.x),
         y: Number(choice.box.y),
