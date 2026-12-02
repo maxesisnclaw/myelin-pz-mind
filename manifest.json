@@ -92,9 +92,9 @@
       "summary": "lib/menu.js 的导出名统一加了 menu 前缀（扁平命名空间，不存在 lib.menu 子对象）。技能同步改成 lib.menuWorldTarget / lib.menuScan / lib.menuScore，并清掉已经失效的 sleepIfNone 参数。"
     },
     "lib/menu.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "实测「睡觉」是 needs_input 项，不带 confirm 会被 409 拒绝，技能因此静默退而点了「休息」（坐下歇着，压不下疲劳）。让公共模块支持把 confirm 等输入透传给 interact_invoke，并自动重试一次；同时把「休息」降到 1 分，避免它冒充睡觉。"
+      "summary": "onSleep 弹窗桥喂不进输入（三次点击都 accepted 但 fed/openedUi 为空，人只 ISWaitWhileGettingUp 空转后起身，疲劳 0.84→0.91），旧注释里「补 confirm 就能睡」的认知被证伪。新增床 key 发现：从床类家具的容器编号 obj:x,y,z:idx:0 去…"
     },
     "skills/sleep_bed.js": {
       "version": 4,
