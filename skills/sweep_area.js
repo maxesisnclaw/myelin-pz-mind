@@ -5,24 +5,67 @@
  * 什么都找不到，还烧掉了很多回合。真正需要的是「按固定路线扫一圈，
  * 每到一处就顺手看看有没有能拿的东西」。
  *
- * 做法：以当前位置为中心，走一个逐圈放大的方环（每圈 8 个航点）。
- * 每到一个点就回读快照里的容器，把重量预算内每公斤热量最高的食物/饮料拿走。
+ * 做法：以当前所在格子为中心，走一个逐圈放大的方环（每圈 8 个航点）。
+ * 每到一个点就回读快照里的容器，按「类别优先级 → 类别内价值」拿货。
  * 遇到僵尸逼近就立刻收手，别为了一罐豌豆把自己送掉。
  * 路被挡住（nav_goto 不 ok）就跳过这个航点，继续下一个，不整趟作废。
+ *
+ * ── 这一版修掉的四笔账 ────────────────────────────────────────
+ * 一、航点的 z 被写死成 0。角色明明在 z=1 的居民楼里，扫街时导航被带到地面层，
+ *    整趟跑在另一栋建筑上，还反复撞「实心外墙」。现在 z 取起始快照 state.z 的真实楼层，
+ *    每一站再顺手刷新一次（万一走过楼梯），**任何情况下都不再出现写死的 0**。
+ * 二、起点用 Math.round(state.x) 取整。角色站在 x.5 那种半格位置时，
+ *    round 会把它扔到格子另一侧，整张方环就整体偏一格。改用 Math.floor，
+ *    保证原点一定是我脚下这一格。
+ * 三、搬运回读只看一次。transfer_item 是异步落地（ISInventoryTransferAction 要几帧），
+ *    立刻回读永远 false，于是每件都被记成失败、inner 循环直接 break。
+ *    照 loot_matching 已修好的做法：允许等约 8 回合，还没落地就再催一次同一笔搬运
+ *    （重复下达只是续租，不会多搬一件），再等 4 回合；等也等了、催也催了仍不在背包里，
+ *    才算一次真 miss，连续 3 次才收手。
+ * 四、选货只按每公斤热量，结果扫完整栋楼只捡回一罐豌豆。
+ *    现在医疗、水、工具、容器、食物各有独立权重：绷带/止痛药这类救命的东西永远排第一，
+ *    其次是能喝的水，再是刀/武器/开罐器这类工具，再是能背的容器，
+ *    食物只作为垫底（同一档内仍按每公斤热量排，重的沉底）。
+ *    医疗小件允许跨过软性负重预算（硬线仍是真实 maxWeight），
+ *    因为 18% 血量加七处流血的时候，一条绷带比三罐豆子值钱得多。
  */
 
 export const SKILL_META = {
   name: "sweep_area",
-  description: "Walk an expanding square ring around the current spot, looting the best-value food and drink at each stop.",
+  description:
+    "Walk an expanding square ring on the current floor, taking the best medical / water / tool / container / food at each stop.",
   params: {
     rings: "how many square rings to walk (default 2)",
     step: "tiles per ring side (default 8)",
-    maxTakes: "stop after this many pick-ups (default 6)",
-    maxWeightRatio: "stop looting at this fraction of carrying capacity (default 0.9)",
+    maxTakes: "stop after this many pick-ups (default 8)",
+    maxWeightRatio: "soft looting budget as a fraction of carrying capacity (default 0.9)",
     safeDist: "abort the whole sweep if a zombie is closer than this (default 5)",
-    lootRadius: "only grab from containers within this many tiles (default 5)"
+    lootRadius: "only grab from containers within this many tiles (default 5)",
+    roundsPerStop: "pick-up attempts per waypoint before moving on (default 4)",
+    allowDangerous: "also take risky food (default false)"
   }
 };
+
+/** 回读确认最多等几个回合（每回合只让出一个 emit，不碰身体）。 */
+const CONFIRM_ROUNDS = 8;
+/** 催一次之后再等几个回合。 */
+const RETRY_ROUNDS = 4;
+/** 连续这么多件都确认不到才算「手不听使唤」。 */
+const MISS_LIMIT = 3;
+/** 医疗/水以外的小件，允许跨过软性预算的极限重量。 */
+const TINY_ITEM = 0.25;
+/** 容器距离超过这个值就先去 nav_approach，别隔着半间屋子伸手。 */
+const REACH = 1.6;
+
+/** 类别优先级：数字越大越先拿。食物垫底，医疗永远第一。 */
+const TIER_RANK = { medical: 5, water: 4, tool: 3, container: 2, food: 1 };
+const TIER_LABEL = { medical: "医疗", water: "水", tool: "工具", container: "容器", food: "食物" };
+const TIER_ORDER = ["medical", "water", "tool", "container", "food"];
+
+const MEDICAL_WORDS =
+  /bandage|rag|disinfect|antiseptic|alcohol|pills|painkiller|antibiotic|suture|stitch|splint|tourniquet|vitamin|firstaid|medkit|needle|绷带|布条|碎布|创可贴|消毒|药|酒精|缝|止痛|抗生素|夹板/i;
+const TOOL_WORDS =
+  /knife|axe|machete|hammer|crowbar|screwdriver|saw|wrench|tinopener|canopener|bottleopener|scissors|shovel|spear|cleaver|club|bat\b|刀|斧|锤|撬棍|螺丝刀|锯|扳手|管钳|开罐器|剪刀|铲|撬/i;
 
 function nearestZombie(raw) {
   const state = (raw || {}).state || {};
@@ -48,21 +91,129 @@ function carriedIds(raw) {
   return ids;
 }
 
-/** 站位后能拿到的最好的一件：重量预算内、每公斤热量最高。 */
-function bestBoxItem(raw, origin, radius, held, budget, maxWeight) {
+/** 这件东西是不是真的躺在背包里了（搬运可能还在路上，也可能被取消）。 */
+function carriedItem(raw, id) {
+  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
+    if (Number(item.id) === Number(id)) return true;
+  }
+  return false;
+}
+
+/** 真实楼层：取快照里的 state.z，取不到才退回起始快照的楼层。绝不写死。 */
+function floorOf(raw, fallback) {
+  const z = Number(((raw || {}).state || {}).z);
+  if (Number.isFinite(z)) return z;
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
+function isMedical(item) {
+  if (!item) return false;
+  const medical = item.medical;
+  if (medical && typeof medical === "object") return true;
+  const text = String(item.fullType || "") + " " + String(item.name || "");
+  return MEDICAL_WORDS.test(text);
+}
+
+function isWater(item) {
+  if (!item) return false;
+  if (lib.fluidOf(item) > 0) return true;
+  return lib.holdsFluid(item);
+}
+
+function isTool(item) {
+  if (!item) return false;
+  const text = String(item.fullType || "") + " " + String(item.name || "");
+  if (TOOL_WORDS.test(text)) return true;
+  const weapon = item.weapon;
+  if (weapon && Number(weapon.maxDamage) >= 0.5) return true;
+  return false;
+}
+
+function isCarrier(item) {
+  const bag = item && item.bag;
+  if (!bag) return false;
+  return Number(bag.capacity) > 0 || Number(bag.weightReduction) > 0;
+}
+
+/** 类别判定；返回 null 表示这件东西不值得专门搬一次。 */
+function tierOf(item) {
+  if (!item) return null;
+  if (isMedical(item)) return "medical";
+  if (isWater(item)) return "water";
+  if (isTool(item)) {
+    const weapon = item.weapon;
+    // 坏到 condition 0 的武器不值得占负重。
+    if (weapon && Number.isFinite(Number(weapon.condition)) && Number(weapon.condition) <= 0) return null;
+    return "tool";
+  }
+  if (isCarrier(item)) return "container";
+  if (lib.energyOf(item) > 0) return "food";
+  return null;
+}
+
+/** 同一类别内部的排序分：永远小于 1e6，保证跨类别时优先级说了算。 */
+function subScore(tier, item) {
+  const weight = Math.max(0.01, lib.weightOf(item));
+  if (tier === "medical") {
+    const pad = item.medical && item.medical.canBandage === true ? 4000 : 0;
+    return pad + 200 / weight; // 同一档里先拿轻的、能直接包伤口的
+  }
+  if (tier === "water") {
+    const litres = lib.fluidOf(item);
+    return litres * 400 + (lib.holdsFluid(item) ? 50 : 0) + 100 / weight;
+  }
+  if (tier === "tool") {
+    const weapon = item.weapon || {};
+    return (Number(weapon.maxDamage) || 0) * 1000 + 300 / weight;
+  }
+  if (tier === "container") {
+    const bag = item.bag || {};
+    return (Number(bag.capacity) || 0) * 300 + (Number(bag.weightReduction) || 0) * 2;
+  }
+  return Math.min(999999, lib.densityOf(item));
+}
+
+/**
+ * 现在装不装得下。硬线是真实 maxWeight，软线是预算。
+ * 医疗品（以及极轻的小件）允许跨过软线，只要没顶到硬线。
+ */
+function fitsNow(entry, carried, budget, maxWeight) {
+  const after = carried + entry.weight;
+  if (after > maxWeight + 1e-6) return false;
+  if (after <= budget + 1e-6) return true;
+  if (entry.tier === "medical") return true;
+  return entry.weight <= TINY_ITEM;
+}
+
+/**
+ * 站位后最值得拿的一件：先看类别优先级，再看类别内的价值。
+ * stats 顺带记下「看到多少件、其中多少件装不下」，收尾时如实报告。
+ */
+function bestPick(raw, radius, held, carried, budget, maxWeight, allowDangerous, stats) {
   let best = null;
   for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
     const distance = Number(box.distance);
-    if (!Number.isFinite(distance) || distance > radius) continue;
+    if (Number.isFinite(distance) && distance > radius) continue;
+    if (box.explored === false) continue;
     for (const item of lib.asList(box.items)) {
       if (held[Number(item.id)] === true) continue;
-      const score = lib.densityOf(item);
-      if (score <= 0) continue;
-      const weight = lib.weightOf(item);
-      if (budget + weight > maxWeight) continue;
-      if (best === null || score > best.score) {
-        best = { box: box, item: item, score: score, weight: weight };
+      const tier = tierOf(item);
+      if (tier === null) continue;
+      if (tier === "food" && !allowDangerous && !lib.isSafeFood(item)) continue;
+      if (stats) stats.seen += 1;
+      const entry = {
+        box: box,
+        item: item,
+        tier: tier,
+        weight: lib.weightOf(item),
+        distance: Number.isFinite(distance) ? distance : 0,
+        score: TIER_RANK[tier] * 1e6 + subScore(tier, item)
+      };
+      if (!fitsNow(entry, carried, budget, maxWeight)) {
+        if (stats) stats.unfit += 1;
+        continue;
       }
+      if (best === null || entry.score > best.score) best = entry;
     }
   }
   return best;
@@ -86,28 +237,49 @@ export function* run(params, ctx) {
   const options = params || {};
   const rings = Math.max(1, Math.round(Number(options.rings) || 2));
   const step = Math.max(3, Math.round(Number(options.step) || 8));
-  const maxTakes = Number(options.maxTakes) || 6;
+  const maxTakes = Number(options.maxTakes) || 8;
   const ratio = lib.clamp(Number(options.maxWeightRatio) || 0.9, 0.1, 1);
   const safeDist = Number(options.safeDist) || 5;
   const lootRadius = Number(options.lootRadius) || 5;
+  const roundsPerStop = Math.max(1, Math.round(Number(options.roundsPerStop) || 4));
+  const allowDangerous = options.allowDangerous === true;
 
   const first = ctx.raw() || {};
   if (nearestZombie(first) < safeDist) {
     return ctx.done("出发前身边就有僵尸，放弃这趟扫街");
   }
 
-  const start = (first.state || {});
-  const originX = Math.round(Number(start.x) || 0);
-  const originY = Math.round(Number(start.y) || 0);
+  const start = first.state || {};
+  // 脚下这一格：floor 而不是 round，站在 x.5 时也不会被扔到隔壁格。
+  const originX = Math.floor(Number(start.x) || 0);
+  const originY = Math.floor(Number(start.y) || 0);
+  const startZ = floorOf(first, 0);
 
   const view = ctx.view() || {};
   const vitals = (view.signals && view.signals.vitals) || {};
-  const maxWeight = Number(vitals.maxWeight) || 11;
+  const maxWeight = Number(start.maxWeight) || Number(vitals.maxWeight) || 11;
   const budget = maxWeight * ratio;
-  let carried = Number(vitals.inventoryWeight) || 0;
+  let carried = liveWeight(first, Number(vitals.inventoryWeight) || 0);
+
+  const stats = { seen: 0, unfit: 0 };
+  const tierTakes = {};
+  const badBoxes = {};
   let taken = 0;
   let stops = 0;
   let blocked = 0;
+  let misses = 0;
+  let approachMisses = 0;
+  let pulled = 0;
+  let lastError = "";
+
+  yield ctx.emit(
+    "扫街：脚下 (" + originX + "," + originY + ") 第 " + startZ + " 层，负重 " +
+      carried.toFixed(1) + "/" + maxWeight,
+    "act"
+  );
+  if (carried >= budget) {
+    yield ctx.emit("已经超重，这趟只看不拿", "warn");
+  }
 
   for (let ring = 1; ring <= rings; ring += 1) {
     for (const point of ringWaypoints(originX, originY, step * ring)) {
@@ -119,12 +291,16 @@ export function* run(params, ctx) {
         return ctx.done("扫了 " + stops + " 处，僵尸太近提前收队，拿走 " + taken + " 件");
       }
 
+      // 楼层每一站都取真实值：起始快照的 state.z 兜底，绝不写死 0。
+      const floor = floorOf(before, startZ);
+
       const move = yield ctx.call("nav_goto", {
         x: point.x,
         y: point.y,
-        z: 0,
+        z: floor,
         run: false,
-        threatGuard: true
+        threatGuard: true,
+        arrivalRadius: 1
       });
       if (!move || move.ok !== true) {
         blocked += 1;
@@ -132,32 +308,94 @@ export function* run(params, ctx) {
       }
       stops += 1;
 
-      // 每到一站就清一次手边的货，直到没得拿或预算满。
-      for (let round = 0; round < 3; round += 1) {
+      // 每到一站就清一次手边的货，直到没得拿、预算满或确认失败。
+      for (let round = 0; round < roundsPerStop; round += 1) {
         if (taken >= maxTakes) break;
-        if (carried >= budget) break;
 
         const raw = ctx.raw() || {};
+        if (nearestZombie(raw) < safeDist) {
+          yield ctx.emit("有东西靠近，收队", "warn");
+          return ctx.done("扫了 " + stops + " 处，僵尸太近提前收队，拿走 " + taken + " 件");
+        }
+
         const held = carriedIds(raw);
-        const pick = bestBoxItem(raw, point, lootRadius, held, carried, maxWeight);
+        const pick = bestPick(raw, lootRadius, held, carried, budget, maxWeight, allowDangerous, stats);
         if (pick === null) break;
 
+        const itemId = pick.item.id;
         const name = String(pick.item.name || pick.item.fullType || "东西");
-        const result = yield ctx.call("transfer_item", {
-          itemId: pick.item.id,
-          from: pick.box.containerKey,
-          to: "inventory"
-        });
-        if (!result || result.ok !== true) break;
+        const label = TIER_LABEL[pick.tier] || "";
+        const key = String(pick.box.containerKey);
 
-        // 桥接受了不等于到手：回读真实状态。
+        // 太远就先走过去；同一个容器扑空过一次就不再试。
+        if (badBoxes[key] !== true && pick.distance > REACH) {
+          const boxZ = Number.isFinite(Number(pick.box.z)) ? Number(pick.box.z) : floorOf(raw, startZ);
+          const approach = yield ctx.call("nav_approach", {
+            x: Number(pick.box.x),
+            y: Number(pick.box.y),
+            z: boxZ
+          });
+          if (!approach || approach.ok !== true) {
+            badBoxes[key] = true;
+            approachMisses += 1;
+            if (approachMisses >= MISS_LIMIT) {
+              yield ctx.emit("路被挡住了", "warn");
+              break;
+            }
+            continue;
+          }
+        }
+
+        const request = { itemId: itemId, from: pick.box.containerKey, to: "inventory" };
+        const result = yield ctx.call("transfer_item", request);
+        if (!result || result.ok !== true) {
+          lastError = result && result.error ? String(result.error) : "桥没接受搬运";
+          misses += 1;
+          if (misses >= MISS_LIMIT) {
+            yield ctx.emit("手不听使唤，先停下", "warn");
+            break;
+          }
+          continue;
+        }
+        pulled += 1;
+
+        // 桥说 ok 只是意图被接受。搬运动作异步落地，回读允许等；
+        // waitUntil 每回合只 emit 一行空浮字，不会顶掉正在跑的搬运。
+        let landed = yield* lib.waitUntil(
+          ctx,
+          () => carriedItem(ctx.raw() || {}, itemId),
+          CONFIRM_ROUNDS
+        );
+
+        if (!landed) {
+          // 还没验到：再催一次同一笔搬运（重复下达等于续租，不会多搬一件）。
+          const again = yield ctx.call("transfer_item", request);
+          if (!again || again.ok !== true) {
+            lastError = again && again.error ? String(again.error) : lastError || "重试也被拒";
+          }
+          landed = yield* lib.waitUntil(
+            ctx,
+            () => carriedItem(ctx.raw() || {}, itemId),
+            RETRY_ROUNDS
+          );
+        }
+
         const after = ctx.raw() || {};
-        const nowHeld = carriedIds(after);
-        if (nowHeld[Number(pick.item.id)] === true) {
+        if (landed && carriedItem(after, itemId)) {
           carried = liveWeight(after, carried + pick.weight);
           taken += 1;
-          yield ctx.emit("+1 " + name, "gain");
-        } else {
+          misses = 0;
+          tierTakes[pick.tier] = (tierTakes[pick.tier] || 0) + 1;
+          yield ctx.emit("+1 " + name + (label ? "（" + label + "）" : ""), "gain");
+          continue;
+        }
+
+        // 等也等了、催也催了，还是不在包里 —— 这一件才算真 miss。
+        carried = liveWeight(after, carried);
+        misses += 1;
+        lastError = lastError || "搬运没落地";
+        if (misses >= MISS_LIMIT) {
+          yield ctx.emit("手不听使唤，先停下", "warn");
           break;
         }
       }
@@ -165,8 +403,32 @@ export function* run(params, ctx) {
     if (taken >= maxTakes) break;
   }
 
+  const blockedNote = blocked > 0 ? "，" + blocked + " 个点走不过去" : "";
+
   if (taken === 0) {
-    return ctx.done("走了 " + stops + " 个点，没找到能拿的东西");
+    if (stats.seen > 0 && stats.unfit >= stats.seen) {
+      return ctx.done(
+        "走了 " + stops + " 个点，看到 " + stats.seen + " 件但都装不下（负重 " +
+          carried.toFixed(1) + "/" + maxWeight + "）" + blockedNote
+      );
+    }
+    const note = lastError ? "（" + lastError + "）" : "";
+    if (stats.seen > 0) {
+      return ctx.done(
+        "走了 " + stops + " 个点，看到 " + stats.seen + " 件，" + stats.unfit +
+          " 件装不下，" + pulled + " 次搬运没落地" + note + blockedNote
+      );
+    }
+    return ctx.done("走了 " + stops + " 个点，没找到能拿的东西" + blockedNote);
   }
-  return ctx.done("扫了 " + stops + " 处，拿走 " + taken + " 件，负重 " + carried.toFixed(1) + "/" + maxWeight);
+
+  const parts = [];
+  for (const tier of TIER_ORDER) {
+    if ((tierTakes[tier] || 0) > 0) parts.push(TIER_LABEL[tier] + " " + tierTakes[tier]);
+  }
+  const detail = parts.length > 0 ? "（" + parts.join("、") + "）" : "";
+  return ctx.done(
+    "扫了 " + stops + " 处，拿走 " + taken + " 件" + detail +
+      "，负重 " + carried.toFixed(1) + "/" + maxWeight + blockedNote
+  );
 }

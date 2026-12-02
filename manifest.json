@@ -67,9 +67,9 @@
       "summary": "现场证据：豌豆罐头 calories=280 但 food.hungerChange=0，被当正餐吃掉后饥饿 0.30→0.31 没降，技能还判失败中断（罐头已变成 Base.TinCanEmpty）。改为以 hungerChange<0 为唯一正餐标准，hungerChange>=0 跳过并说明；成功判定接受「目标…"
     },
     "skills/sweep_area.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "探路时我在一格一格手动 nav_goto，撞空野地和没有门的实心外墙，效率极低。需要一个可复用的「按扩大方环扫一圈、每站顺手按每公斤热量拿货、僵尸靠近就收队」的协程，把探路从逐格试错变成一条固定路线，并回读真实背包核对搬运结果。"
+      "summary": "修 sweep_area 四个硬 bug：航点 z 写死 0 导致在 z=1 的楼里跑到地面层/撞实心外墙；起点 Math.round 把 x.5 的角色取整到错误一侧；搬运回读只读一次，和 loot_matching 同样的异步落地问题导致每件都记为失败；选货只按每公斤热量，扫完整栋楼只捡一罐豌豆。改为：z 取起始…"
     },
     "skills/find_dressing.js": {
       "version": 1,
