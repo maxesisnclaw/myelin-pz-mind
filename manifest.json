@@ -142,9 +142,9 @@
       "summary": "现场铁证：building 16 南侧四扇 locked:true 的门被挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全 cancelled（没有匹配钥匙），白跑四趟；唯一进过的 building 18 那扇门是 locked:fals…"
     },
     "skills/scavenge_run.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "同源漏口：scavenge_run 的 gradeOf 也按「fluidOf>0 || holdsFluid」判饮料，会照旧把 poisonous 的漂白剂/染发剂搬回家。改为先排毒液（poisonous/tainted 且 amount>0 不判饮料，仍可由医疗词进医疗档），water 档内让真水排在空容器前。"
+      "summary": "同一份现场血债（building 16 四扇 locked:true 门被逐个 unlock+open，四条 ISLockDoor 全 cancelled）：scavenge_run 的 entrances/enter 也会把锁着的门当候选反复试。改为走 lib/doors 的统一判据——locked 默认跳过、只有…"
     },
     "skills/enter_and_loot.js": {
       "version": 2,

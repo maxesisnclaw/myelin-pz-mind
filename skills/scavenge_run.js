@@ -8,12 +8,27 @@
  * 于是一整局没拿到过水、食物、绷带，也就没有武器。
  *
  * 所以这个技能把整条链路写成一个协程：
- *   1) 就近挑一个没被封住的入口 —— 门优先（没锁的、开着的排前面），其次能翻的窗；
+ *   1) 就近挑一个没被封住的入口 —— 门优先（开着的、近的排前面），其次能翻的窗；
  *   2) 门口一步都没有的时候**主动去找楼**（见下节），而不是原地收工；
- *   3) 走到门口、开门（锁着就先解锁）、走进 insideSquare，再用 isOutside 验收「真的进屋了」；
+ *   3) 走到门口、开门、走进 insideSquare，再用 isOutside 验收「真的进屋了」；
  *   4) 屋里把 lootRadius 内的容器逐个打开，按 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 拿，
  *      空容器直接记下跳过，装不下就换下一件，一直拿到接近负重上限或没有目标；
  *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）。
+ *
+ * ── 这一版修的账：拿身体去撞锁着的门 ─────────────────────────────
+ * 现场铁证：building 16 南侧四扇门 locked:true、barricaded:false。
+ * 上一版把它们当候选，一扇一扇走过去 nav_approach + door_toggle(unlock) + door_toggle(open)，
+ * recentActions 里 seq27/28/30/32 连续四条 ISLockDoor outcome 全是 cancelled ——
+ * 没有匹配的钥匙，游戏连动作都不肯做完。四扇门、四趟步法、四条废动作，全白跑。
+ * 而这一代唯一成功进去的 building 18，那扇门是 locked:false。
+ * 现在的规矩（判据在 lib/doors.js，全仓唯一一份）：
+ *   · locked === true 的门**默认直接跳过**：不走过去、不下发 unlock；
+ *   · 只有背包里真有钥匙类物品、且能和这扇门对上（门快照带 keyId 这类显式标识，
+ *     或者门快照带楼名 / 名牌而钥匙名字里有对应特征词）才允许试一次；
+ *   · 当前快照里所有门都锁着没钥匙 / 都被钉死时，绝不在这栋楼前反复试，
+ *     立刻接着走下一段路，并把那一侧的方位记成「此路不通」少往那边凑；
+ *   · 收尾必须分清「门窗全被钉死」「门锁着没钥匙」「够不到」——
+ *     第一种等撬棍，第二种换楼，第三种才值得绕一小步再试。
  *
  * ── 为什么要「走一段再回读」────────────────────────────────────
  * 现场：Larry 空手站在 (2170,6101) 室外，doors 快照里唯一的一扇门 (2174,6096)
@@ -27,7 +42,7 @@
  *     保证一段一段地换地方而不是在两条路上来回摆；
  *   · 落点先 nav_goto，被墙吃掉就退化成 nav_head（只给方位、不挑落点），
  *     位移一律回读，量不到就是这一段没走成，把这个方位记成走不通；
- *   · 每段结束都回读 doors，扫到没被封死的门或能翻的窗就进屋；
+ *   · 每段结束都回读 doors，扫到能进的门或能翻的窗就进屋；
  *   · 连续 4~5 段都扫不到（或两段都推不动）才放弃，并在收尾里如实写走了几段、多少格。
  *
  * ── 两条硬规矩 ───────────────────────────────────────────────
@@ -49,15 +64,13 @@
  * 这里照同一份判据：等 8 回合，还没落地就再催一次同一笔（重复下达等于续租，不会多搬一件），
  * 再等 4 回合；等也等了、催也催了还不在背包里，才算一次 miss，连续 3 次才收手。
  *
- * ── 这一版修的账：毒药被当成饮料 ─────────────────────────────
+ * ── 毒药不算饮料 ─────────────────────────────────────────────
  * 现场：扫街一趟报「水 3 件」，其中两件是漂白剂（Base.Bleach）和
  * 染发剂（Base.HairDyeCommon），都标着 fluid.poisonous = true、amount = 1。
- * 根因是「液体量 > 0 就算饮料」这个判据在好几个文件里各抄了一份，而这一份的 gradeOf
- * 正是其中之一：屋内搜刮同样会把漂白剂当水搬回去。现在这里也不再自己下判断：
- *   · 有毒 / 被污染的液体（poisonous / tainted）一律不判成饮料，
- *     也不是食物（lib/value.js 的 energyOf 已经不给毒液算热量），
- *     只有「消毒酒精」这类名字对上医疗词的才按医疗搬；
- *   · 「能不能装水」这件事只认 lib.holdsFluid，空容器照样可能被拿，但它排在真水后面。
+ * 根因是「液体量 > 0 就算饮料」这个判据在好几个文件里各抄了一份。
+ * 现在这里的 gradeOf 也不再自己下判断：有毒 / 被污染的液体一律不判成饮料，
+ * 也不是食物（lib/value.js 的 energyOf 已经不给毒液算热量），
+ * 只有「消毒酒精」这类名字对上医疗词的才按医疗搬。
  */
 
 export const SKILL_META = {
@@ -65,8 +78,11 @@ export const SKILL_META = {
   description:
     "Find a building, get inside, then empty the containers within a few tiles by priority: " +
     "melee weapon > food > drink > bandage / gauze / tearable clothing. When the 5-tile door " +
-    "snapshot has no unbarricaded door or climbable window, scout first: walk 8-10 tiles in the " +
-    "most open direction, re-read the doors after every leg, and only give up after 4-5 legs. " +
+    "snapshot has no usable door or climbable window, scout first: walk 8-10 tiles in the most " +
+    "open direction, re-read the doors after every leg, and only give up after 4-5 legs. Locked " +
+    "doors are skipped outright unless a carried key really matches that door, and a block where " +
+    "every entry is barricaded or locked is left behind at once instead of being retried. The " +
+    "final report separates barricaded entries, locked-without-key entries and unreachable ones. " +
     "Aborts at once if any zombie targets the player or is within melee reach. Poisonous or " +
     "tainted fluids (bleach, hair dye) are never taken as drink.",
   params: {
@@ -120,6 +136,8 @@ const SCOUT_ZOMBIE_PENALTY = 6;
 const VISIT_PENALTY = 7;
 /** 正对面（刚走过来的方向）额外扣分。 */
 const BACKTRACK_PENALTY = 3;
+/** 那一侧刚刚证明「入口全不通」，扣多少分（别在进不去的楼前反复凑）。 */
+const DEAD_DIR_PENALTY = 6;
 /** 一段至少挪这么远才算走成了；量不到就是被墙 / 矮栏吃掉。 */
 const MIN_LEG_PROGRESS = 1.5;
 /** 量位移前先让几帧，等桥把身体真的挪起来。 */
@@ -188,6 +206,96 @@ function weaponOf() {
   return shared && typeof shared === "object" ? shared : null;
 }
 
+/** lib.doors 的唯一入口：只在调用时取（加载顺序会踩空）。 */
+function doorsOf() {
+  const shared = lib.doors;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+/** 「这把钥匙对得上这扇门吗」；取不到 lib.doors 时一律当对不上（默认跳过）。 */
+function keyMatches(raw, row) {
+  const shared = doorsOf();
+  if (shared && typeof shared.keyMatches === "function") return shared.keyMatches(raw, row);
+  return false;
+}
+
+/** 这一行是门还是窗；认不出来返回空串。 */
+function kindOf(row) {
+  const shared = doorsOf();
+  if (shared && typeof shared.kindOf === "function") return shared.kindOf(row);
+  if (!row) return "";
+  const kind = String(row.type || "");
+  const klass = String(row.class || "");
+  if (kind === "window" || klass === "IsoWindow") return "window";
+  if (kind === "door" || klass === "IsoDoor") return "door";
+  return "";
+}
+
+/** 失败种类的短标签；取不到 lib.doors 时用同一套中文。 */
+function failLabel(reason) {
+  const shared = doorsOf();
+  const table = shared && shared.FAIL_LABEL;
+  if (table && typeof table === "object" && typeof table[String(reason)] === "string") {
+    return table[String(reason)];
+  }
+  const local = {
+    barricade: "门窗全被钉死",
+    locked: "门锁着没钥匙",
+    unreachable: "够不到",
+    blocked: "打不开",
+    far: "离得太远",
+    other: "认不出入口"
+  };
+  return local[String(reason)] || "进不去";
+}
+
+/** 「门锁着没钥匙 4 扇，门窗全被钉死 2 处」这种一句话；一条都没命中返回空串。 */
+function failureText(votes) {
+  const shared = doorsOf();
+  if (shared && typeof shared.countReasons === "function" && typeof shared.failureText === "function") {
+    return String(shared.failureText(shared.countReasons(votes)) || "");
+  }
+  const counts = {};
+  const order = ["barricade", "locked", "unreachable", "blocked", "far", "other"];
+  for (const key of Object.keys(votes || {})) {
+    const reason = String(votes[key] || "other");
+    counts[reason] = num(counts[reason], 0) + 1;
+  }
+  const parts = [];
+  for (const reason of order) {
+    if (num(counts[reason], 0) > 0) parts.push(failLabel(reason) + " " + num(counts[reason], 0));
+  }
+  return parts.join("，");
+}
+
+/** 这个失败原因说明「这一侧是死路」吗（被钉死、锁着没钥匙、打不开）。 */
+function isDeadReason(reason) {
+  const text = String(reason || "");
+  return text === "barricade" || text === "locked" || text === "blocked";
+}
+
+/**
+ * 记一条入口的失败原因。同一扇门在不同段落里可能给出不同的判词
+ * （先「离得太远」，走近了才是「门锁着没钥匙」），所以实质判词不许被 far 盖掉。
+ */
+function mergeVerdict(votes, objectKey, reason) {
+  const key = String(objectKey === null || objectKey === undefined ? "" : objectKey);
+  if (key === "") return votes;
+  const next = String(reason || "other");
+  const have = votes[key];
+  if (have === undefined || have === "far" || next !== "far") votes[key] = next;
+  return votes;
+}
+
+/** 把 lib/doors.pickEntries 交回来的 rejected 全并进账本。 */
+function mergeRejected(votes, rejected) {
+  for (const one of lib.asList(rejected)) {
+    if (!one) continue;
+    mergeVerdict(votes, one.objectKey, one.reason);
+  }
+  return votes;
+}
+
 /**
  * 有毒 / 被污染的液体（漂白剂、染发剂、脏水）：既不是饮料，也不是热量。
  * 唯一定义在 lib/value.js 的 isToxicFluid；这里在调用时取，取不到用同规则的副本。
@@ -211,7 +319,7 @@ function isTearable(item) {
 /**
  * 这一件属于哪一档；null 表示不值得专门搬一次。
  * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物），
- * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 水 > 工具 > 食物）。
+ * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 布料 > 水 > 工具 > 食物）。
  *
  * 毒液这一步是本版的重点：漂白剂 / 染发剂 amount > 0 但 poisonous = true，
  * 绝不能顺着「液体量 > 0」判成饮料搬回家；只有名字对上医疗词（消毒酒精）的才走医疗档。
@@ -331,76 +439,119 @@ function takenText(takes) {
 }
 
 /**
- * 候选入口：门优先（没锁的、开着的排前面，再按距离），门走不通才轮到能翻的窗。
- * 被木板封住的直接跳过 —— 那是给有撬棍的下一趟留的活。
- * 别的楼层的门不进：隔着楼层没有「走过去」这回事。
+ * 当前快照里的候选入口 + 每个被筛掉的原因。
+ * 筛选全部交给 lib/doors：被钉死的、锁着又没对应钥匙的、别的楼层的、太远的在筛选阶段就出局 ——
+ * 交回来的 list 里每一个都值得走一趟，rejected 里的每一条都算一次失败原因，收尾照这个说话。
+ * 返回 { list, rejected, total }；取不到 lib.doors 时用保守的本地版本（照样跳过 locked）。
  */
 function entrances(raw, maxDist, floor) {
+  const shared = doorsOf();
+  if (shared && typeof shared.pickEntries === "function") {
+    const picked = shared.pickEntries(raw, { maxDist: maxDist, z: floor, limit: MAX_CANDIDATES });
+    const counts = (picked && picked.counts) || {};
+    return {
+      list: lib.asList(picked && picked.list),
+      rejected: lib.asList(picked && picked.rejected),
+      total: num(counts.total, 0)
+    };
+  }
+
   const doors = [];
   const windows = [];
+  const rejected = [];
   const here = Number(floor);
+  let total = 0;
   for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
     if (!row) continue;
-    if (row.barricaded === true) continue;
+    total += 1;
+    const kind = kindOf(row);
+    if (kind === "") {
+      rejected.push({ objectKey: row.objectKey, reason: "other" });
+      continue;
+    }
+    if (row.barricaded === true) {
+      rejected.push({ objectKey: row.objectKey, reason: "barricade" });
+      continue;
+    }
     const distance = Number(row.distance);
-    if (Number.isFinite(distance) && distance > maxDist) continue;
-    if (Number.isFinite(Number(row.z)) && Number.isFinite(here) && Number(row.z) !== here) continue;
-    const kind = String(row.type || "");
-    const klass = String(row.class || "");
-    const isDoor = kind === "door" || klass === "IsoDoor";
-    const isWindow = kind === "window" || klass === "IsoWindow";
-    const scored = {
-      row: row,
-      distance: Number.isFinite(distance) ? distance : Infinity,
-      locked: isDoor && row.locked === true ? 1 : 0,
-      shut: row.open === true ? 0 : 1
-    };
-    if (isDoor) doors.push(scored);
-    else if (isWindow && row.climbable !== false) windows.push(scored);
+    if (Number.isFinite(distance) && distance > maxDist) {
+      rejected.push({ objectKey: row.objectKey, reason: "far" });
+      continue;
+    }
+    if (Number.isFinite(Number(row.z)) && Number.isFinite(here) && Number(row.z) !== here) {
+      rejected.push({ objectKey: row.objectKey, reason: "far" });
+      continue;
+    }
+    const near = Number.isFinite(distance) ? distance : Infinity;
+    if (kind === "window") {
+      if (row.climbable === false) {
+        rejected.push({ objectKey: row.objectKey, reason: "blocked" });
+        continue;
+      }
+      windows.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
+      continue;
+    }
+    if (row.locked === true && keyMatches(raw, row) !== true) {
+      // 锁着又没有对得上的钥匙：一步都不走，直接记成「门锁着没钥匙」。
+      rejected.push({ objectKey: row.objectKey, reason: "locked" });
+      continue;
+    }
+    doors.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
   }
-  const order = (left, right) =>
-    left.locked - right.locked || left.shut - right.shut || left.distance - right.distance;
+  const order = (left, right) => left.shut - right.shut || left.distance - right.distance;
   doors.sort(order);
   windows.sort(order);
-  const out = [];
-  for (const row of doors) out.push(row.row);
-  for (const row of windows) out.push(row.row);
-  return out.slice(0, MAX_CANDIDATES);
+  const list = [];
+  for (const one of doors) list.push(one.row);
+  for (const one of windows) list.push(one.row);
+  return { list: list.slice(0, MAX_CANDIDATES), rejected: rejected, total: total };
 }
 
-/** 走一个入口：门就开锁开门再走进 insideSquare；窗就翻过去。任何一步失败都返回 false。 */
+/**
+ * 走一个入口：门就开门再走进 insideSquare；窗就翻过去。
+ * 返回 { ok:true, row } 或 { ok:false, reason }，reason 就是 lib/doors 的分类
+ * （barricade / locked / unreachable / blocked），收尾报告照这个分类说话。
+ *
+ * 锁着的门在这里再核一次钥匙：走到门口的这几帧里门可能刚被人关上锁上，
+ * 而且只有真的对得上才下发 unlock —— 没对上就直接返回 locked，一步都不多走。
+ */
 function* enter(ctx, row) {
   const z = num(row.z, 0);
   const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
-  if (!approach || approach.ok !== true) return false;
+  if (!approach || approach.ok !== true) return { ok: false, reason: "unreachable" };
 
-  const isWindow = String(row.type) === "window" || String(row.class) === "IsoWindow";
-  if (isWindow) {
-    let climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+  // 走动这几帧里门的状态可能变了，一律以最新快照为准。
+  const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+  const kind = kindOf(live) || kindOf(row);
+  if (live.barricaded === true) return { ok: false, reason: "barricade" };
+
+  if (kind === "window") {
+    if (live.climbable === false) return { ok: false, reason: "blocked" };
+    let climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     if (!climb || climb.ok !== true) {
       // 关着 / 卡住的窗：先打开再翻一次。
-      yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
-      climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+      yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
+      climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     }
-    if (!climb || climb.ok !== true) return false;
+    if (!climb || climb.ok !== true) return { ok: false, reason: "blocked" };
   } else {
-    if (row.open !== true) {
-      let opened = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
-      if (!opened || opened.ok !== true) {
-        // 上锁的门：先解锁再开一次；还不行就走下一个候选。
-        if (row.locked === true) {
-          yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "unlock" });
-        }
-        opened = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
-      }
-      if (!opened || opened.ok !== true) return false;
+    if (live.locked === true) {
+      if (keyMatches(ctx.raw() || {}, live) !== true) return { ok: false, reason: "locked" };
+      const unlocked = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "unlock" });
+      if (!unlocked || unlocked.ok !== true) return { ok: false, reason: "locked" };
+      const after = doorRow(ctx.raw() || {}, live.objectKey);
+      if (after && after.locked === true) return { ok: false, reason: "locked" };
     }
-    const square = row.insideSquare;
+    if (live.open !== true) {
+      const opened = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
+      if (!opened || opened.ok !== true) return { ok: false, reason: "blocked" };
+    }
+    const square = live.insideSquare || row.insideSquare;
     if (square) {
       // 两道导航护栏都关掉：身上两处流血时 bleedGuard 会让人一步都迈不进去，
       // 2.8 格内有站着僵尸时 threatGuard 直接驳回起步。
       // 真正的危险由 threatOf 每回合判，不需要导航再拦一次。
-      yield ctx.call("nav_goto", {
+      const walked = yield ctx.call("nav_goto", {
         x: Number(square.x),
         y: Number(square.y),
         z: Number.isFinite(Number(square.z)) ? Number(square.z) : z,
@@ -409,11 +560,22 @@ function* enter(ctx, row) {
         threatGuard: false,
         bleedGuard: false
       });
+      if (!walked || walked.ok !== true) return { ok: false, reason: "unreachable" };
     }
   }
 
-  // 验收：状态真的翻成室内才算进屋了。
-  return yield* lib.waitUntil(ctx, () => insideOf(ctx.raw() || {}), ENTER_ROUNDS);
+  // 验收：状态真的翻成室内才算进屋了。门开了却没迈进去，算「够不到」。
+  const inNow = yield* lib.waitUntil(ctx, () => insideOf(ctx.raw() || {}), ENTER_ROUNDS);
+  if (inNow) return { ok: true, row: live };
+  return { ok: false, reason: "unreachable" };
+}
+
+/** 快照里这一扇门 / 窗的当前状态；找不到就返回 null（门可能已经不在视野里）。 */
+function doorRow(raw, objectKey) {
+  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (String(row.objectKey) === String(objectKey)) return row;
+  }
+  return null;
 }
 
 /**
@@ -439,14 +601,40 @@ function* settle(ctx, before) {
 }
 
 /**
+ * 这一帧里入口全不通时，哪几侧是「刚证明的此路不通」：
+ * 扇区里记着门 / 窗距离（或者墙就在近处）的方位，说明楼就在那一侧。
+ * 那栋楼刚被判定进不去，下一段就别再往那边凑 —— 但只扣分、不硬禁，
+ * 免得四面八方都有楼时把自己锁死在原地。
+ */
+function deadDirsOf(raw) {
+  const out = {};
+  for (const entry of lib.asList(((raw || {}).sectors || {}).sectors)) {
+    if (!entry) continue;
+    const dir = String(entry.dir || "").toUpperCase();
+    if (DIR_SET[dir] !== true) continue;
+    const doorDist = Number(entry.doorDist);
+    const windowDist = Number(entry.windowDist);
+    const wall = Number(entry.firstWallDist);
+    const building =
+      Number.isFinite(doorDist) ||
+      Number.isFinite(windowDist) ||
+      (Number.isFinite(wall) && wall <= STRUCTURE_RANGE);
+    if (building) out[dir] = true;
+  }
+  return out;
+}
+
+/**
  * 挑一个「值得走一段」的方位。口径：
  *   净空大的加分（撞不到墙）、扇区里有实心墙 / 门 / 窗的再加一笔（那边有楼）、
- *   这条道上的僵尸扣分、已经走过的方位扣分、正对面（刚走过来的方向）额外扣分。
+ *   这条道上的僵尸扣分、已经走过的方位扣分、正对面（刚走过来的方向）额外扣分、
+ *   刚证明入口全不通的那一侧也扣分（别在进不去的楼前反复凑）。
  * 没有任何可用扇区时退到 lib.flee 的方位判断；仍然没有就返回 null（这一带走不出去）。
  */
 function pickScoutDir(raw, memory) {
   const visited = (memory && memory.visited) || {};
   const badDirs = (memory && memory.badDirs) || {};
+  const deadDirs = (memory && memory.deadDirs) || {};
   const lastDir = (memory && memory.lastDir) || null;
   const rows = [];
   for (const entry of lib.asList(((raw || {}).sectors || {}).sectors)) {
@@ -467,6 +655,7 @@ function pickScoutDir(raw, memory) {
     if (structure) score += STRUCTURE_BONUS;
     if (Number.isFinite(nearest) && nearest < SCOUT_ZOMBIE_NEAR) score -= SCOUT_ZOMBIE_PENALTY;
     score -= VISIT_PENALTY * num(visited[dir], 0);
+    if (deadDirs[dir] === true) score -= DEAD_DIR_PENALTY;
     if (lastDir && typeof lib.compassTurn === "function" && dir === lib.compassTurn(lastDir, 4)) {
       score -= BACKTRACK_PENALTY;
     }
@@ -474,7 +663,8 @@ function pickScoutDir(raw, memory) {
   }
   if (rows.length === 0) {
     const shared = lib.flee;
-    const guess = shared && typeof shared.direction === "function" ? String(shared.direction(raw) || "") : "";
+    const guess =
+      shared && typeof shared.direction === "function" ? String(shared.direction(raw) || "") : "";
     const dir = guess.toUpperCase();
     if (DIR_SET[dir] === true && badDirs[dir] !== true) return dir;
     return null;
@@ -522,8 +712,10 @@ function* walkLeg(ctx, dir, fallbackRaw) {
 
 /**
  * 找入口：先在当前 doors 快照里试候选；一个都没有 / 全试不通，就朝开阔方向走一段，
- * 每段结束回读一次 doors，直到扫到没被封死的门或能翻的窗，或者走满 maxLegs 段。
- * 返回 { used, inside, legs, walked } 或 { aborted, text }。
+ * 每段结束回读一次 doors，直到扫到能进的门或能翻的窗，或者走满 maxLegs 段。
+ * 当前快照里所有门都锁着没钥匙 / 都被钉死时，这栋楼就是此路不通：
+ * 一条腿都不多试，把那一侧的方位记成死路，立刻接着走下一段。
+ * 返回 { used, inside, legs, walked, verdicts } 或 { aborted, text }。
  */
 function* huntEntrance(ctx, options) {
   const abortOnThreat = options.abortOnThreat;
@@ -532,6 +724,8 @@ function* huntEntrance(ctx, options) {
   const takes = options.takes;
   const visited = {};
   const badDirs = {};
+  const deadDirs = {};
+  const verdicts = {};
   let legs = 0;
   let walked = 0;
   let lastDir = null;
@@ -545,26 +739,54 @@ function* huntEntrance(ctx, options) {
         return { aborted: true, text: threatText(threat, 0, takes), legs: legs, walked: walked };
       }
     }
-    if (insideOf(raw)) return { used: null, inside: true, legs: legs, walked: walked };
+    if (insideOf(raw)) return { used: null, inside: true, legs: legs, walked: walked, verdicts: verdicts };
 
-    const candidates = entrances(raw, maxDist, floorOf(raw, 0));
-    for (const row of candidates) {
+    const found = entrances(raw, maxDist, floorOf(raw, 0));
+    const frameVotes = {};
+    mergeRejected(frameVotes, found.rejected);
+    mergeRejected(verdicts, found.rejected);
+
+    for (const row of found.list) {
       if (abortOnThreat) {
         const near = threatOf(ctx.raw() || {});
         if (near) {
           return { aborted: true, text: threatText(near, 0, takes), legs: legs, walked: walked };
         }
       }
-      const ok = yield* enter(ctx, row);
-      if (ok) return { used: row, legs: legs, walked: walked };
-      const what = String(row.type) === "window" ? "这扇窗" : "这扇门";
-      yield ctx.emit(what + "进不去，换下一个", "warn");
+      const result = yield* enter(ctx, row);
+      if (result && result.ok === true) {
+        return { used: result.row || row, legs: legs, walked: walked, verdicts: verdicts };
+      }
+      const reason = String((result && result.reason) || "other");
+      mergeVerdict(frameVotes, row.objectKey, reason);
+      mergeVerdict(verdicts, row.objectKey, reason);
+      const what = kindOf(row) === "window" ? "这扇窗" : "这扇门";
+      yield ctx.emit(what + failLabel(reason) + "，换下一个", "warn");
+    }
+
+    // 这一带入口全不通（全被钉死 / 全锁着没钥匙 / 够不到）：不在这栋楼前反复试，立刻走下一段。
+    if (found.list.length === 0 && found.total > 0) {
+      const why = failureText(frameVotes);
+      if (why !== "") yield ctx.emit("这一带门窗都不通（" + why + "），换下一段路", "warn");
+      let dead = false;
+      for (const key of Object.keys(frameVotes)) {
+        if (isDeadReason(frameVotes[key])) dead = true;
+      }
+      if (dead) {
+        const sides = deadDirsOf(raw);
+        for (const dir of Object.keys(sides)) deadDirs[dir] = true;
+      }
     }
 
     // 走满 maxLegs 段就收工，别把整局耗在找门上。
     if (attempt >= maxLegs) break;
 
-    const dir = pickScoutDir(raw, { visited: visited, badDirs: badDirs, lastDir: lastDir });
+    const dir = pickScoutDir(raw, {
+      visited: visited,
+      badDirs: badDirs,
+      deadDirs: deadDirs,
+      lastDir: lastDir
+    });
     if (dir === null) break; // 整圈都走不通
 
     const leg = yield* walkLeg(ctx, dir, raw);
@@ -583,7 +805,7 @@ function* huntEntrance(ctx, options) {
     }
   }
 
-  return { used: null, inside: false, legs: legs, walked: walked };
+  return { used: null, inside: false, legs: legs, walked: walked, verdicts: verdicts };
 }
 
 /**
@@ -696,14 +918,15 @@ export function* run(params, ctx) {
       return ctx.done(hunt.text);
     }
     if (!hunt.used && hunt.inside !== true) {
-      // 走满 maxLegs 段都没扫到：如实报告走了几段、多少格。
+      // 走满 maxLegs 段都没进屋：如实报告走了几段、多少格，以及卡在哪一种入口上。
       const where = hunt.legs > 0
         ? "走了 " + hunt.legs + " 段（约 " + Math.round(hunt.walked) + " 格）"
         : "附近 " + Math.round(maxDist) + " 格内";
-      return ctx.done(where + "都没扫到没被封死的门或能翻的窗，这趟收工");
+      const why = failureText(hunt.verdicts);
+      return ctx.done(where + "没能进屋" + (why !== "" ? "：" + why : "，没扫到能进的门窗"));
     }
     if (hunt.used) {
-      const byWindow = String(hunt.used.type) === "window" || String(hunt.used.class) === "IsoWindow";
+      const byWindow = kindOf(hunt.used) === "window";
       entranceNote = byWindow ? "翻窗进屋" : "从门进屋";
       if (hunt.legs > 0) scoutNote = "先走了 " + hunt.legs + " 段找到楼，";
       yield ctx.emit(entranceNote + "，开始翻柜子", "act");
