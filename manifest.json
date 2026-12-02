@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "现场实测：Base.Socks_Long（长袜，category Clothing，clothing.bodyLocation=base:socks，无 rippable 字段）的右键菜单只有 制作/检查/穿上/扔掉，没有「撕开衣服」，它撕不成布。但 clothLikeItem 的名字兜底把 sock 当布制品，cl…"
+      "summary": "第 11 代的死亡链是「光脚全速跑 → 脚磨烂 → 只能慢走 → 被僵尸追上」。现场 state.shoesCondition 是 null（压根没鞋），Foot_L / Foot_R 双双 scratched，状态被标成「赤脚磨伤(只能慢走)」，而所有撤离动作都带 run:true。「现在是不是光脚」「光脚的脚现在…"
     },
     "lib/travel.js": {
       "version": 1,
