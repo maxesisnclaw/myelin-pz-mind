@@ -16,7 +16,22 @@
  *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）；
  *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
  *
- * ── 这一版修的账：把「意图被拒」当成「容器是空的」 ───────────────
+ * ── 这一版修的账：进出两段用了两把尺子 ───────────────────────────
+ * 判据早就搬到 lib/doors.js（全仓唯一一份）：锁着又没对得上钥匙的门直接跳过、
+ * 能翻的窗优先于锁门、失败要分清是哪一种。
+ * 可**只有「进屋」那一段搬了过去**，出屋那一段还留着自己写的 exitWindows / exitDoors：
+ *   · exitDoors 不看 locked，锁着没钥匙的门照样被走过去 door_toggle(open) 硬试；
+ *   · 出不去时收尾只会写「被堵在屋里出不去」，分不清是「门锁着没钥匙」还是「门窗全被钉死」——
+ *     前者该换楼，后者等撬棍，处置完全不同。
+ * 现在的规矩（一次都不许绕开）：
+ *   · 挑门窗只有一个入口：lib/doors.pickEntries（收尾用 lib/doors.failureText 翻译）；
+ *   · 走到跟前再核一次 lib/doors.entryVerdict —— 走动这几帧里门可能刚被关上、刚被钉死；
+ *   · **判 locked 的门一步都不走、一条 unlock 都不发**；unlock 只在判词是 key
+ *     （身上真有钥匙、且对得上这扇门）时才允许发一次；
+ *   · 窗一律 climb_window(objectKey)，门一律 door_toggle；
+ *   · 出不去时的收尾原样带上是哪一种：门锁着没钥匙 3 扇 / 门窗全被钉死 1 处。
+ *
+ * ── 上一版修的账：把「意图被拒」当成「容器是空的」 ───────────────
  * 现场铁证：冰箱 obj:2156,6089,0:2:0 距离 4 格、explored = true、7 件货
  * （火腿 1560 卡、橘子酱、桃子、牛奶 amount = 1、巧克力奶 0.25），lootRadius 传 7，
  * 技能却报「搜了 1 栋楼（1 栋是空的），被堵在屋里出不去，人在 (2153, 6090)」。
@@ -46,9 +61,7 @@
  * 「在屋内」和「继续侦察」被压成同一件事，于是「屋里没东西」就等于「这趟收工」。
  * 现在的规矩（三件分开的事）：
  *   · **离屋**（leaveBuilding）：优先翻 barricaded !== true 的窗，最近的先试；
- *     翻窗一共只给两次机会，两次都翻不出去就改用门：走 open === true 的门，
- *     落点取门的外侧格（有 insideSquare 就取它的反方向、再往外挪一格），
- *     门关着就先 door_toggle(open) 再走；每一步之后都用 isOutside 回读验收，
+ *     翻窗一共只给两次机会，两次都翻不出去就改用门；每一步之后都用 isOutside 回读验收，
  *     不是「桥说 ok」就算到了室外。
  *   · 门窗都不在视野里时（门的快照半径只有 5 格，大厅中间就是瞎的），
  *     在屋里朝最开阔的方向挪一段换视野，最多三轮；连挪都挪不动就认栽。
@@ -57,23 +70,7 @@
  *     但总进屋次数封顶 maxBuildings（默认 3 栋），绝不无限绕圈。
  *   · **失败兜底**：翻窗两次不行改用门，门也出不去就如实 ctx.done 说
  *     「被堵在屋里出不去」并给出脚下的坐标 —— 不许死循环，也不许假装搜完了。
- *     （前提是桥真的在接管；桥没接管走的是上面那条「身体动不了」。）
- *   · 收尾必须写清「搜了几栋楼、其中几栋是空的、最后走了几段」，
- *     不能只说一句「没有值得拿的东西」。
- *
- * ── 这一版修的账：拿身体去撞锁着的门 ─────────────────────────────
- * 现场铁证：building 16 南侧四扇门 locked:true、barricaded:false。
- * 上一版把它们当候选，一扇一扇走过去 nav_approach + door_toggle(unlock) + door_toggle(open)，
- * recentActions 里 seq27/28/30/32 连续四条 ISLockDoor outcome 全是 cancelled ——
- * 没有匹配的钥匙，游戏连动作都不肯做完。四扇门、四趟步法、四条废动作，全白跑。
- * 而这一代唯一成功进去的 building 18，那扇门是 locked:false。
- * 现在的规矩（判据在 lib/doors.js，全仓唯一一份）：
- *   · locked === true 的门**默认直接跳过**：不走过去、不下发 unlock；
- *   · 只有背包里真有钥匙类物品、且能和这扇门对上才允许试一次；
- *   · 当前快照里所有门都锁着没钥匙 / 都被钉死时，绝不在这栋楼前反复试，
- *     立刻接着走下一段路，并把那一侧的方位记成「此路不通」少往那边凑；
- *   · 收尾必须分清「门窗全被钉死」「门锁着没钥匙」「够不到」——
- *     第一种等撬棍，第二种换楼，第三种才值得绕一小步再试。
+ *   · 收尾必须写清「搜了几栋楼、其中几栋是空的、最后走了几段」。
  *
  * ── 为什么要「走一段再回读」────────────────────────────────────
  * 现场：Larry 空手站在 (2170,6101) 室外，doors 快照里唯一的一扇门 (2174,6096)
@@ -83,8 +80,7 @@
  * maxDist 传 14 也好 40 也好，快照里根本没有那么远的门。
  * 所以「视野」只能靠移动换来：
  *   · 每段 8~10 格，方向按 sectors 挑：净空大的优先，有墙/门/窗迹象的再加一笔，
- *     这条道上的僵尸和「已经走过的方位」都扣分，正对面（刚走过来的方向）额外扣分，
- *     保证一段一段地换地方而不是在两条路上来回摆；
+ *     这条道上的僵尸和「已经走过的方位」都扣分，正对面（刚走过来的方向）额外扣分；
  *   · 落点先 nav_goto，被墙吃掉就退化成 nav_head（只给方位、不挑落点），
  *     位移一律回读，量不到就是这一段没走成，把这个方位记成走不通；
  *   · 每段结束都回读 doors，扫到能进的门或能翻的窗就进屋；
@@ -123,20 +119,19 @@ export const SKILL_META = {
   description:
     "Find a building, get inside, empty the containers within a few tiles by priority: " +
     "melee weapon > food > drink > bandage / gauze / tearable clothing — then walk back outside " +
-    "(climb the nearest unbarricaded window, or step out through an open door and verify isOutside) " +
+    "(climb the nearest usable window, or step out through a door and verify isOutside) " +
     "and go find the next building instead of finishing on the spot. The enter → empty → leave → " +
-    "scout loop repeats but the number of buildings entered is capped by maxBuildings. When the " +
-    "5-tile door snapshot has no usable door or climbable window, scout first: walk 8-10 tiles in " +
-    "the most open direction, re-read the doors after every leg, and only give up after maxLegs " +
-    "legs. Two failed window climbs fall back to a door; if the door is blocked too the run stops " +
-    "and says the body is trapped inside, with coordinates. A rejected intent (intent_lost, " +
-    "control.armed = false or paused) is never treated as an unreachable container, an empty " +
-    "building or a blocked door: those are counted separately and the run ends saying the bridge " +
-    "is not driving the body, with the live control state. The final report always states how " +
-    "many buildings were searched, how many were empty, how many legs were walked and how many " +
-    "intents got lost. Aborts at once if any zombie targets the player or is within melee reach. " +
-    "Poisonous or tainted fluids (bleach, hair dye) are never taken as drink, while milk or " +
-    "chocolate milk (fluid only, no food field) is a proper drink.",
+    "scout loop repeats but the number of buildings entered is capped by maxBuildings. Every door " +
+    "or window, on the way in and on the way out, is chosen by lib/doors (pickEntries / entryVerdict): " +
+    "barricaded entries and doors that are locked without a matching carried key are never walked to " +
+    "and never unlocked, windows are climbed with climb_window, doors are opened with door_toggle, and " +
+    "the final report spells out whether the way was blocked by 'locked without a key' or by " +
+    "'everything boarded up'. When the 5-tile door snapshot has no usable entry, it scouts first: " +
+    "walk 8-10 tiles in the most open direction, re-read the doors after every leg, and only give up " +
+    "after maxLegs legs. A rejected intent (intent_lost, control.armed = false or paused) is never " +
+    "treated as an unreachable container, an empty building or a blocked door. Aborts at once if any " +
+    "zombie targets the player or is within melee reach. Poisonous or tainted fluids (bleach, hair " +
+    "dye) are never taken as drink, while milk (fluid only, no food field) is a proper drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
     maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5)",
@@ -207,6 +202,8 @@ const GOTO_ARRIVAL = 2;
 const EXIT_RADIUS = 8;
 /** 离屋时等「真的到室外了」最多几回合。 */
 const EXIT_ROUNDS = 6;
+/** 离屋时一次挑几个候选（翻窗优先，所以窗被挤掉就白等了，给宽一点）。 */
+const EXIT_CANDIDATES = 8;
 /** 翻窗一共只给两次机会，两次都翻不出去就改用门。 */
 const EXIT_CLIMB_LIMIT = 2;
 /** 离屋时门最多试几扇。 */
@@ -308,17 +305,15 @@ function valueOf() {
   return shared && typeof shared === "object" ? shared : null;
 }
 
-/** lib.doors 的唯一入口：只在调用时取（加载顺序会踩空）。 */
+/**
+ * 门窗判据（lib/doors.js）的唯一入口。
+ * 优先命名空间 lib.doors，取不到就退回扁平的 lib 本身 ——
+ * 导出都在同一个 lib 对象上，两条路给的是同一套函数，技能里不许再各抄一份判据。
+ */
 function doorsOf() {
   const shared = lib.doors;
-  return shared && typeof shared === "object" ? shared : null;
-}
-
-/** 「这把钥匙对得上这扇门吗」；取不到 lib.doors 时一律当对不上（默认跳过）。 */
-function keyMatches(raw, row) {
-  const shared = doorsOf();
-  if (shared && typeof shared.keyMatches === "function") return shared.keyMatches(raw, row);
-  return false;
+  if (shared && typeof shared === "object" && typeof shared.pickEntries === "function") return shared;
+  return lib;
 }
 
 /** 这一行是门还是窗；认不出来返回空串。 */
@@ -331,6 +326,22 @@ function kindOf(row) {
   if (kind === "window" || klass === "IsoWindow") return "window";
   if (kind === "door" || klass === "IsoDoor") return "door";
   return "";
+}
+
+/**
+ * 这一扇门 / 窗值不值得走过去试 —— 判据只在 lib/doors.entryVerdict 这一处。
+ * ok:false 的 reason 就是收尾要说的那种失败（barricade / locked / unreachable / blocked / far / other）。
+ * 被 pickEntries 判 locked 的门（锁着、身上没有对得上的钥匙）在这里一样出局：
+ * 一步都不走、一条 unlock 都不发。
+ * 连判据都取不到时按最保守的口径办：认不出的一律不去。
+ */
+function verdictOf(raw, row, options) {
+  const shared = doorsOf();
+  if (shared && typeof shared.entryVerdict === "function") {
+    const verdict = shared.entryVerdict(raw, row, options);
+    if (verdict && typeof verdict === "object") return verdict;
+  }
+  return { ok: false, reason: "other" };
 }
 
 /** 失败种类的短标签；取不到 lib.doors 时用同一套中文。 */
@@ -447,8 +458,6 @@ function resultText(result) {
  * 判据两条，命中任一条就是意图被拒：
  *   一、桥自己说了 intent_lost / 没武装 / 租约失效 / 暂停；
  *   二、control 段明摆着 armed = false 或 paused = true —— 身体根本不归桥开。
- * 这条判据全技能只有一份：以前各处的失败都压成同一句，于是「桥没接管」
- * 被写成了「容器是空的」「楼是空的」「被堵在屋里」。
  */
 function isIntentLost(result, raw) {
   if (!result || result.ok === true) return false;
@@ -467,8 +476,7 @@ function recordLost(lost, code) {
 
 /**
  * 收队那句话（桥没接管版）：说清身体不归桥开、丢了几次意图，
- * 并把 control 的实况（armed / paused / 最后一次拒绝的原文）一起交出来 ——
- * 前台看到这句就知道该去把桥武装起来，而不是「这一带没东西」。
+ * 并把 control 的实况（armed / paused / 最后一次拒绝的原文）一起交出来。
  */
 function lostText(lost, raw) {
   const control = (raw || {}).control || {};
@@ -528,12 +536,6 @@ function isTearable(item) {
  * 这一件属于哪一档；null 表示不值得专门搬一次。
  * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物），
  * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 布料 > 水 > 工具 > 食物）。
- *
- * 食物 / 饮料这一步是重点，判据全在 lib/value.js，这里不许自己发明：
- *   · **有 food 字段才算食物**：生肉（dangerousUncooked）、腐烂、有毒的一律不要；
- *   · **纯液体直接判饮料**：牛奶、巧克力奶只有 fluid 字段、没有 food 字段，
- *     拿 isSafeFood 去判它们结论恒为 false，一瓶能喝的奶就被饿着扔掉了；
- *   · 毒液（poisonous / tainted）既不是饮料也不是热量，只有名字对上医疗词的才按医疗搬。
  */
 function gradeOf(item) {
   if (!item) return null;
@@ -578,7 +580,7 @@ function subScore(grade, item) {
     return 300 + 100 / weight;
   }
   const canBandage = item.medical && item.medical.canBandage === true;
-  return (canBandage ? 4000 : 0) + 200 / weight; // 同一档里先拿能直接包伤口的、轻的
+  return (canBandage ? 4000 : 0) + 200 / weight;
 }
 
 /** 现在装不装得下：硬线是真实 maxWeight，软线是预算；够轻的小件允许跨过软线。 */
@@ -666,71 +668,30 @@ function takenText(takes) {
 
 /**
  * 当前快照里的候选入口 + 每个被筛掉的原因。
- * 筛选全部交给 lib/doors：被钉死的、锁着又没对应钥匙的、别的楼层的、太远的在筛选阶段就出局 ——
- * 交回来的 list 里每一个都值得走一趟，rejected 里的每一条都算一次失败原因，收尾照这个说话。
- * 返回 { list, rejected, total }；取不到 lib.doors 时用保守的本地版本（照样跳过 locked）。
+ * 筛选全部交给 lib/doors.pickEntries：被钉死的、锁着又没对应钥匙的、别的楼层的、太远的
+ * 在筛选阶段就出局 —— 交回来的 list 里每一个都值得走一趟，
+ * rejected 里的每一条都算一次失败原因，收尾照 failureText 说话。
+ * 返回 { list, rejected, total }。
  */
 function entrances(raw, maxDist, floor) {
   const shared = doorsOf();
-  if (shared && typeof shared.pickEntries === "function") {
-    const picked = shared.pickEntries(raw, { maxDist: maxDist, z: floor, limit: MAX_CANDIDATES });
-    const counts = (picked && picked.counts) || {};
-    return {
-      list: lib.asList(picked && picked.list),
-      rejected: lib.asList(picked && picked.rejected),
-      total: num(counts.total, 0)
-    };
-  }
+  const picked = shared && typeof shared.pickEntries === "function"
+    ? shared.pickEntries(raw, { maxDist: maxDist, z: floor, limit: MAX_CANDIDATES })
+    : null;
+  const counts = (picked && picked.counts) || {};
+  return {
+    list: lib.asList(picked && picked.list),
+    rejected: lib.asList(picked && picked.rejected),
+    total: num(counts.total, 0)
+  };
+}
 
-  const doors = [];
-  const windows = [];
-  const rejected = [];
-  const here = Number(floor);
-  let total = 0;
+/** 快照里这一扇门 / 窗的当前状态；找不到就返回 null（门可能已经不在视野里）。 */
+function doorRow(raw, objectKey) {
   for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
-    if (!row) continue;
-    total += 1;
-    const kind = kindOf(row);
-    if (kind === "") {
-      rejected.push({ objectKey: row.objectKey, reason: "other" });
-      continue;
-    }
-    if (row.barricaded === true) {
-      rejected.push({ objectKey: row.objectKey, reason: "barricade" });
-      continue;
-    }
-    const distance = Number(row.distance);
-    if (Number.isFinite(distance) && distance > maxDist) {
-      rejected.push({ objectKey: row.objectKey, reason: "far" });
-      continue;
-    }
-    if (Number.isFinite(Number(row.z)) && Number.isFinite(here) && Number(row.z) !== here) {
-      rejected.push({ objectKey: row.objectKey, reason: "far" });
-      continue;
-    }
-    const near = Number.isFinite(distance) ? distance : Infinity;
-    if (kind === "window") {
-      if (row.climbable === false) {
-        rejected.push({ objectKey: row.objectKey, reason: "blocked" });
-        continue;
-      }
-      windows.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
-      continue;
-    }
-    if (row.locked === true && keyMatches(raw, row) !== true) {
-      // 锁着又没有对得上的钥匙：一步都不走，直接记成「门锁着没钥匙」。
-      rejected.push({ objectKey: row.objectKey, reason: "locked" });
-      continue;
-    }
-    doors.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
+    if (String(row.objectKey) === String(objectKey)) return row;
   }
-  const order = (left, right) => left.shut - right.shut || left.distance - right.distance;
-  doors.sort(order);
-  windows.sort(order);
-  const list = [];
-  for (const one of doors) list.push(one.row);
-  for (const one of windows) list.push(one.row);
-  return { list: list.slice(0, MAX_CANDIDATES), rejected: rejected, total: total };
+  return null;
 }
 
 /**
@@ -740,14 +701,14 @@ function entrances(raw, maxDist, floor) {
  *
  * 第三种失败单独标出来：{ ok:false, reason:"bridge", lost:true, code } ——
  * 这是「意图被拒（桥没接管）」，不是「这扇门不行」。调用方拿它单独计数，
- * 绝不许把它并进「门窗不通」的账本里：桥没接管的时候身体一步都没动过，
- * 说这扇门进不去是无中生有。
+ * 绝不许把它并进「门窗不通」的账本里。
  *
- * 锁着的门在这里再核一次钥匙：走到门口的这几帧里门可能刚被人关上锁上，
- * 而且只有真的对得上才下发 unlock —— 没对上就直接返回 locked，一步都不多走。
+ * 走到门口之后一律用 lib/doors.entryVerdict 再核一次：这几帧里门可能刚被关上、
+ * 刚被钉死；判 locked（锁着又没对得上的钥匙）就一步都不多走、一条 unlock 都不发。
  */
 function* enter(ctx, row) {
-  const z = num(row.z, 0);
+  const raw0 = ctx.raw() || {};
+  const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(raw0, 0);
   const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
   if (!approach || approach.ok !== true) {
     if (isIntentLost(approach, ctx.raw() || {})) {
@@ -756,13 +717,13 @@ function* enter(ctx, row) {
     return { ok: false, reason: "unreachable" };
   }
 
-  // 走动这几帧里门的状态可能变了，一律以最新快照为准。
+  // 走动这几帧里门的状态可能变了，一律以最新快照 + 同一份判据为准。
   const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
-  const kind = kindOf(live) || kindOf(row);
-  if (live.barricaded === true) return { ok: false, reason: "barricade" };
+  const verdict = verdictOf(ctx.raw() || {}, live, { z: z });
+  if (verdict.ok !== true) return { ok: false, reason: String(verdict.reason || "other") };
 
+  const kind = kindOf(live) || kindOf(row);
   if (kind === "window") {
-    if (live.climbable === false) return { ok: false, reason: "blocked" };
     let climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     if (!climb || climb.ok !== true) {
       if (isIntentLost(climb, ctx.raw() || {})) {
@@ -779,8 +740,8 @@ function* enter(ctx, row) {
       return { ok: false, reason: "blocked" };
     }
   } else {
-    if (live.locked === true) {
-      if (keyMatches(ctx.raw() || {}, live) !== true) return { ok: false, reason: "locked" };
+    // 只有判词是 key —— 身上真握着对得上的钥匙 —— 才允许发这一次 unlock。
+    if (live.locked === true && verdict.reason === "key") {
       const unlocked = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "unlock" });
       if (!unlocked || unlocked.ok !== true) {
         if (isIntentLost(unlocked, ctx.raw() || {})) {
@@ -829,14 +790,6 @@ function* enter(ctx, row) {
   return { ok: false, reason: "unreachable" };
 }
 
-/** 快照里这一扇门 / 窗的当前状态；找不到就返回 null（门可能已经不在视野里）。 */
-function doorRow(raw, objectKey) {
-  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
-    if (String(row.objectKey) === String(objectKey)) return row;
-  }
-  return null;
-}
-
 /**
  * 量位移：桥可能只回执「意图被接受」，所以量到没动时先让几帧再量一次
  * —— lib.waitUntil 只打浮字、不碰身体，不会顶掉正在跑的移动。
@@ -862,8 +815,7 @@ function* settle(ctx, before) {
 /**
  * 这一帧里入口全不通时，哪几侧是「刚证明的此路不通」：
  * 扇区里记着门 / 窗距离（或者墙就在近处）的方位，说明楼就在那一侧。
- * 那栋楼刚被判定进不去，下一段就别再往那边凑 —— 但只扣分、不硬禁，
- * 免得四面八方都有楼时把自己锁死在原地。
+ * 那栋楼刚被判定进不去，下一段就别再往那边凑 —— 但只扣分、不硬禁。
  */
 function deadDirsOf(raw) {
   const out = {};
@@ -887,8 +839,7 @@ function deadDirsOf(raw) {
  * 挑一个「值得走一段」的方位。口径：
  *   净空大的加分（撞不到墙）、扇区里有实心墙 / 门 / 窗的再加一笔（那边有楼）、
  *   这条道上的僵尸扣分、已经走过的方位扣分、正对面（刚走过来的方向）额外扣分、
- *   刚证明入口全不通的那一侧也扣分（别在进不去的楼前反复凑）。
- * 没有任何可用扇区时退到 lib.flee 的方位判断；仍然没有就返回 null（这一带走不出去）。
+ *   刚证明入口全不通的那一侧也扣分。
  * 离屋时「在店里换一片视野」也复用它（传空的 memory）。
  */
 function pickScoutDir(raw, memory) {
@@ -984,8 +935,6 @@ function* walkLeg(ctx, dir, fallbackRaw) {
  * 每段结束回读一次 doors，直到扫到能进的门或能翻的窗，或者走满 maxLegs 段。
  * 当前快照里所有门都锁着没钥匙 / 都被钉死时，这栋楼就是此路不通：
  * 一条腿都不多试，把那一侧的方位记成死路，立刻接着走下一段。
- * 返回 { used, inside, legs, walked, verdicts }、{ aborted, text }
- * 或 { bridgeOut, text } —— 最后一种是「桥没接管」，既不算空楼也不算门窗不通。
  */
 function* huntEntrance(ctx, options) {
   const abortOnThreat = options.abortOnThreat;
@@ -1098,45 +1047,33 @@ function* huntEntrance(ctx, options) {
 }
 
 /**
- * 离屋时能翻的窗：没被钉死、没说翻不过去、同一层、在半径内，最近的排前面。
- * （这一版的现场就是被「只剩一个空柜子」困在屋里，所以这一步和进屋一样重要。）
+ * 离屋的候选：跟进屋用同一份判据（lib/doors.pickEntries）。
+ * 被钉死的、锁着又没有对得上钥匙的、别的楼层的、太远的，在筛选阶段就出局；
+ * 每一条出局的原因都并进 verdicts —— 收尾才能用 failureText 如实说清
+ * 到底是「门锁着没钥匙」还是「门窗全被钉死」。
+ * 翻窗排在门前（安静、不惊动屋里），门里又是开着的、近的先走。
  */
-function exitWindows(raw, radius) {
+function exitEntries(raw, radius, verdicts) {
+  const shared = doorsOf();
   const floor = floorOf(raw, 0);
-  const out = [];
-  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
-    if (!row) continue;
-    if (kindOf(row) !== "window") continue;
-    if (row.barricaded === true) continue;
-    if (row.climbable === false) continue;
-    const rowZ = Number(row.z);
-    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
-    const distance = Number(row.distance);
-    const near = Number.isFinite(distance) ? distance : Infinity;
-    if (near > radius) continue;
-    out.push({ row: row, distance: near });
-  }
-  out.sort((left, right) => left.distance - right.distance);
-  return out;
-}
+  const picked = shared && typeof shared.pickEntries === "function"
+    ? shared.pickEntries(raw, { maxDist: radius, z: floor, limit: EXIT_CANDIDATES })
+    : null;
+  mergeRejected(verdicts, picked && picked.rejected);
 
-/** 离屋时能走的门：没被钉死、同一层、在半径内；开着的排前面，然后按距离。 */
-function exitDoors(raw, radius) {
-  const floor = floorOf(raw, 0);
-  const out = [];
-  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+  const windows = [];
+  const doors = [];
+  for (const row of lib.asList(picked && picked.list)) {
     if (!row) continue;
-    if (kindOf(row) !== "door") continue;
-    if (row.barricaded === true) continue;
-    const rowZ = Number(row.z);
-    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
     const distance = Number(row.distance);
     const near = Number.isFinite(distance) ? distance : Infinity;
-    if (near > radius) continue;
-    out.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
+    const kind = kindOf(row);
+    if (kind === "window") windows.push({ row: row, distance: near });
+    else if (kind === "door") doors.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
   }
-  out.sort((left, right) => left.shut - right.shut || left.distance - right.distance);
-  return out;
+  windows.sort((left, right) => left.distance - right.distance);
+  doors.sort((left, right) => left.shut - right.shut || left.distance - right.distance);
+  return { windows: windows, doors: doors };
 }
 
 /**
@@ -1190,26 +1127,27 @@ function outsideSpots(row, from, count) {
 }
 
 /**
- * 离屋：把「在屋内」和「继续侦察」拆开的那一半 —— 屋子翻空了必须真的走出去，
- * 否则下一趟又是站在原地报「没有值得拿的东西」。
+ * 离屋：把「在屋内」和「继续侦察」拆开的那一半 —— 屋子翻空了必须真的走出去。
  *
  * 顺序（每一级都回读验收，不信「桥说 ok」）：
- *   ① 翻窗：climbable !== false 且 barricaded !== true 的窗，最近的先试；
- *      翻窗一共只给 EXIT_CLIMB_LIMIT 次机会（关着的窗第二次先 door_toggle(open) 再翻），
- *      两次都不成就是「这扇窗翻不出去」，改用门 —— 不在同一扇窗上无限重试。
- *   ② 走门：open === true 的门排前面；关着就先 door_toggle(open) 再开；
- *      落点取 outsideSpots（门的外侧格，insideSquare 的反方向），走不过去就朝门外 nav_head 一段。
+ *   ① 翻窗：候选来自 lib/doors.pickEntries（被钉死 / 翻不过去 / 别的楼层的已经出局），
+ *      最近的先试；翻窗一共只给 EXIT_CLIMB_LIMIT 次机会，两次都翻不出去就改用门。
+ *   ② 走门：同样来自 pickEntries —— 锁着又没对得上钥匙的门根本不在候选里，
+ *      所以这里不会再有「走过去 unlock 硬试」；开着的排前面，关着的先 door_toggle(open)；
+ *      落点取 outsideSpots（门的外侧格），走不过去就朝门外 nav_head 一段。
  *   ③ 门窗都不在视野里（门的快照半径只有 5 格，大厅中间就是瞎的）：
  *      在屋里朝最开阔的方向挪 EXIT_ROOM_LEG 格换一片视野，最多 EXIT_PASSES 轮。
- * 返回 { ok, how, notes }；ok === false 表示门窗全试过、人还在屋里。
- * how === "bridge" 表示中途被「意图被拒」挡下了：这不是「被堵在屋里」，
- * 身体根本没动过，收尾要说「桥没接管」，不许诬告这栋楼。
+ *
+ * 返回 { ok, how, notes, verdicts }。ok === false 表示门窗全试过、人还在屋里，
+ * 这时 verdicts 里存着每一处入口是被判成「门锁着没钥匙」还是「门窗全被钉死」。
+ * how === "bridge" 表示中途被「意图被拒」挡下了：这不是「被堵在屋里」，身体根本没动过。
  */
 function* leaveBuilding(ctx, options) {
   const opts = options || {};
   const radius = Math.max(EXIT_RADIUS, num(opts.radius, EXIT_RADIUS));
   const lost = opts.lost && typeof opts.lost === "object" ? opts.lost : { count: 0, code: "" };
   const notes = [];
+  const verdicts = {};
   let climbed = 0;
 
   /** 这一次拒绝是「桥没接管」吗；是就记一笔，累计到上限就返回 true（该收工了）。 */
@@ -1220,18 +1158,26 @@ function* leaveBuilding(ctx, options) {
   };
 
   for (let pass = 0; pass < EXIT_PASSES; pass += 1) {
-    if (outsideOf(ctx.raw() || {})) return { ok: true, how: "outside", notes: notes };
+    const rawNow = ctx.raw() || {};
+    if (outsideOf(rawNow)) return { ok: true, how: "outside", notes: notes, verdicts: verdicts };
+    const hereFloor = floorOf(rawNow, 0);
+    const cand = exitEntries(rawNow, radius, verdicts);
 
     // ① 窗 —— 最近的先试，两次翻不出去就交给门。
-    for (const one of exitWindows(ctx.raw() || {}, radius)) {
+    for (const one of cand.windows) {
       if (climbed >= EXIT_CLIMB_LIMIT) break;
       const row = one.row;
-      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, 0);
+      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : hereFloor;
+      const verdict = verdictOf(ctx.raw() || {}, row, { z: hereFloor });
+      if (verdict.ok !== true) {
+        mergeVerdict(verdicts, row.objectKey, verdict.reason);
+        continue;
+      }
       const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
       if (!approach || approach.ok !== true) {
         if (stuck(approach)) {
           yield ctx.emit("指令被拒（桥没接管）", "warn");
-          return { ok: false, how: "bridge", notes: notes };
+          return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
         }
         notes.push("窗够不到");
         continue;
@@ -1241,52 +1187,76 @@ function* leaveBuilding(ctx, options) {
       if (climb && climb.ok === true) {
         if (yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS)) {
           yield ctx.emit("翻窗出来了", "act");
-          return { ok: true, how: "window", notes: notes };
+          return { ok: true, how: "window", notes: notes, verdicts: verdicts };
         }
       } else if (stuck(climb)) {
         yield ctx.emit("指令被拒（桥没接管）", "warn");
-        return { ok: false, how: "bridge", notes: notes };
+        return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
       }
       if (climbed >= EXIT_CLIMB_LIMIT) break;
       // 关着 / 卡住的窗：推开再翻一次 —— 这是同一扇窗的第二次，也是最后一次。
       const pushed = yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
       if (pushed && pushed.ok !== true && stuck(pushed)) {
         yield ctx.emit("指令被拒（桥没接管）", "warn");
-        return { ok: false, how: "bridge", notes: notes };
+        return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
       }
       climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
       climbed += 1;
       if (climb && climb.ok === true) {
         if (yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS)) {
           yield ctx.emit("推开窗翻出来了", "act");
-          return { ok: true, how: "window", notes: notes };
+          return { ok: true, how: "window", notes: notes, verdicts: verdicts };
         }
       } else if (stuck(climb)) {
         yield ctx.emit("指令被拒（桥没接管）", "warn");
-        return { ok: false, how: "bridge", notes: notes };
+        return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
       }
+      mergeVerdict(verdicts, row.objectKey, "blocked");
       notes.push("这扇窗翻不出去");
       yield ctx.emit("这扇窗翻不出去", "warn");
     }
 
     // ② 门 —— 窗全不行（或者压根没有窗）才轮到它。
     let tried = 0;
-    for (const one of exitDoors(ctx.raw() || {}, radius)) {
+    for (const one of cand.doors) {
       if (tried >= EXIT_DOOR_LIMIT) break;
-      if (outsideOf(ctx.raw() || {})) return { ok: true, how: "door", notes: notes };
+      if (outsideOf(ctx.raw() || {})) return { ok: true, how: "door", notes: notes, verdicts: verdicts };
       tried += 1;
       const row = one.row;
-      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, 0);
+      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : hereFloor;
 
       let live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+      // 判据同一份：锁着又没对得上钥匙的门一步都不走，unlock 只在判词是 key 时才发。
+      const verdict = verdictOf(ctx.raw() || {}, live, { z: hereFloor });
+      if (verdict.ok !== true) {
+        const reason = String(verdict.reason || "other");
+        mergeVerdict(verdicts, live.objectKey, reason);
+        notes.push("这扇门" + failLabel(reason));
+        yield ctx.emit("这扇门" + failLabel(reason) + "，换下一个", "warn");
+        continue;
+      }
+      if (live.locked === true && verdict.reason === "key") {
+        const unlocked = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "unlock" });
+        if (unlocked && unlocked.ok !== true && stuck(unlocked)) {
+          yield ctx.emit("指令被拒（桥没接管）", "warn");
+          return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
+        }
+        live = doorRow(ctx.raw() || {}, live.objectKey) || live;
+        if (live.locked === true) {
+          mergeVerdict(verdicts, live.objectKey, "locked");
+          notes.push("这扇门" + failLabel("locked"));
+          continue;
+        }
+      }
       if (live.open !== true) {
         const opened = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
         if (opened && opened.ok !== true && stuck(opened)) {
           yield ctx.emit("指令被拒（桥没接管）", "warn");
-          return { ok: false, how: "bridge", notes: notes };
+          return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
         }
         live = doorRow(ctx.raw() || {}, live.objectKey) || live;
         if (live.open !== true) {
+          mergeVerdict(verdicts, live.objectKey, "blocked");
           notes.push("门打不开");
           continue;
         }
@@ -1311,7 +1281,7 @@ function* leaveBuilding(ctx, options) {
         if (out) break;
         if (stuck(walked)) {
           yield ctx.emit("指令被拒（桥没接管）", "warn");
-          return { ok: false, how: "bridge", notes: notes };
+          return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
         }
       }
       if (!out) {
@@ -1322,13 +1292,14 @@ function* leaveBuilding(ctx, options) {
         out = yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS);
         if (!out && stuck(headed)) {
           yield ctx.emit("指令被拒（桥没接管）", "warn");
-          return { ok: false, how: "bridge", notes: notes };
+          return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
         }
       }
       if (out) {
         yield ctx.emit("从门出来了", "act");
-        return { ok: true, how: "door", notes: notes };
+        return { ok: true, how: "door", notes: notes, verdicts: verdicts };
       }
+      mergeVerdict(verdicts, live.objectKey, "unreachable");
       notes.push("这扇门出不去");
     }
 
@@ -1343,15 +1314,15 @@ function* leaveBuilding(ctx, options) {
       // 连挪都挪不动：可能是被墙夹住，也可能桥没接管 —— 后者不许记成「出不去」。
       if (stuck(headed)) {
         yield ctx.emit("指令被拒（桥没接管）", "warn");
-        return { ok: false, how: "bridge", notes: notes };
+        return { ok: false, how: "bridge", notes: notes, verdicts: verdicts };
       }
       break;
     }
-    if (outsideOf(ctx.raw() || {})) return { ok: true, how: "walk", notes: notes };
+    if (outsideOf(ctx.raw() || {})) return { ok: true, how: "walk", notes: notes, verdicts: verdicts };
     yield ctx.emit("屋里换个位置找出口", "act");
   }
 
-  return { ok: false, how: "none", notes: notes };
+  return { ok: false, how: "none", notes: notes, verdicts: verdicts };
 }
 
 /**
@@ -1427,13 +1398,8 @@ function* equipNow(ctx, itemId, name) {
  * 屋里翻柜子这一段（一栋楼一轮）。只负责「把这一栋能拿的拿完」，不负责收工：
  * 翻空是常态，翻空了由调用方离屋、接着找下一栋。
  *
- * 这里的账只有一条最要紧：**nav_approach 被拒 ≠ 这个容器是空的 / 够不到**。
- * 现场就是桥没接管（armed = false、paused = true），两次 nav_approach 都回 intent_lost，
- * 冰箱被写进 badBoxes 永久跳过，整栋楼没候选 → 判成「空楼」。
- * 现在意图被拒单独计数（lostHere），容器一个都不拉黑；
+ * nav_approach 被拒 ≠ 这个容器是空的 / 够不到：意图被拒单独计数，容器一个都不拉黑；
  * 累计到 LOST_LIMIT 就带着 bridgeOut 交回调用方，由它说「桥没接管，身体动不了」。
- *
- * 返回 { taken, carried, rounds, stats, aborted, threat, full, leftEarly, bridgeOut, lostHere }。
  */
 function* lootPhase(ctx, cfg) {
   const abortOnThreat = cfg.abortOnThreat;
@@ -1740,9 +1706,12 @@ export function* run(params, ctx) {
       const detail = takenText(takes);
       const got = detail !== "" ? "，拿走 " + taken + " 件（" + detail + "）" : "";
       const lostNote = lost.count > 0 ? "，意图丢失 " + lost.count + " 次" : "";
+      // 到底是哪一种进不去，原样交给观众：门锁着没钥匙该换楼，门窗全被钉死等撬棍。
+      const why = failureText(exit.verdicts || {});
+      const tail = why !== "" ? "被堵在屋里出不去（" + why + "）" : "被堵在屋里出不去";
       return ctx.done(
-        "搜了 " + buildings + " 栋楼（" + emptyBuildings + " 栋是空的）" + got + lostNote +
-          "，被堵在屋里出不去，人在 (" + Math.round(here.x) + ", " + Math.round(here.y) + ")"
+        "搜了 " + buildings + " 栋楼（" + emptyBuildings + " 栋是空的）" + got + lostNote + "，" + tail +
+          "，人在 (" + Math.round(here.x) + ", " + Math.round(here.y) + ")"
       );
     }
     yield ctx.emit("出屋了，接着找下一栋", "act");

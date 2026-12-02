@@ -142,9 +142,9 @@
       "summary": "现场铁证：building 16 南侧四扇 locked:true 的门被挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全 cancelled（没有匹配钥匙），白跑四趟；唯一进过的 building 18 那扇门是 locked:fals…"
     },
     "skills/scavenge_run.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "现场：冰箱距离 4 格、explored=true、7 件货（火腿 1560 卡 / 橘子酱 / 桃子 / 牛奶 amount=1 / 巧克力奶 0.25），lootRadius 传 7，技能却报「搜了 1 栋楼（1 栋是空的），被堵在屋里出不去」，同一时刻 control.armed=false、paused=tr…"
+      "summary": "出屋那一段（leaveBuilding）和进屋那一段判据不一致：exitWindows/exitDoors 自己筛门窗，不看 locked、也不走 lib/doors 的分类，于是锁着没钥匙的门照样被 nav_approach + door_toggle(open) 硬试，收尾只能说「被堵在屋里出不去」，分不清是门锁…"
     },
     "skills/enter_and_loot.js": {
       "version": 2,
