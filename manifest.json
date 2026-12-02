@@ -97,9 +97,9 @@
       "summary": "onSleep 弹窗桥喂不进输入（三次点击都 accepted 但 fed/openedUi 为空，人只 ISWaitWhileGettingUp 空转后起身，疲劳 0.84→0.91），旧注释里「补 confirm 就能睡」的认知被证伪。新增床 key 发现：从床类家具的容器编号 obj:x,y,z:idx:0 去…"
     },
     "skills/sleep_bed.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "世界右键菜单只在伸手范围内才有内容，旧实现站在远处扫描全部候选格，导致每格都像\"没有床\"并最终误报附近没床。改为每格先 nav_approach（失败换下一格）并用坐标复核距离，再 menuScan；扫到 onSleep 后原地补 confirm 直接点，睡眠窗口内保持零身体意图。"
+      "summary": "onSleep 走弹窗、桥喂不进输入（fed/openedUi 恒空，人只 ISWaitWhileGettingUp 空转后起身，疲劳 0.84→0.91），菜单路线废弃并删除。主路径改为直接 ctx.call(\"sleep\",{objectKey})，key 由 lib.menuBedTargets 从 bed 类…"
     },
     "lib/wait.js": {
       "version": 1,
