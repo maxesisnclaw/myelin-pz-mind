@@ -147,9 +147,9 @@
       "summary": "同源漏口：scavenge_run 的 gradeOf 也按「fluidOf>0 || holdsFluid」判饮料，会照旧把 poisonous 的漂白剂/染发剂搬回家。改为先排毒液（poisonous/tainted 且 amount>0 不判饮料，仍可由医疗词进医疗档），water 档内让真水排在空容器前。"
     },
     "skills/enter_and_loot.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "nav_enter 只收数字 buildingDefId，而 doors 给的是字符串 id（如 \"6473958824083494\"），现场连续两次被拒、nav_approach 到门又报 nav_failed，导致这一代始终没能进过一栋楼、最终食 0 水 0 空手被咬死。新增 skills/enter_and_l…"
+      "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
       "version": 3,

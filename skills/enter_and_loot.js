@@ -30,6 +30,14 @@
  * 整趟只在「人死了」「僵尸 meleeReachable」「门列表里一扇门都没有」这三种情况下收手。
  * 僵尸 meleeReachable 是硬红线：立刻中止，先从进来的那扇门退出去（导航护栏关掉，
  * 别被自己的护栏钉在屋里），窗能翻就翻，最后才按方位硬走。
+ *
+ * ── 这一版补的一笔：布料在自己的白名单里被筛掉 ──────────────────
+ * lib/loot.js 新增了 fabric 档（抹布、袜子、旧 T 恤这些能撕成布条的衣物），
+ * 可这个技能的 TAKE_TIERS 白名单只有 medical / water / tool / food 四档：
+ * tierOf 明明给出了 "fabric"，到了白名单这一步又被挡回去 ——
+ * 于是洗衣房里两块 Base.DishCloth 抹布、Base.Socks 长袜照样一件都不搬。
+ * 现在白名单加进 fabric，本地兜底的次序表、类别判定、装得下判据也同步补上，
+ * 兜底路径不会再把布料当成 null。布料是「一条绷带的原料」，价值排在水前面。
  */
 
 export const SKILL_META = {
@@ -37,8 +45,8 @@ export const SKILL_META = {
   description:
     "Enter a building without nav_enter: pick the nearest unbarricaded door from doors, get to it " +
     "(nav_approach, then nav_goto an adjacent tile, then nav_head), open it, step onto the inside " +
-    "square, shut it behind, then take weapons, water, food and bandages out of every container in " +
-    "reach; abort and leave the building the moment a zombie is meleeReachable.",
+    "square, shut it behind, then take medical supplies, rippable cloth, water, food and weapons out " +
+    "of every container in reach; abort and leave the building the moment a zombie is meleeReachable.",
   params: {
     x: "door tile x; pass it together with y to aim at a known door (doors are only listed a few tiles around you)",
     y: "door tile y",
@@ -69,8 +77,10 @@ const RETRY_ROUNDS = 4;
 const MISS_LIMIT = 3;
 /** 握武器最多重试几次（装备是异步的）。 */
 const EQUIP_TRIES = 3;
-/** 医疗/水以外的小件，允许跨过软性预算的极限重量。 */
+/** 医疗/布料以外的小件，允许跨过软性预算的极限重量。 */
 const TINY_ITEM = 0.25;
+/** 布料档里轻到「顺手就能塞进包」的极限重量（公斤）。 */
+const FABRIC_FREE_WEIGHT = 0.5;
 const DEFAULT_MAX_DIST = 20;
 const DEFAULT_LOOT_RADIUS = 6;
 const DEFAULT_MAX_TAKES = 8;
@@ -82,13 +92,22 @@ const MAX_INSIDE_TRIES = 4;
 /** 到门口最多试几个相邻格。 */
 const MAX_AROUND_TRIES = 4;
 
-/** 只搬这四类：武器（工具档）/ 水 / 食物 / 绷带（医疗档）。容器这趟不背。 */
-const TAKE_TIERS = { medical: true, water: true, tool: true, food: true };
+/**
+ * 只搬这几类：医疗 / 布料 / 水 / 武器（工具档）/ 食物。容器这趟不背。
+ * 布料必须在这里 —— 否则 lib.loot 判出来的 "fabric" 到了白名单又被筛掉，
+ * 抹布和长袜就永远进不了包。
+ */
+const TAKE_TIERS = { medical: true, fabric: true, water: true, tool: true, food: true };
 
 const MEDICAL_WORDS =
   /bandage|rag|disinfect|antiseptic|alcohol|pills|painkiller|antibiotic|suture|stitch|splint|tourniquet|vitamin|firstaid|medkit|needle|绷带|布条|碎布|创可贴|消毒|药|酒精|缝|止痛|抗生素|夹板/i;
 const TOOL_WORDS =
   /knife|axe|machete|hammer|crowbar|screwdriver|saw|wrench|tinopener|canopener|bottleopener|scissors|shovel|spear|cleaver|club|bat\b|刀|斧|锤|撬棍|螺丝刀|锯|扳手|管钳|开罐器|剪刀|铲|撬/i;
+const FABRIC_WORDS =
+  /dish ?cloth|towel|sheets?\b|t ?shirt|shirt|jeans|trousers|socks?|underwear|hoodie|skirt|dresses?\b|blouse|sweater|jumper|rags?\b|抹布|衬衫|牛仔|裤|袜|毛巾|床单|内衣/i;
+const FABRIC_EXCLUDE = /\brain|leather|jacket|coat|雨衣|雨披|皮革|皮衣|夹克|外套|大衣/i;
+const NOT_FABRIC_WEAR =
+  /\b(shoe|shoes|boot|boots|sandal|sandals|sneaker|sneakers|trainer|trainers|slipper|slippers|helmet|hat|hats|cap|beret|glasses|goggles|mask)\b|鞋|靴|帽|头盔|眼镜/i;
 
 const DIR_TEXT = {
   N: "北",
@@ -308,7 +327,7 @@ function tierRankTable() {
   const shared = lib.loot;
   const table = shared && shared.TIER_RANK;
   if (table && typeof table === "object") return table;
-  return { medical: 5, water: 4, tool: 3, food: 2, container: 1 };
+  return { medical: 6, fabric: 5, water: 4, tool: 3, food: 2, container: 1 };
 }
 
 function subScoreOf(tier, item) {
@@ -317,12 +336,32 @@ function subScoreOf(tier, item) {
   return Math.min(999999, lib.densityOf(item));
 }
 
+/** 匹配用文本：下划线当空格、驼峰拆开，Base.Socks_Long 也能按词对齐。 */
+function fabricText(item) {
+  const raw = String((item && item.fullType) || "") + " " + String((item && item.name) || "");
+  return raw.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+}
+
+/** 布料档（本地兜底）：能撕成碎布条的衣物；防水外套、皮衣、鞋帽、工具都不算。 */
+function localFabric(item) {
+  if (!item) return false;
+  if (item.equipped === true) return false;
+  const text = fabricText(item);
+  if (FABRIC_EXCLUDE.test(text)) return false;
+  if (NOT_FABRIC_WEAR.test(text)) return false;
+  if (TOOL_WORDS.test(String(item.fullType || "") + " " + String(item.name || ""))) return false;
+  const clothing = String(item.category || "") === "Clothing";
+  const tagged = String(item.fullType || "").indexOf("Base.") === 0 && FABRIC_WORDS.test(text);
+  return clothing || tagged;
+}
+
 /** lib.loot 没就位时的兜底类别判定；返回 null 表示不值得搬。 */
 function localTier(item) {
   if (!item) return null;
   const text = String(item.fullType || "") + " " + String(item.name || "");
   if (item.medical && typeof item.medical === "object") return "medical";
   if (MEDICAL_WORDS.test(text)) return "medical";
+  if (localFabric(item)) return "fabric";
   if (lib.fluidOf(item) > 0 || lib.holdsFluid(item)) return "water";
   const weapon = lib.weapon;
   if (weapon && typeof weapon.meleeScore === "function" && weapon.meleeScore(item) > 0) return "tool";
@@ -366,12 +405,17 @@ function picksOf(box) {
   return out;
 }
 
-/** 这一件现在装得下吗：硬线是真实 maxWeight，软线是预算，医疗小件允许跨软线。 */
+/**
+ * 这一件现在装得下吗：硬线是真实 maxWeight，软线是预算。
+ * 医疗品和 0.5 公斤以内的布料允许跨软线（硬线仍然不让）。
+ */
 function fitsNow(tier, weight, carried, budget, maxWeight) {
   const after = carried + weight;
   if (after > maxWeight + 1e-6) return false;
   if (after <= budget + 1e-6) return true;
-  return tier === "medical" || weight <= TINY_ITEM;
+  if (tier === "medical") return true;
+  if (tier === "fabric" && weight <= FABRIC_FREE_WEIGHT + 1e-6) return true;
+  return weight <= TINY_ITEM;
 }
 
 /** 这只箱子里有没有至少一件「现在就能拿」的东西；没有就不值得走过去。 */
@@ -721,7 +765,7 @@ function* lootPhase(ctx, cfg) {
       }
     }
 
-    // 逐件搬：武器 / 水 / 食物 / 绷带。
+    // 逐件搬：医疗 / 布料 / 水 / 食物 / 武器。
     for (const pick of picksOf(box)) {
       if (taken >= cfg.maxTakes) break;
 
@@ -811,12 +855,12 @@ function* lootPhase(ctx, cfg) {
   };
 }
 
-/** 「医疗 1、水 2」这种摘要；一件都没拿时返回空串。 */
+/** 「医疗 1、布料 2、水 1」这种摘要；一件都没拿时返回空串。 */
 function takenText(tierTakes) {
   const shared = lib.loot;
   if (shared && typeof shared.takenText === "function") return shared.takenText(tierTakes);
-  const order = ["medical", "water", "tool", "food"];
-  const labels = { medical: "医疗", water: "水", tool: "工具", food: "食物" };
+  const order = ["medical", "fabric", "water", "tool", "food"];
+  const labels = { medical: "医疗", fabric: "布料", water: "水", tool: "工具", food: "食物" };
   const parts = [];
   for (const tier of order) {
     const count = num(tierTakes && tierTakes[tier], 0);
