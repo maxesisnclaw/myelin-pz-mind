@@ -12,9 +12,9 @@
       "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
     },
     "reflex/guard.js": {
-      "version": 22,
+      "version": 23,
       "revertCount": 3,
-      "summary": "软仓 lib 是扁平命名空间：lib.clothSourceCount / carriedDressingCount / carriedClothCount / containerSources / action / pinned / meleeContact / escapeStalled / navFailure…"
+      "summary": "删掉 barefoot_feet_rest 闸门：它走路满 40 格就 interrupt:true + action:null，把正在跑的赶路/找鞋技能顶掉，而站着歇 5 秒不治磨伤，人永远走不到下一栋楼。改成只记 foot_worn_note（action:null、绝不 interrupt），赤脚有脚伤时唯一允…"
     },
     "reflex/tactics.js": {
       "version": 9,
