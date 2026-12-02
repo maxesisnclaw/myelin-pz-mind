@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "第 21 代：现场真值 Foot_L/Foot_R scratched、woundInfected、bandaged:false、health:0，血 57%→42.6%，背包 11 件里只有四角裤/袜带/防汗带/皮带/绷带贴图/身份证/钥匙圈/猪排，bandage 原语回 untreatedForLackOfBan…"
+      "summary": "现场对任何衣物盲探右键菜单找「撕开衣服」四次全空（袜带 path[3]=onPlaceItemOnGround、皮带 path[1]=onWearItems / path[2]=OpenHandcraftWindow / path[4]=onPlaceItemOnGround / path[5]=子菜单头、穿着中的四…"
     },
     "lib/travel.js": {
       "version": 1,
