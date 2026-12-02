@@ -210,6 +210,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "零布死链的最后一环：lib/dressing 早把 curtain / blanket / 床单列进棉布白名单，却没有任何技能真的去取窗帘，guard 因此判「现场无布」全程不派活。本技能从 doors 快照筛 hasCurtain=true 的窗（同层、按距离、最多 4 扇），run:false 靠近（站不到就从同…"
+    },
+    "skills/fridge_grab.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "需要一个可在桥刚接管时立刻使用的最小动作链：nav_approach 到容器 → transfer_item 逐件搬入主背包。现场教训是 scavenge_run 的长链路里「走不过去」被误记成容器/楼是空的，所以这里把 intent_lost / intent rejected / armed 作为唯一中止条件（不…"
     }
   }
 }
