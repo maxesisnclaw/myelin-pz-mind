@@ -12,9 +12,9 @@
       "summary": "threats 只按直线距离统计，隔墙/隔窗的僵尸也被算成贴身威胁，导致反射误判。补上 hostileNearest / hostileCount / hostileWithin3 / hostileTargeting 与 pinned 字段（数据源为 lib.threats，取不到时用同规则本地副本，避免加载顺序把…"
     },
     "reflex/guard.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "脚伤包上后绷带寿命从 2.52 掉到 1.8，如果无人过问掉到 0 伤口会重新敞开、感染继续吃健康。在安全反射里加入「绷带快失效且有敷料就立刻换」，优先级高于吃喝，并确保 currentActions 非空时绝不抢身体。"
+      "summary": "现场证据：僵尸 0.51m/0.59m 贴身、六处流血、健康 0.2~3.2，旧逻辑每帧只 nav_head 退 6 格，尸群推进速度比这快，等于原地挨打。改成：贴身或被 3 米内两只以上围住时用 lib.escapePlan 的投票方位与扇区净空算 16 格外的落点、run:true 一口气跑（同一方位连续被抓住就…"
     },
     "reflex/tactics.js": {
       "version": 2,
