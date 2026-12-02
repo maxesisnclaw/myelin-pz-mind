@@ -10,6 +10,18 @@ const NEED_LIMITS = { thirst: 0.5, hunger: 0.5, fatigue: 0.7 };
 /** 方位按「从北顺时针」读起来最自然，扇区数组就照这个顺序排。 */
 const SECTOR_ORDER = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
+/** 罗盘字母 → 中文方位词，只给摘要那一句话用（第 36 代）。 */
+const DIR_CN = {
+  N: "北",
+  NE: "东北",
+  E: "东",
+  SE: "东南",
+  S: "南",
+  SW: "西南",
+  W: "西",
+  NW: "西北"
+};
+
 /** 净空至少这么多格才值得迈出去；1~2 格只是贴着墙角挪半步。 */
 const WALKABLE_CLEAR = 5;
 
@@ -253,6 +265,10 @@ function sectorRank(dir) {
 /**
  * 扇区只留「能不能走」必需的五个字段：距离自己再算、朝向词不参与判断，
  * 留着它们只会让每帧多搬一堆 null。按方位（北→顺时针）排，读起来就是一张罗盘。
+ *
+ * 第 36 代补一句：扇区**只是净空与方向的线索**，它里面的 doorState / doorDist
+ * 不代表那扇门能过（现场 S 方向就写着 door_openable，而它指的门 locked:true、没钥匙）。
+ * 通行裁决一律回 lib/doors.sectorDoorHint / entryVerdict，只认 doors 快照。
  */
 function readSectors(root) {
   const source = lib.asList((root.sectors || {}).sectors);
@@ -288,6 +304,15 @@ function readSectors(root) {
  * 所以摘要直接写「门 0 个 容器 0 个」，有门时把最近那扇的距离也带上
  * （门 2 个(最近 3m) 容器 1 个），一眼就能分辨「这一带真没门」和「有门但我没走过去」。
  *
+ * ── 第 36 代：多一个 lockedDoors，专治「门 3 个」这种看不穿的摘要 ──
+ * 现场实测这一帧：doors 快照 3 扇门**全部 locked:true**、没有任何钥匙，
+ * 摘要却只写「门 3 个(最近 4m)」——观众看不出这三扇一扇都过不去，
+ * 更看不出 sectors 那句「南面 door_openable」是假的。
+ * 所以在这一模一样的循环里多累加一个 lockedDoors（locked === true 的门），
+ * 顺手记下最近那扇锁着的门在哪一格，用来在摘要尾巴说一句实话。
+ * 旧字段语义一字不动：doors 仍是 open+closed，doorsClosed **仍然包含锁着的门**
+ * （它数的是「关着的门」，不是「能开的门」），lockedDoors 是它的子集、纯新增。
+ *
  * 只读已经有字段、只遍历一次，仍是 5ms 预算里的几微秒活。
  */
 function readOpenings(openings, boxes) {
@@ -295,11 +320,14 @@ function readOpenings(openings, boxes) {
   let doorsClosed = 0;
   let windows = 0;
   let barricaded = 0;
+  let lockedDoors = 0;
   let nearestDoor = Infinity;
+  let lockedNear = null;
 
   for (const entry of openings) {
     if (!entry) continue;
     if (entry.barricaded === true) barricaded += 1;
+    const distance = Number(entry.distance);
     if (entry.type === "window") {
       windows += 1;
       continue;
@@ -307,8 +335,19 @@ function readOpenings(openings, boxes) {
     if (entry.open === true) doorsOpen += 1;
     else doorsClosed += 1;
     // 只有门算「入口距离」：窗能不能翻过去是另一回事，别拿它冒充门。
-    const distance = Number(entry.distance);
     if (Number.isFinite(distance) && distance < nearestDoor) nearestDoor = distance;
+    // 第 36 代新增：锁着的门单独计数，并记住最近的那一扇（给摘要尾巴定位方位用）。
+    if (entry.locked === true) {
+      lockedDoors += 1;
+      if (!lockedNear || (Number.isFinite(distance) && distance < lockedNear.distance)) {
+        lockedNear = {
+          distance: Number.isFinite(distance) ? distance : Infinity,
+          x: Number(entry.x),
+          y: Number(entry.y),
+          objectKey: entry.objectKey === undefined ? null : entry.objectKey
+        };
+      }
+    }
   }
 
   let itemsInBoxes = 0;
@@ -326,6 +365,8 @@ function readOpenings(openings, boxes) {
     doors: doorsOpen + doorsClosed,
     windows: windows,
     barricaded: barricaded,
+    lockedDoors: lockedDoors,
+    lockedNear: lockedNear,
     nearestDoor: Number.isFinite(nearestDoor) ? lib.roundNumber(nearestDoor, 1) : null,
     containers: {
       count: boxes.length,
@@ -535,7 +576,7 @@ function isRippableCloth(item) {
  * 血从 100% 流到 0，一步没走出去。
  * → clothSource = 包里可撕衣物 + 附近容器里的可撕衣物 / 绷带 / 纱布；
  *   0 就是「这人根本撕不出布」，任何找布的派发都该被拒。
- * 统一口径在 lib.dressing（guard 与技能共用），取不到时用同规则的本地副本。
+ * 统一口径在 lib/dressing（guard 与技能共用），取不到时用同规则的本地副本。
  */
 function clothSourceOf(items, boxes) {
   const shared = lib.dressing;
@@ -662,6 +703,7 @@ function gearText(gear) {
 /**
  * 门口那一句：「门 0 个 容器 0 个」，有门时带上最近那扇的距离。
  * 这一句就是「附近到底有没有入口」的答案，不必再下钻快照去数。
+ * 第 36 代：锁着几扇另外在摘要尾巴说（见 lockedDoorsText），这里一个字符都不改。
  */
 function openingsText(openings) {
   if (!openings) return "";
@@ -672,6 +714,45 @@ function openingsText(openings) {
   const pieces = [doorPart, boxPart];
   if (openings.windows > 0) pieces.push(`窗 ${openings.windows} 扇`);
   return pieces.join(" ");
+}
+
+/**
+ * 第 36 代：摘要尾巴那句实话 —— 「南面那扇门其实是锁着的」。
+ *
+ * 现场：doors 快照 3 扇门全部 locked:true，摘要只写「门 3 个(最近 4m)」，
+ * 而 sectors 的 S 方向还写着 door_openable，看上去南面就能出去。
+ * 观众需要一眼看出「门是有的，但一扇都过不去，而且就在南面」。
+ *
+ * 只在**真的有门锁着、且一扇开着的门都没有**时说话（doorsOpen > 0 时闭嘴，不刷屏）；
+ * 方位用最近那扇锁着的门和脚下这一格算，算不出方位就只报扇数。
+ * 这是纯字符串拼接，不遍历任何数组 —— 门都在 readOpenings 那一次循环里数完了。
+ */
+function lockedDoorsText(openings, state) {
+  if (!openings) return "";
+  const locked = Number(openings.lockedDoors);
+  if (!(locked > 0)) return "";
+  if (openings.doorsOpen > 0) return "";
+
+  let where = "";
+  const near = openings.lockedNear;
+  if (near) {
+    const x = Number(near.x);
+    const y = Number(near.y);
+    const hereX = Number(state.x);
+    const hereY = Number(state.y);
+    const bearing = typeof lib.bearingBetween === "function" ? lib.bearingBetween : null;
+    if (bearing && Number.isFinite(x) && Number.isFinite(y)
+      && Number.isFinite(hereX) && Number.isFinite(hereY)) {
+      const word = DIR_CN[bearing({ x: hereX, y: hereY }, { x: x, y: y })];
+      if (word) where = `${word}面`;
+    }
+  }
+
+  // 全锁着：直说「一扇都过不去」；只锁了一部分：说「那扇其实是锁着的」。
+  if (openings.doors > 0 && locked === openings.doors) {
+    return ` ${where}的门全锁着(${locked} 扇，没钥匙)`;
+  }
+  return ` ${where}那扇门其实是锁着的`;
 }
 
 /**
@@ -727,7 +808,7 @@ export function project(raw) {
   const items = lib.asList((root.inventory || {}).items);
   const barefoot = barefootOf(state);
   const feetWound = feetWoundOf(injuries);
-  // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数都在这里出。
+  // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数、锁着几扇都在这里出。
   const openings = readOpenings(openingsList, boxes);
 
   const vitals = {
@@ -781,13 +862,15 @@ export function project(raw) {
     weapon: state.equippedWeapon || null,
     threats: threats,
     pinned: pinnedBy(zombieList),
-    // 旧的四个字段保持原语义（downstream 还在读），新增 doors / nearestDoor 只做加法。
+    // 旧的字段保持原语义（downstream 还在读），第 36 代新增 lockedDoors 只做加法：
+    // 它是 doorsClosed 的子集，含义是「这些门锁着，没有对得上的钥匙就过不去」。
     openings: {
       doorsOpen: openings.doorsOpen,
       doorsClosed: openings.doorsClosed,
       doors: openings.doors,
       windows: openings.windows,
       barricaded: openings.barricaded,
+      lockedDoors: openings.lockedDoors,
       nearestDoor: openings.nearestDoor
     },
     containers: openings.containers,
@@ -816,6 +899,7 @@ export function project(raw) {
   const needsText = tags === "" ? "" : ` ${tags}`;
   const feet = feetText(barefoot, feetWound);
   const openingsPart = openingsText(openings);
+  const lockedPart = lockedDoorsText(openings, state);
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
@@ -823,6 +907,6 @@ export function project(raw) {
   const world = extras === "" ? base : `${base} ${extras}`;
   // 桥没接管时，这句话必须落在最末尾：否则观众读到的是一份「正常」的身体，
   // 而每条 syscall 都在回 intent_lost。
-  const summaryText = `${world}${controlText(bridge)}`;
+  const summaryText = `${world}${lockedPart}${controlText(bridge)}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }

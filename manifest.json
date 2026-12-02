@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 14,
+      "version": 15,
       "revertCount": 0,
-      "summary": "摘要里的「食 N 水 N」用的是 view 自带的第三套判据：isDrinkItem 只看 fluid.amount > 0，漂白剂/染发剂(fluid.poisonous)照样被算成「水 1」；isFoodItem 只看有没有 food 字段，生培根(dangerousUncooked)也算成「食」。改为在原来那一…"
+      "summary": "现场 doors 快照 3 扇门全部 locked:true、背包没有钥匙，而摘要只写「门 3 个(最近 4m)」，观众和反射都看不出这三扇一扇都过不去，也看不出 sectors 那句「南面 door_openable」是假的。在原有那一次 doors 循环里多累加 lockedDoors（locked === tr…"
     },
     "reflex/guard.js": {
       "version": 33,
