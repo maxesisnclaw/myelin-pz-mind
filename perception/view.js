@@ -26,8 +26,17 @@ const WEAPON_CATEGORY = /^weapon$/i;
  * 包扎用品的名字特征。medical.canBandage 是引擎给的权威字段，
  * 但现场的绷带常常只在内嵌结构里留一个名字（"绷带"、创可贴、纱布），
  * 只认 canBandage 会漏，于是背包里明明有东西、反射却当成一件都没有。
+ *
+ * 第 32 代：**抹布本身就是敷料**。现场双脚 Foot_L / Foot_R 都 scratched + woundInfected、
+ * 局部 health 0、bandaged 一直是 false，而背包里躺着三块 Base.DishCloth（抹布，
+ * category 是 Item、既没有 clothing 也没有 medical 字段）。旧正则只认
+ * bandage / gauze / 绷带 / 创可贴 / 纱布，抹布一个都不认 → signals.supply.dressing = 0 →
+ * 摘要报「无敷料(撕不出布)」，反射也当成零敷料。现在抹布 / 洗碗布 / 擦碗布 / 破布
+ * （DishCloth / DishTowel / Washcloth）和抹布一起算「能直接包的敷料」，
+ * 英文 fullType 与中文 name 两份判据都覆盖。
  */
-const DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|绷带|创可贴|纱布/i;
+const DRESSING_HINT =
+  /bandage|bandaid|band-aid|adhesive|gauze|ripped_?sheets?|dish_?cloth|dish_?towel|hand_?towel|wash_?cloth|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布|抹布|洗碗布|擦碗布|破布/i;
 
 /**
  * 赤脚判据的两半：鞋槽是空的 / 鞋已经磨穿，以及脚上有磨出来的伤。
@@ -402,9 +411,28 @@ function readGear(items, equippedWeapon) {
   };
 }
 
-/** 这件东西能不能立刻当敷料用（引擎说能包，或者名字就是绷带/创可贴/纱布）。 */
+/**
+ * 这件东西已经用光了吗（drainable.usesLeft ≤ 0）。
+ * 第 32 代：一块用光的抹布包不住伤口，不能算成「手里有敷料」。
+ * 字段缺失 / 不是数字时按「没用过」处理 —— 缺数据不许把救命的东西判没。
+ */
+function dressingUsedUp(item) {
+  const drainable = item && item.drainable;
+  if (!drainable || typeof drainable !== "object") return false;
+  const left = drainable.usesLeft;
+  if (left === undefined || left === null || left === "") return false;
+  const value = Number(left);
+  if (!Number.isFinite(value)) return false;
+  return value <= 0;
+}
+
+/**
+ * 这件东西能不能立刻当敷料用：引擎说能包（medical.canBandage），
+ * 或者名字就是绷带 / 创可贴 / 纱布 / **抹布**（第 32 代：抹布本来就能直接包，不用先撕）。
+ */
 function isDressingItem(item) {
   if (!item) return false;
+  if (dressingUsedUp(item)) return false;
   const medical = item.medical;
   if (medical && medical.canBandage === true) return true;
   const type = String(item.fullType || "");
@@ -452,7 +480,7 @@ function clothSourceOf(items, boxes) {
 }
 
 /**
- * 包扎用品的清点。只数「现在能不能用」：dressing 是能直接包的件数，
+ * 包扎用品的清点。只数「现在能不能用」：dressing 是能直接包的件数（含抹布），
  * cloth 是要先撕的衣服件数，clothSource 是连附近容器一起算的「现场还有几份布」。
  * 三个都是 0，才叫真的没有敷料 ——
  * 现场的判断就是从这里分岔的：有就包扎，没有就去找，找不到就别派人空转。
@@ -527,10 +555,12 @@ function openingsText(openings) {
 /**
  * 伤口敞着的时候，把「手上到底有没有能包的东西」明说出来（没有就写没有）。
  * 连附近容器都撕不出布时写「撕不出布」——这一句就是第 6 代一直缺的那句话。
+ * 第 32 代：抹布算 dressing，所以背包里有抹布时这里会如实写「有敷料」，
+ * 而不是「无敷料(撕不出布)」—— 那句话曾经让三块抹布原地失效。
  */
 function supplyText(supply) {
   if (!supply) return "";
-  if (supply.dressing > 0) return " 有敷料";
+  if (supply.dressing > 0) return ` 有敷料 ${supply.dressing} 件`;
   if (supply.cloth > 0) return " 只有可撕布料";
   if (Number(supply.clothSource) > 0) return " 无敷料(附近有布)";
   return " 无敷料(撕不出布)";
@@ -543,6 +573,18 @@ function supplyText(supply) {
 function feetText(barefoot, feetWound) {
   if (!barefoot) return "";
   return feetWound ? " 赤脚磨伤(只能慢走)" : " 赤脚";
+}
+
+/**
+ * 感染 / 敞着没包的伤口提示（第 32 代）。
+ * 现场的摘要只在流血（unbandaged）时才提伤口，而双脚是 scratched + woundInfected、
+ * 一滴血都不流，于是观众看着「生命 60%」却完全不知道有两处感染伤口敞着 ——
+ * 也就看不出「有抹布却一直没包」这件事。这里只读已经投影好的 wounds，不额外遍历。
+ */
+function infectedText(wounds) {
+  const open = wounds.filter((wound) => wound.infected === true && wound.bandaged !== true);
+  if (open.length === 0) return "";
+  return ` 感染未包 ${open.length} 处(${open.map((wound) => wound.part).join("、")})`;
 }
 
 export function project(raw) {
@@ -633,7 +675,7 @@ export function project(raw) {
     landmarks: readLandmarks(root),
     sectors: readSectors(root),
     gear: readGear(items, state.equippedWeapon || null),
-    // 敷料清点是 guard 分岔的唯一依据：有就包，没有就去找，撕不出布就别派人空转。
+    // 敷料清点是 guard 分岔的唯一依据：有就包（含抹布），没有就去找，撕不出布就别派人空转。
     supply: readSupply(items, boxes)
   };
 
@@ -644,6 +686,7 @@ export function project(raw) {
   const blood = unbandaged.length === 0
     ? ""
     : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})${supplyText(signals.supply)}`;
+  const infected = infectedText(wounds);
   const tags = needTags(vitals, needs);
   const needsText = tags === "" ? "" : ` ${tags}`;
   const feet = feetText(barefoot, feetWound);
@@ -651,7 +694,7 @@ export function project(raw) {
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
-  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
+  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${infected}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
   const summaryText = extras === "" ? base : `${base} ${extras}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }

@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "现场沿 y≈5800 往东走 300 多格，doors/containers 全程 0，观众无法从摘要分辨「这一带真没入口」和「有入口但我没走过去」。把门窗与容器清点合并成一次遍历（readOpenings），summaryText 追加「门 N 个(最近 Xm) 容器 K 个」；只读已有字段、不加 IO，遍历次数比…"
+      "summary": "感知层的 DRESSING_HINT 与 lib 口径对齐（补 dishcloth / dishtowel / washcloth / 抹布 / 洗碗布 / 擦碗布 / 破布），用光的 drainable.usesLeft<=0 不算敷料；摘要里「有敷料」带上件数，并新增「感染未包 N 处(...)」，让不流血但感染…"
     },
     "reflex/guard.js": {
       "version": 30,
