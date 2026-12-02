@@ -31,8 +31,9 @@
  * 五、只要有一只僵尸进了安全距离就整趟 return 收队 —— 现场周围长期有 4~8 米游荡僵尸，
  *    于是「扫街」永远在第一站就结束，一件东西都没捡回来。
  *    现在分两档：safeDist（默认 4 米）以内**只跳过当前航点**，绕开这一片继续搜下一处；
- *    只有贴到 ABORT_DIST（3 米）以内才真正收队。出发点也一样：3 米以外只是提醒一句，
+ *    只有贴到 ABORT_DIST 以内才真正收队。出发点也一样：3 米以外只是提醒一句，
  *    不再一动身就放弃整趟。
+ *    **第 16 代把这一条整条重写了**（见下）。
  * 六、毒药被当成水搬回家。现场一趟报「水 3 件」，其中两件是
  *    漂白剂（Base.Bleach）和染发剂（Base.HairDyeCommon），都标着 fluid.poisonous = true。
  *    原来这份文件里的 isWater 只看「液体量 > 0」，凡是装着液体的都算水。
@@ -48,18 +49,41 @@
  * NaN 和任何分数都比不过，结果抹布照样一件不拿 —— 换了个地方犯同一个错。
  * 现在优先级 / 标签 / 阅读顺序都在调用时先问 lib.loot（唯一的一份），
  * 本地副本同步补上 fabric 档，兜底也不会再漏。
+ *
+ * ── 这一版修的账（第 16 代）：**身体一直在走，只是走的方向不是拉开** ────────
+ * 遥测铁证（第 16 代最后 60 秒）：
+ *   18:00 僵尸 20.6m → 18:07 7.9m → 18:13 3.99m → 18:14 1.87m → 18:15 0.73m 开始被咬，
+ *   18:16 血 46%、三处流血（Hand_L / Hand_R / Torso_Upper）、pain 86。
+ *   全程可走方向一直是 20 格无遮挡 —— 不是走不动，是没人喊停。
+ *   而这一趟 sweep_area 报「走了 10 个点、看到 36 件、6 个点走不过去、
+ *   3 次搬运没落地、0 件拿到」：十几个点在僵尸眼皮底下翻完了。
+ * 病根在这份文件的收队线：safeDist（4 米）只是跳过航点，ABORT_DIST 只有 3 米 ——
+ *   3 米是「已经贴脸」的尺度，那时候再收队，一路上的咬已经吃完了。
+ * 现在改成：
+ *   ① 整趟收队线提到 ABORT_DIST = 10 米（metres，与快照 distance 同单位）。
+ *      只要最近僵尸进到 10 米以内，**整趟立刻 return 收队**，不是只跳过这个航点；
+ *   ② 三个地方各回读一次距离（都是现成的 ctx.raw()，不多花一分钱）：
+ *      · 每次 bestPick 之前 —— 翻箱之前先问「这一片还能不能伸手」；
+ *      · 每次 nav_goto 之前 —— 抬脚之前先问「这条路是不是朝着它走」；
+ *      · 每次 nav_approach 之前 —— 走近容器之前再问一次。
+ *      搬运确认那一小段（等落地 / 催一次）之后也会回到这一层重新判，不会「翻到一半被围」；
+ *   ③ 收尾如实写「僵尸进到 X 米，提前收队」，带上走了几处、拿了几件 ——
+ *      观众一眼能看出这一趟是被谁叫停的，而不是「什么也没找到」；
+ *   ④ safeDist 保留成**可选的高于 10 米的警戒带**（跳过那个航点，但不收队）；
+ *      默认值改成与 ABORT_DIST 相同，所以默认不会再有「只在 10 米外绕一绕」的说法。
  */
 
 export const SKILL_META = {
   name: "sweep_area",
   description:
-    "Walk an expanding square ring on the current floor, taking the best medical / fabric / water / tool / container / food at each stop.",
+    "Walk an expanding square ring on the current floor, taking the best medical / fabric / water / tool / container / food at each stop. Bails out of the whole trip as soon as a zombie closes inside abortDist (10 m).",
   params: {
     rings: "how many square rings to walk (default 2)",
     step: "tiles per ring side (default 8)",
     maxTakes: "stop after this many pick-ups (default 8)",
     maxWeightRatio: "soft looting budget as a fraction of carrying capacity (default 0.9)",
-    safeDist: "skip the current waypoint if a zombie is closer than this, in metres (default 4)",
+    abortDist: "abort the whole trip as soon as the nearest zombie is closer than this, in metres (default 10)",
+    safeDist: "skip the current waypoint if a zombie is closer than this, in metres (default 10; only adds a caution band when set above abortDist)",
     lootRadius: "only grab from containers within this many tiles (default 5)",
     roundsPerStop: "pick-up attempts per waypoint before moving on (default 4)",
     allowDangerous: "also take risky food (default false)"
@@ -78,10 +102,16 @@ const TINY_ITEM = 0.25;
 const FABRIC_FREE_WEIGHT = 0.5;
 /** 容器距离超过这个值就先去 nav_approach，别隔着半间屋子伸手。 */
 const REACH = 1.6;
-/** 这只距离以内才真的收队（米）。比 safeDist 更狠的一档，是「不想死」的红线。 */
-const ABORT_DIST = 3;
-/** safeDist 的默认值（米）：在这个距离内只是绕开，不是逃跑。 */
-const DEFAULT_SAFE_DIST = 4;
+/**
+ * 整趟收队的僵尸距离（米，与 state.nearestZombies[].distance 同单位）。
+ *
+ * 第 16 代把它从 3 提到 10：3 米是「已经在咬」的尺度，在那里收队等于全程被啃着走。
+ * 遥测里僵尸 20.6m → 7.9m → 3.99m → 1.87m → 0.73m，整段路上人的可走方向一直是 20 格无遮挡，
+ * 所以真正缺的不是路，是「10 米就掉头」这一条线。
+ */
+const ABORT_DIST = 10;
+/** safeDist 的默认值（米）：与收队线同值，默认只留「收队」这一档。 */
+const DEFAULT_SAFE_DIST = ABORT_DIST;
 
 /**
  * 兜底类别优先级（lib.loot 没就位时才用）：数字越大越先拿。
@@ -359,22 +389,35 @@ function ringWaypoints(cx, cy, radius) {
   ];
 }
 
+/**
+ * 收队的收尾句（第 16 代）：如实写「僵尸进到 X 米，提前收队」，带上走了几处、拿了几件。
+ * 观众一眼能看出这一趟是被谁叫停的，而不是「什么也没找到」。
+ */
+function escapeSummary(near, stops, taken, where) {
+  const head = where ? where + "，" : "";
+  return head + "僵尸进到 " + metres(near) + " 米，提前收队，走了 " + stops
+    + " 处，拿走 " + taken + " 件";
+}
+
 export function* run(params, ctx) {
   const options = params || {};
   const rings = Math.max(1, Math.round(Number(options.rings) || 2));
   const step = Math.max(3, Math.round(Number(options.step) || 8));
   const maxTakes = Number(options.maxTakes) || 8;
   const ratio = lib.clamp(Number(options.maxWeightRatio) || 0.9, 0.1, 1);
+  const abortSetting = Number(options.abortDist);
+  const abortDist = Number.isFinite(abortSetting) && abortSetting > 0 ? abortSetting : ABORT_DIST;
   const safeSetting = Number(options.safeDist);
-  const safeDist = Number.isFinite(safeSetting) && safeSetting > 0 ? safeSetting : DEFAULT_SAFE_DIST;
+  // safeDist 现在只是「比收队线更高的一档警戒带」：默认与收队线同值，等于不额外绕点。
+  const safeDist = Number.isFinite(safeSetting) && safeSetting > 0 ? safeSetting : abortDist;
   const lootRadius = Number(options.lootRadius) || 5;
   const roundsPerStop = Math.max(1, Math.round(Number(options.roundsPerStop) || 4));
   const allowDangerous = options.allowDangerous === true;
 
   const first = ctx.raw() || {};
   const startNear = nearestZombie(first);
-  // 只有贴到 ABORT_DIST 以内才值得放弃整趟；3~4 米只是提醒，绕开走就是了。
-  if (startNear < ABORT_DIST) {
+  // 第 16 代：出发线就是整趟收队线（默认 10 米）。一出门就有人在 10 米内，这趟不扫。
+  if (startNear < abortDist) {
     return ctx.done("出发前身边 " + metres(startNear) + " 米就有僵尸，放弃这趟扫街");
   }
 
@@ -404,7 +447,7 @@ export function* run(params, ctx) {
 
   yield ctx.emit(
     "扫街：脚下 (" + originX + "," + originY + ") 第 " + startZ + " 层，负重 " +
-      carried.toFixed(1) + "/" + maxWeight,
+      carried.toFixed(1) + "/" + maxWeight + "，僵尸进 " + abortDist + " 米就收队",
     "act"
   );
   if (carried >= budget) {
@@ -418,15 +461,14 @@ export function* run(params, ctx) {
     for (const point of ringWaypoints(originX, originY, step * ring)) {
       if (taken >= maxTakes) break;
 
+      // ── 抬脚之前先回读一次距离（第 16 代）──────────────────────
       const before = ctx.raw() || {};
       const nearBefore = nearestZombie(before);
-      if (nearBefore < ABORT_DIST) {
-        yield ctx.emit("贴到 " + metres(nearBefore) + " 米了，收队", "warn");
-        return ctx.done(
-          "扫了 " + stops + " 处，僵尸贴到 " + metres(nearBefore) + " 米提前收队，拿走 " + taken + " 件"
-        );
+      if (nearBefore < abortDist) {
+        yield ctx.emit("僵尸进到 " + metres(nearBefore) + " 米了，收队", "warn");
+        return ctx.done(escapeSummary(nearBefore, stops, taken, "这个点不去了"));
       }
-      // 只是「有人在旁边晃」：绕开这个航点，接着扫下一处，不为一条绷带以外的事整趟空手回家。
+      // safeDist 只在被调到收队线以上时才有意义：那是「绕一绕，但先不收队」的警戒带。
       if (nearBefore < safeDist) {
         skipped += 1;
         yield ctx.emit("这一片有东西（" + metres(nearBefore) + " 米），跳过这个点", "warn");
@@ -454,16 +496,16 @@ export function* run(params, ctx) {
       for (let round = 0; round < roundsPerStop; round += 1) {
         if (taken >= maxTakes) break;
 
+        // ── 每次 bestPick 之前先回读一次距离（第 16 代）────────────
+        // 不是只跳过这个航点：10 米内整趟收队回家。
         const raw = ctx.raw() || {};
         const nearNow = nearestZombie(raw);
-        if (nearNow < ABORT_DIST) {
-          yield ctx.emit("贴到 " + metres(nearNow) + " 米了，收队", "warn");
-          return ctx.done(
-            "扫了 " + stops + " 处，僵尸贴到 " + metres(nearNow) + " 米提前收队，拿走 " + taken + " 件"
-          );
+        if (nearNow < abortDist) {
+          yield ctx.emit("僵尸进到 " + metres(nearNow) + " 米了，收队", "warn");
+          return ctx.done(escapeSummary(nearNow, stops, taken, "箱子不翻了"));
         }
         if (nearNow < safeDist) {
-          // 站在货旁边时有人靠过来：这一站不再伸手，去下一个航点。
+          // 站得比警戒带还近（只有把 safeDist 调高过 10 米才会走到这里）：这一站不伸手。
           skipped += 1;
           yield ctx.emit("有人靠过来（" + metres(nearNow) + " 米），这一站先不翻了", "warn");
           break;
@@ -480,6 +522,12 @@ export function* run(params, ctx) {
 
         // 太远就先走过去；同一个容器扑空过一次就不再试。
         if (badBoxes[key] !== true && pick.distance > REACH) {
+          // ── 走近容器之前再回读一次距离（第 16 代）──────────────
+          const approachNear = nearestZombie(ctx.raw() || {});
+          if (approachNear < abortDist) {
+            yield ctx.emit("僵尸进到 " + metres(approachNear) + " 米了，收队", "warn");
+            return ctx.done(escapeSummary(approachNear, stops, taken, "还没走到箱子"));
+          }
           const boxZ = Number.isFinite(Number(pick.box.z)) ? Number(pick.box.z) : floorOf(raw, startZ);
           const approach = yield ctx.call("nav_approach", {
             x: Number(pick.box.x),
