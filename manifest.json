@@ -22,9 +22,9 @@
       "summary": "nearestHostile 的最后一级回退仍在读 signals.threats.nearest，那是直线距离，会把隔墙僵尸当成贴身威胁，导致无谓逃跑令顶掉搜刮与搬运。改为：hostileNearest 只认 typeof number，其次用 lib.flee.nearestOf（同一套真实威胁判据），都取不到直…"
     },
     "reflex/motion.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "第 19 代：nearestHostile 去掉 threats.nearest 直线距离兜底（它会把隔墙的 6.78 米读成「够近」），只接受有限数字，否则 lib.flee.nearestOf，再否则 Infinity；LANDING_ACTION_HINT 增加 ISOpenCloseDoor，使开门动作与搬运…"
+      "summary": "第 7 代死因铁证：满耐久单手斧在手上 60 分钟，击杀 0 只。每次僵尸贴到 0.46~0.91 米、引擎已经自己开始挥砍（currentActions 出现 zombie_at_arm / critical_melee_escape）时，motion 因为 nearest < 3.5 每 250ms 下发一次撤离…"
     },
     "reflex/idle.js": {
       "version": 4,
