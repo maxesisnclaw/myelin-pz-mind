@@ -27,9 +27,9 @@
       "summary": "motion 反射每帧无视在场意图强推 nav_head，导致技能里的 approach/transfer 被反复取消（recentActions 全是 cancelled）。改为意图存在时让路，且只在僵尸逼近时干预。"
     },
     "reflex/idle.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "hold position when nothing needs doing"
+      "summary": "直播里反复出现「有一会儿没做事了」：安全无伤无目标时 idle 直接返回 null，身体整段时间静止。改为按低风险优先级主动挑事做（封屋 → 翻箱找食物），并用 raw.tick 做冷却，避免每帧重复启动技能；同时尊重正在运行的意图。"
     },
     "skills/loot_matching.js": {
       "version": 4,
