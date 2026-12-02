@@ -167,9 +167,9 @@
       "summary": "入场判定与 lib/barefoot.barefootNow() 统一：有鞋立刻收工；lib 取不到时本地兜底逐字同一条（鞋槽有限数字 >0 有鞋、≤0 磨穿；否则 state.barefoot===true 才赤脚；null/undefined/非数字按有鞋）。收工文案如实说「鞋况 X / 鞋槽读不到」，不把缺数据…"
     },
     "lib/doors.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "现场血债：building 16 南侧四扇 locked:true 的门被 house_raid 挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全是 cancelled（没有匹配钥匙），白跑四趟。把「这扇门能不能试」和「进不去算哪种失败」…"
+      "summary": "现场铁证：sectors 的 S 方向报 doorDist=5、doorState=\"door_openable\"，看上去是「往南 5 格有门可过」，可它指的那扇门在 doors 快照里 locked:true、barricaded:false，背包里一把钥匙都没有 —— 那条暗示是假的。本代在文件头把规则写死（门能…"
     },
     "skills/grid_survey.js": {
       "version": 1,
