@@ -22,9 +22,9 @@
       "summary": "tactics 原来自己算方向、自己定步长（无武器逃 16 格、有武器 14 格），和 guard 的 22 格、motion 的 4 格每帧互相取消；且 nav_head 没有关掉导航护栏的余地，2.8 格内有僵尸时命令直接被驳回。现改为所有撤离统一调用 lib.flee.action（nav_goto 具体落点 …"
     },
     "reflex/motion.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "motion 反射每帧无视在场意图强推 nav_head，导致技能里的 approach/transfer 被反复取消（recentActions 全是 cancelled）。改为意图存在时让路，且只在僵尸逼近时干预。"
+      "summary": "motion 原来在僵尸 3.5 格内发 nav_head dist 4 run:false，与 guard 的 22 格、tactics 的 16 格每帧互相取消，且关着跑步、还开着会拦路的导航护栏。改为统一使用 lib.flee.action；只有在意图存在且 2.5 格内没有真实威胁时才让路，真被贴近时优先逃。"
     },
     "reflex/idle.js": {
       "version": 4,
