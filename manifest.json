@@ -75,6 +75,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "左脚抓伤已感染、疼痛近 5，而 treat_wounds 只能报「没有可用绷带」；需要一条专门的补给链路：先在包里找敷料，再去附近容器（含可撕衣物）找，拿到后包扎并回读确认，找不到就兜一圈再回来，避免把感染伤口晾着。"
+    },
+    "skills/make_bandage.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场救命链路：左脚抓伤感染、脚部健康从 91 掉到 58，而包里没有任何绷带，bandage 明确报缺敷料、抹布无效。实证出可复用的三步：拿可撕衣物（rippable）→ 用菜单「撕开衣服」(ISInventoryPaneContextMenu.OnNewCraft) 撕成碎布条(canBandage) → 再调 b…"
     }
   }
 }
