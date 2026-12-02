@@ -29,7 +29,7 @@
  *   带 12 秒卡死保护：同一条「在飞」的记录挂过 12 秒还没变，说明它自己卡死了，
  *   不能再为它把整个反射静音（否则一次卡死的搬运就能让人永远不逃）。
  *
- * ── 第 18 代（本次）：两个假警报，一条真事故 ────────────────────────
+ * ── 第 18 代：两个假警报，一条真事故 ────────────────────────────────
  * 现场证据：三只僵尸全部 targetsPlayer:false / sameBuilding:false /
  *   sameRoom:false / meleeReachable:false / visible:false（最近 10.69 米）；
  *   lib.threats.hostileOf 返回空数组，lib.flee.nearestOf = Infinity，
@@ -41,23 +41,37 @@
  *      signals.threats.hostileNearest 在没有真实威胁时是 **null**，
  *      而 Number(null) === 0 是有限数 —— 于是「附近没有威胁」被读成「僵尸在 0 米」，
  *      `nearest < 3.5` 恒真，每帧都返回 fleeAction。
- *      → 只有 typeof value === "number" && Number.isFinite(value) 时才采用；
- *        否则回退 lib.flee.nearestOf(raw)；再否则回退 threats.nearest
- *        （直线距离，只做最后兜底）。
  *   二、lib.flee 在反射沙盒里取不到时，fleeAction 的兜底分支会**无条件**发出
  *      nav_goto —— 这就是每 200ms 一条 navigate/goto 撞在关着的门上的直接来源。
- *      → 兜底分支自己算最近的真实威胁（targetsPlayer === true / meleeReachable === true /
- *        sameBuilding === true && sameRoom === true），一只都没有、或最近的那只超过
- *        20 格时返回 null。闸门不能依赖 lib.flee，因为它可能根本取不到。
- *   三、step() 拿到 fleeAction 的 null 时必须返回 { action: null, reason: "no_real_threat" }，
- *      绝不把 null 当动作下发。
+ *      → 兜底分支自己算最近的真实威胁，一只都没有、或最近的那只超过 20 格时返回 null。
+ *
+ * ── 第 19 代（本次）：假警报清零 + 开门也归落地保护 ──────────────────
+ * 现场铁证：state.recentActions 里
+ *     seq49 ISWalkToTimedAction cancelled  tick 210688
+ *     seq50 ISOpenCloseDoor    cancelled  tick 210688
+ *   —— 两条在**同一个 tick** 双双被顶掉，这就是 preempt 的签名：
+ *   人正走到门口准备开门，本反射插了一条撤离令，walk 与 door 一起死。
+ *   而三只僵尸的 targetsPlayer / meleeReachable / sameRoom 全为 false（最近 6.78 米），
+ *   tactics 已升到 v8 不再发令，guard 已正确返回 Infinity —— 剩下的发令者只能是本文件。
+ * 改动两条：
+ *   一、nearestHostile 的取值链收紧成三级，且**只有真正的有限数字才被采用**：
+ *         typeof === "number" && Number.isFinite → 采用；
+ *         否则 lib.flee.nearestOf(raw)（唯一真实威胁判据）；
+ *         再否则 Infinity（就是「没有威胁」，不再拿隔墙的直线距离凑一个数）。
+ *      第 18 代残留的 threats.nearest 兜底被删掉：它是隔墙的直线距离，
+ *      6.78 米这种数字虽然暂时不会触发 3.5 格闸门，但一旦有人站近一点，
+ *      隔着一堵墙的僵尸又能把整条反射点亮 —— 兜底不该比权威判据更宽松。
+ *   二、LANDING_ACTION_HINT 加上 ISOpenCloseDoor：开门和搬东西一样是「约 1 秒不能被打断」
+ *      的落地型动作。门口被打断一次 = 白走一趟 + 再撞一次关着的门。
+ *      卡死保护、逃生例外（≤2.5 格且血量 ≤20）照旧生效。
  */
 
 /**
- * 「落地型」动作：搬一件东西进背包、把武器握到手上。
- * 这两件事都需要约 1 秒不被打断，被顶掉一次就等于白干一次。
+ * 「落地型」动作：搬一件东西进背包、把武器握到手上、把门推开/带上。
+ * 这三件事都需要约 1 秒不被打断，被顶掉一次就等于白干一次。
+ * 第 19 代加入 ISOpenCloseDoor：现场 seq49 walk 与 seq50 openDoor 同 tick 双双 cancelled。
  */
-const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|InventoryTransfer|EquipWeapon/i;
+const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|ISOpenCloseDoor|InventoryTransfer|EquipWeapon|OpenCloseDoor/i;
 /** 已经结束的 outcome：这些不是「正在做」，不该再为它让路。 */
 const SETTLED_OUTCOME = /done|complet|cancel|abort|fail|interrupt|reject/;
 /** 只回看最近两条动作记录：更早的跟此刻手上的活无关。 */
@@ -91,7 +105,7 @@ function listOf(value) {
  * 最近的真实威胁距离（格），一只都没有时 Infinity。
  *
  * 判据与 lib.threats.hostileOf 完全一致：追我 / 伸手够得到 / 同楼同屋。
- * 隔墙的直线距离一律不算 —— 现场三只僵尸都在 10 米外且全部 visible:false，
+ * 隔墙的直线距离一律不算 —— 现场三只僵尸都在 6.78 米外且全部 visible:false，
  * 把它们当威胁只会让人一直撞门。
  */
 function realNearestHostile(raw) {
@@ -110,17 +124,20 @@ function realNearestHostile(raw) {
 }
 
 /**
- * 最近的威胁距离（格）。第 18 代改写。
+ * 最近的威胁距离（格）。第 19 代定稿的三级取值链。
  *
  * 老写法 `Number(threats.hostileNearest)` 有一个致命的漏洞：
  * 没有真实威胁时 signals.threats.hostileNearest 是 **null**，
  * 而 Number(null) === 0 是有限数 —— 「附近没有威胁」被读成「僵尸在 0 米」，
  * `nearest < 3.5` 恒真，于是每 200ms 一条逃跑令。null 就是 null，不许变成 0。
  *
- * 取值顺序：
- *   1. threats.hostileNearest —— 只接受真正的数字且有限（null / undefined / "" 一律跳过）；
- *   2. lib.flee.nearestOf(raw) —— 唯一的真实威胁判据（取不到就跳过）；
- *   3. threats.nearest —— 直线距离，隔墙也算，只做最后兜底。
+ * 取值顺序（只有真正的有限数字才被采用，其余一律往下走）：
+ *   1. threats.hostileNearest —— typeof === "number" && Number.isFinite 才要；
+ *      null / undefined / "" / NaN / Infinity 全部跳过。
+ *   2. lib.flee.nearestOf(raw) —— 唯一的真实威胁判据；它说 Infinity 就是权威答案。
+ *   3. Infinity —— 「没有威胁」。
+ *      第 18 代残留的 threats.nearest（隔墙直线距离）已删除：
+ *      兜底不该比权威判据更宽松，否则一墙之隔的僵尸又能把整条反射点亮。
  */
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
@@ -131,12 +148,10 @@ function nearestHostile(view, raw) {
   if (shared && typeof shared.nearestOf === "function") {
     const nearestReal = shared.nearestOf(raw);
     if (typeof nearestReal === "number" && Number.isFinite(nearestReal)) return nearestReal;
-    // lib.flee 说「一只真威胁都没有」：这就是权威答案，不要再用直线距离把它盖掉。
+    // lib.flee 说「一只真威胁都没有」：这就是权威答案，不再用任何数字把它盖掉。
     if (nearestReal === Infinity) return Infinity;
   }
 
-  const nearest = threats.nearest;
-  if (typeof nearest === "number" && Number.isFinite(nearest)) return nearest;
   return Infinity;
 }
 
@@ -187,12 +202,12 @@ function fleeAction(raw) {
   };
 }
 
-/* ── 动作落地保护（第 17 代）─────────────────────────────────────── */
+/* ── 动作落地保护（第 17 代，第 19 代扩到开门）───────────────────── */
 
 /**
  * 一条动作记录（字符串或对象）里的文字。
  * currentActions / recentActions 的元素形状不稳定（可能是 "ISInventoryTransferAction"
- * 这样的字符串，也可能是 { type / name / actionType } 这样的对象），所以把所有字符串字段
+ * 这样的字符串，也可能是 { seq / type / outcome / tick } 这样的对象），所以把所有字符串字段
  * 都扫一遍；只扫一层、最多 24 个键，4Hz 也不会吃掉 5ms 预算。
  */
 function actionText(entry) {
@@ -234,7 +249,7 @@ function settledOutcome(entry) {
 
 /**
  * 最近两条历史记录里，有没有一条落地型动作还没结束。
- * 现场签名是「walk 与 transfer 在同一个 tick 双双 cancelled」——
+ * 现场签名是「walk 与 transfer / walk 与 openDoor 在同一个 tick 双双 cancelled」——
  * 那说明它被打断了，不是正在跑，所以 cancelled 不算在飞。
  */
 function recentLandingInFlight(raw) {
@@ -291,7 +306,7 @@ function landingClockOf(raw) {
 }
 
 /**
- * 手上是不是正有一条「搬东西 / 握武器」在落地。
+ * 手上是不是正有一条「搬东西 / 握武器 / 开门」在落地。
  * 带卡死保护：同一条记录挂过 LANDING_GRACE_MS 还没变，说明它自己卡死了，
  * 这时必须放行，否则一次卡死的搬运就能让人永远不敢逃。
  */
@@ -343,20 +358,21 @@ function landingGate(raw) {
 }
 
 export function step(view, raw, mem) {
-  // 0) 动作落地保护：搬一件东西 / 握一把武器要约 1 秒不被打断。
-  //    第 17 代的现场：连续 28 次 ISInventoryTransferAction 全部 cancelled，
-  //    人站在货架 0.18 格、手边是满耐久单手斧，却空手流到 50% 血。
+  // 0) 动作落地保护：搬一件东西 / 握一把武器 / 开一扇门要约 1 秒不被打断。
+  //    第 19 代的现场：seq49 ISWalkToTimedAction 与 seq50 ISOpenCloseDoor
+  //    在同一个 tick（210688）双双 cancelled —— 人正走到门口，被一条撤离令顶掉。
   //    这一条排在所有会返回 action 的分支之前，并且自己直接读 raw。
   if (landingGate(raw)) return { action: null, reason: "inventory_action_in_flight" };
 
   const intent = activeIntent(raw);
 
+  // 第 19 代：nearest 只可能是「真实威胁的有限数字」或 Infinity，绝不再是 null 变的 0。
   const nearest = nearestHostile(view, raw);
 
   // 意图正在执行、且场上还算安静：绝不插手，让技能把这一趟走完。
   if (intent && nearest > 2.5) return { action: null, reason: "yield_to_intent" };
 
-  if (nearest < 3.5) {
+  if (Number.isFinite(nearest) && nearest < 3.5) {
     const action = fleeAction(raw);
     // 闸门说「没有真威胁」时 action 是 null —— 那这一帧就什么都不发。
     // 绝不把 null 当动作下发：那是每 200ms 一条 nav_goto 撞门的直接来源。
