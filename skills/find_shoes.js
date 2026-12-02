@@ -20,6 +20,23 @@
  *
  * 这一版把方向反过来：**起步在室内不是终点，是起点**。
  *
+ * ── 第 35 代（本次）：入场判据收进全仓那一把尺子 ────────────────
+ * 现场实测（当前这一代）：`state.shoesCondition = 24`（鞋就在脚上），
+ * 而 `state.barefoot` 这个键在 state 里**压根不存在**（不是 true，也不是 false）。
+ * 本文件原来的入场判据写的是：
+ *     if (before.known && before.condition !== null && before.condition > 0) return ctx.done(...)
+ * 也就是「读不到鞋槽 → 判成没鞋 → 照跑一整趟」。这跟 lib/barefoot 的第 34 代口径
+ * （缺数据按有鞋）正好相反，代价是一趟无意义的远征：降速、压 20 格、翻一堆柜子、
+ * 最后还得在总结里给自己解释一遍为什么没找到鞋。
+ * → 入场判据改成调用 `lib.barefootNow(raw)`（全仓唯一的赤脚判据）：
+ *     ① 它说「不是赤脚」→ **立刻收工**，并在收工那句话里说清鞋况；
+ *     ② lib 里取不到这个函数时走一段**字面相同**的本地兜底：
+ *        鞋槽是有限数字就以它为准（> 0 有鞋、≤ 0 磨穿）；
+ *        数字这一支不成立时才看 `state.barefoot === true`；
+ *        其余（null / undefined / 键不存在 / 不是数字）**一律按有鞋**。
+ * 换句话说：只有「鞋槽明确是 0 或负数」或「引擎明说 barefoot === true」才继续找鞋。
+ * 收工那句话不许把缺数据说成赤脚：读到耐久就说耐久，读不到就说读不到。
+ *
  * ── 这一版守住的规矩 ─────────────────────────────────────────
  * 1) 挑鞋的判据一行都不重写：槽位认鞋（长袜 base:socks 不算鞋）、磨穿计 0 分、
  *    按耐久比例 / 鞋底厚 / 护甲 / 破洞排序，全部来自 lib/dressing（shoeScore / bestShoeOf /
@@ -53,17 +70,22 @@ export const SKILL_META = {
   name: "find_shoes",
   description:
     "Walk to a container holding wearable shoes, take them, wear them, and confirm by re-reading " +
-    "shoesCondition. The default search radius is 40 tiles, because in open ground a 16-tile radius never " +
-    "sees a house. Starting indoors is treated as a starting point, not a finish line: it picks an outward " +
-    "door or window from the doors snapshot (exterior first; the outside tile is found by stepping away " +
-    "from insideSquare), walks up, opens it, steps out and confirms state.isOutside actually became true — " +
-    "falling back to the sectors indoorOutdoorToggleDist when the doors snapshot is empty. Once outside it " +
-    "researches doors, containers and sectors and walks into up to maxBuildings (default 3) more buildings, " +
-    "using door rows that carry a buildingId and the toggle signals as candidates, waiting for the container " +
-    "snapshot to settle and rescanning for shoes inside each one. Buildings already searched (by buildingId " +
-    "and by entry point within 8 tiles) and containers already opened (by containerKey) are skipped. The " +
-    "whole run is capped by raw.tick (default 180 s), and the report always states how many buildings were " +
-    "searched, how many containers were looked into, and whether shoes actually ended up on the feet.",
+    "shoesCondition. The entry gate follows lib/barefoot.barefootNow() exactly (the single repo-wide " +
+    "barefoot rule): a finite shoesCondition above 0 means shoes are on, and so does a missing / " +
+    "non-numeric field, because this generation reports shoesCondition 24 and has no barefoot key at " +
+    "all — so the run only starts when shoesCondition is explicitly 0 or negative, or when the engine " +
+    "says state.barefoot === true. The default search radius is 40 tiles, because in open ground a " +
+    "16-tile radius never sees a house. Starting indoors is treated as a starting point, not a finish " +
+    "line: it picks an outward door or window from the doors snapshot (exterior first; the outside tile " +
+    "is found by stepping away from insideSquare), walks up, opens it, steps out and confirms " +
+    "state.isOutside actually became true — falling back to the sectors indoorOutdoorToggleDist when " +
+    "the doors snapshot is empty. Once outside it researches doors, containers and sectors and walks " +
+    "into up to maxBuildings (default 3) more buildings, using door rows that carry a buildingId and the " +
+    "toggle signals as candidates, waiting for the container snapshot to settle and rescanning for shoes " +
+    "inside each one. Buildings already searched (by buildingId and by entry point within 8 tiles) and " +
+    "containers already opened (by containerKey) are skipped. The whole run is capped by raw.tick " +
+    "(default 180 s), and the report always states how many buildings were searched, how many " +
+    "containers were looked into, and whether shoes actually ended up on the feet.",
   params: {
     maxDist: "container search radius in tiles (default 40)",
     tries: "how many times to re-issue a failed wear attempt (default 3)",
@@ -270,6 +292,82 @@ function nearPoint(point, origin, radius) {
   return lib.distanceBetween(point, origin) <= limit;
 }
 
+/* ── 脚上到底有没有鞋：入场判据（第 35 代） ─────────────────── */
+
+/**
+ * 鞋槽三态，优先取 lib/dressing 的 shoeState（全仓一份）；
+ * 取不到时才走字面相同的本地副本，绝不在这一层另立判据。
+ * 返回 { known, condition }：
+ *   known=false → 快照里读不到这个字段（**不许因此断定赤脚**）；
+ *   condition=null → 引擎把鞋槽写成空值；
+ *   condition>0 → 穿着鞋，耐久还剩这么多；<= 0 就是磨穿了。
+ */
+function shoeStateOf(raw) {
+  if (typeof lib.shoeState === "function") {
+    const info = lib.shoeState(raw);
+    if (info && typeof info === "object") {
+      const condition = typeof info.condition === "number" && Number.isFinite(info.condition)
+        ? info.condition
+        : null;
+      return { known: info.known === true, condition: condition };
+    }
+  }
+  const state = (raw || {}).state || {};
+  const value = state.shoesCondition;
+  if (value === undefined) return { known: false, condition: null };
+  if (value === null) return { known: true, condition: null };
+  const number = Number(value);
+  if (!Number.isFinite(number)) return { known: false, condition: null };
+  return { known: true, condition: number };
+}
+
+/**
+ * 入场判据：这一趟到底该不该跑。
+ *
+ * 口径**只跟 lib/barefoot.barefootNow() 走**（全仓唯一那把尺子），也就是：
+ *   ① 鞋槽是有限数字 → > 0 有鞋、≤ 0 磨穿（磨穿等于赤脚，该换一双）；
+ *   ② 数字这一支不成立时，才看引擎布尔 `state.barefoot === true`；
+ *   ③ 其余（null / undefined / 键不存在 / 不是数字）→ **按有鞋**，立刻收工。
+ *
+ * 第 35 代的现场铁证：`shoesCondition = 24`、state 里根本没有 `barefoot` 这个键。
+ * 旧写法 `known && condition !== null && condition > 0` 在这种「读不到」的局面下
+ * 判成「没鞋」，于是凭空派出去跑一整趟。缺数据不是光脚的证据。
+ *
+ * 返回 { shod, condition, text }：shod === true 就是「有鞋，收工」，text 是收工那句话。
+ */
+function footGate(raw) {
+  const barefootFn = lib.barefootNow;
+  let barefoot;
+  if (typeof barefootFn === "function") {
+    // lib 里有这把尺子：一切以它为准，两边永远不会给出不同答案。
+    barefoot = barefootFn(raw) === true;
+  } else {
+    // lib 取不到时才走本地兜底 —— 与 barefootNow 逐字同一条判据。
+    const state = (raw || {}).state || {};
+    const condition = state.shoesCondition;
+    if (typeof condition === "number" && Number.isFinite(condition)) barefoot = condition <= 0;
+    else if (state.barefoot === true) barefoot = true;
+    else barefoot = false; // 缺数据 / 值不是数字：按有鞋，绝不凭空把人降成赤脚。
+  }
+
+  if (barefoot) return { shod: false, condition: null, text: "" };
+
+  const info = shoeStateOf(raw);
+  if (info.known && info.condition !== null && info.condition > 0) {
+    return {
+      shod: true,
+      condition: info.condition,
+      text: "脚上已经有鞋（鞋况 " + Math.round(info.condition) + "），不用找"
+    };
+  }
+  // 走到这里：判据说「不是赤脚」，但鞋槽读不到。缺数据按有鞋 —— 如实说读不到，别说是赤脚。
+  return {
+    shod: true,
+    condition: null,
+    text: "脚上已经有鞋（鞋槽读不到，按全仓口径算有鞋），不用找"
+  };
+}
+
 /* ── 脚上到底穿上这双了没有 ─────────────────────────────────── */
 
 /**
@@ -279,7 +377,7 @@ function nearPoint(point, origin, radius) {
  *   —— 字段整个缺失 → 退回「这件东西 equipped 了吗」，并让收尾如实说读不到耐久。
  */
 function wornNow(raw, itemId) {
-  const info = lib.shoeState(raw);
+  const info = shoeStateOf(raw);
   if (info.known) return info.condition !== null && info.condition > 0;
   for (const item of itemsOf(raw)) {
     if (Number(item.id) === Number(itemId) && item.equipped === true) return true;
@@ -287,14 +385,14 @@ function wornNow(raw, itemId) {
   return false;
 }
 
-/** 脚下现状的人话（收尾用）。 */
+/** 脚下现状的人话（收尾用）。第 35 代：读不到鞋槽时按全仓口径算有鞋，绝不说成赤脚。 */
 function footVerdict(raw) {
-  const info = lib.shoeState(raw);
+  const info = shoeStateOf(raw);
   if (info.known && info.condition !== null && info.condition > 0) {
     return "脚上有鞋（耐久 " + Math.round(info.condition) + "）";
   }
   if (info.known) return "脚还是光的";
-  return "读不到鞋耐久，脚多半还是光的";
+  return "读不到鞋槽（按全仓口径算有鞋）";
 }
 
 /* ── 搜过什么：楼、位置、容器 ───────────────────────────────── */
@@ -1127,7 +1225,7 @@ function* tryWearAll(ctx, cfg, candidates, rec, maxWeight, tries) {
     }
 
     if (worn) {
-      const info = lib.shoeState(ctx.raw() || {});
+      const info = shoeStateOf(ctx.raw() || {});
       yield ctx.emit("穿上 " + name, "gain");
       if (info.known && info.condition !== null && info.condition > 0) {
         return {
@@ -1195,13 +1293,13 @@ export function* run(params, ctx) {
     return ctx.done("人已经死了，找鞋这趟不出发");
   }
 
-  const startState = startRaw.state || {};
-  const before = lib.shoeState(startRaw);
+  // ── 零、入场判据（第 35 代）：和 lib/barefoot.barefootNow() 同一条尺子 ──
+  // 有鞋（含「鞋槽读不到，按有鞋算」）就立刻收工；只有鞋磨穿 / 引擎明说 barefoot 才出发。
+  const gate = footGate(startRaw);
+  if (gate.shod === true) return ctx.done(gate.text);
 
-  // 已经穿着能用的鞋就别折腾了（condition 0 = 磨穿，等于赤脚，该换）。
-  if (before.known && before.condition !== null && before.condition > 0) {
-    return ctx.done("脚上已经有鞋（耐久 " + Math.round(before.condition) + "），不用再找");
-  }
+  const startState = startRaw.state || {};
+  const before = shoeStateOf(startRaw);
 
   const startTick = Number(startRaw.tick);
   const cfg = {
@@ -1249,7 +1347,7 @@ export function* run(params, ctx) {
 
   const nearest = nearestZombie(startRaw);
   yield ctx.emit(
-    "找鞋：赤脚（" + (before.known ? "shoesCondition=" + String(before.condition) : "快照读不到鞋") +
+    "找鞋：赤脚（" + (before.known ? "shoesCondition=" + String(before.condition) : "鞋槽读不到、引擎说 barefoot") +
       "），半径 " + maxDistance + " 格、最多进 " + maxBuildings + " 栋楼" +
       (Number.isFinite(nearest) && nearest < 8 ? "，身边有僵尸" : ""),
     "act"
@@ -1343,7 +1441,7 @@ export function* run(params, ctx) {
   }
 
   // ── 三、收尾：说清搜了几栋楼、看过几个容器、鞋到底穿上没有 ────
-  const after = lib.shoeState(ctx.raw() || {});
+  const after = shoeStateOf(ctx.raw() || {});
   const tally = tallyText(cfg);
   const verdict = footVerdict(ctx.raw() || {});
   if (after.known && after.condition !== null && after.condition > 0) {

@@ -162,9 +162,9 @@
       "summary": "同一现场实测 nav_goto 连发三次全 nav_failed（有威胁/零威胁、开关都关掉都一样），而 nav_head{dir,dist,run} 每次生效；第 3、4、6 代都死在反复下发走不动的移动令上。需要一份统一的长途移动原语：按目标算 8 向罗盘方位、用 nav_head 8~12 格一段推进、每段回读…"
     },
     "skills/find_shoes.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第 16 代现场：开局站在 livingroom/kitchen，find_shoes 立刻回报「40 格内的 13 个容器和背包里都没有能穿的鞋；sectors 那边也没能进屋（起步就在室内）」，而这栋楼确实只有冰箱食物、锅具和抹布。原实现把 enterIndoors 的 already_inside 当成「已经搜…"
+      "summary": "入场判定与 lib/barefoot.barefootNow() 统一：有鞋立刻收工；lib 取不到时本地兜底逐字同一条（鞋槽有限数字 >0 有鞋、≤0 磨穿；否则 state.barefoot===true 才赤脚；null/undefined/非数字按有鞋）。收工文案如实说「鞋况 X / 鞋槽读不到」，不把缺数据…"
     },
     "lib/doors.js": {
       "version": 1,
