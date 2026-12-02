@@ -34,22 +34,40 @@
  * 搬 0 件，把「能吃的在冰箱里」这件事整个错过 —— 距离最近的箱子往往只是个书架。
  *
  * 现在的选箱判据（顺序钉死）：
- *   ① 候选 = 箱里**至少有一件能吃能喝、且现在装得下**的东西
- *      （逐件复用本文件的 edible() + fits()，不另立一套判据）；
+ *   ① 候选 = 箱里**至少有一件这一趟愿意搬、且现在装得下**的东西
+ *      （逐件复用本文件的 takeTier() + fits()，不另立一套判据）；
  *   ② 候选里按距离最小挑，距离相同按 containerKey 稳定排序；
  *   ③ items 数组是空的但 itemCount > 0（清单还没下放，比如没展开的冰箱）：
- *      保守地仍当候选，但排在「已确认有可吃可喝」的候选之后 —— 宁可白跑，不漏冰箱；
+ *      保守地仍当候选，但排在「已确认有货」的候选之后 —— 宁可白跑，不漏冰箱；
  *   ④ 全扫一遍一个候选都没有：一个动作都不发，把视野里每个容器的名字和件数报出来，
  *      让观众看清那是「都是书和杂物」，不是「箱子是空的」。
+ *
+ * ── 这一版修的账：612 卡的肉饼和 160 卡的培根被整趟留在冰箱里 ──
+ * 现场铁证：冰箱 obj:2156,6089,0:2:0 里 7 件，Base.Bacon（160 卡）与
+ * Base.MeatPatty（612 卡）都标着 dangerousUncooked = true、
+ * rotten / burnt / poison / tainted 全 false —— 生吃危险，煮熟就是正经饭。
+ * 旧判据只认 isEdibleFood / isDrinkItem，于是这两件生肉被整趟丢掉。
+ *
+ * 现在搬货分两档，档位钉死、绝不混：
+ *   第一档 TAKE_COOKED：isEdibleFood（熟食）或 isDrinkItem（饮料，牛奶巧克力奶），优先搬；
+ *   第二档 TAKE_RAW    ：isRawCookableFood（生但能煮）—— 只在还有负重余量
+ *                        （fits() 说装得下）时才搬，且每件浮字明确写「生的，得先煮」。
+ * 第二档永远排在第一档后面：每轮都先在第一档里找，第一档挑不出东西才轮到第二档，
+ * 所以一箱生肉绝不会挤掉一盒牛奶。
+ *
+ * **「生肉不算能吃」这条全局口径一个字都没改**：isEdibleFood 对生肉继续判 false，
+ * 本文件也不自己复述任何安全性判断 —— 两档全部来自 lib/value 的同一个出口，
+ * 生肉只是被允许「背回来」，不是被允许「直接吃」。
  *
  * ── 别的都不做 ────────────────────────────────────────────────
  * 不换装（wear_item）、不撕衣服、不开战（combat_stance）、不开门、不翻窗，
  * 一共只可能下发两种意图：nav_approach 和 transfer_item。
  *
  * ── 判据全部借 lib，不在这里重抄 ──────────────────────────────
- *   · 是不是食物：lib/value 的 isFoodItem / isEdibleFood（生肉、腐烂、下毒一律不算）；
+ *   · 是不是熟食：lib/value 的 isFoodItem / isEdibleFood（生肉、腐烂、下毒一律不算）；
  *   · 是不是能喝的：lib/value 的 isDrinkItem（纯液体、amount > 0、非毒液），
  *     漂白剂 / 染发剂这种 poisonous 液体永远不算；
+ *   · 是不是「生但能煮」：lib/value 的 isRawCookableFood（只此一份判据）；
  *   · 重量：lib/value 的 weightOf + lib/loot 的 fitsNow；
  *   · 搬运落地：lib/loot 的 carriedItem（transfer_item 是异步落地的，
  *     立刻回读永远是 false，这条账 loot_matching / sweep_area / scavenge_run 都记过）。
@@ -59,21 +77,27 @@ export const SKILL_META = {
   name: "fridge_grab",
   description:
     "The smallest possible job: pick the nearest container in view that actually holds something " +
-    "edible or drinkable that still fits, then move everything edible or drinkable from it into the " +
-    "main inventory — items with a food field that pass isSafeFood, plus fluid containers with " +
+    "worth carrying that still fits, then move it into the main inventory, in two strict tiers. " +
+    "Tier 1 (taken first): items with a food field that pass isSafeFood, plus fluid containers with " +
     "amount > 0 that are not poisonous or tainted (so milk and chocolate milk count, bleach does not). " +
-    "A container qualifies only if at least one of those items fits right now; among the qualifying " +
-    "ones the lowest distance wins, ties broken by containerKey. A container whose items list is empty " +
-    "but whose itemCount is > 0 (list not sent down yet, e.g. an unopened fridge) is still kept as a " +
-    "candidate, but ranked after every confirmed-good one. If no container qualifies at all, nothing is " +
-    "issued and the run reports every container's name and item count, so a shelf full of magazines is " +
-    "visibly 'books and junk', not 'empty'. At most 6 items, and it stops when the hard carry limit is " +
-    "reached. Nothing else is touched: no changing clothes, no ripping, no fighting, no doors, no " +
-    "windows — only nav_approach and transfer_item are ever issued. Every pick-up emits '拿到 X', and " +
-    "the run ends with '拿到 N 件食物/水'. If nav_approach or transfer_item comes back with a rejected " +
-    "intent (intent_lost, 'intent rejected', armed, or control.armed = false / paused = true) it stops " +
-    "at once saying the bridge is not driving the body — no retry, no other container, and the box is " +
-    "never recorded as empty.",
+    "Tier 2 (only after tier 1 is exhausted, and only while fits() still says there is room): raw but " +
+    "cookable food — items with a food field, dangerousUncooked === true, and rotten / burnt / poison / " +
+    "tainted all false, i.e. dangerous to eat raw but a proper meal once cooked; each of those emits " +
+    "'生的，得先煮' so it can never be mistaken for tier 1. Both tiers come from lib/value alone " +
+    "(isEdibleFood / isDrinkItem / isRawCookableFood); isEdibleFood still returns false for raw meat, " +
+    "so 'raw is not edible' is unchanged — the run only agrees to carry it home. A container qualifies " +
+    "only if at least one such item fits right now; among the qualifying ones the lowest distance wins, " +
+    "ties broken by containerKey. A container whose items list is empty but whose itemCount is > 0 " +
+    "(list not sent down yet, e.g. an unopened fridge) is still kept as a candidate, but ranked after " +
+    "every confirmed-good one. If no container qualifies at all, nothing is issued and the run reports " +
+    "every container's name and item count, so a shelf full of magazines is visibly 'books and junk', " +
+    "not 'empty'. At most 6 items, and it stops when the hard carry limit is reached. Nothing else is " +
+    "touched: no changing clothes, no ripping, no fighting, no doors, no windows — only nav_approach and " +
+    "transfer_item are ever issued. Every pick-up emits '拿到 X', and the run ends with " +
+    "'拿到 N 件食物/水' plus a separate count of raw-but-cookable items. If nav_approach or " +
+    "transfer_item comes back with a rejected intent (intent_lost, 'intent rejected', armed, or " +
+    "control.armed = false / paused = true) it stops at once saying the bridge is not driving the body — " +
+    "no retry, no other container, and the box is never recorded as empty.",
   params: {
     maxTakes: "hard cap on how many items are moved in one run (default 6)"
   }
@@ -92,9 +116,20 @@ const CONFIRM_ROUNDS = 6;
  */
 const LOST_WORDS = /intent[ _-]?lost|intent[ _-]?reject|armed|没接管|桥没|bridge[_ ]?(paused|down|off)/i;
 
-/** 候选的档位：0 = 已确认有能吃能喝且装得下，1 = 清单没下放（保守当候选，排在后面）。 */
+/** 候选的档位：0 = 已确认有愿意搬且装得下的货，1 = 清单没下放（保守当候选，排在后面）。 */
 const RANK_CONFIRMED = 0;
 const RANK_UNEXPANDED = 1;
+
+/**
+ * 搬货的两档。数字就是取货顺序，第一档永远先被扫到。
+ * RAW 这一档只是「背回去」，不是「能吃」—— 见 lib/value 的 isRawCookableFood。
+ */
+const TAKE_COOKED = 0; // 熟食 + 饮料
+const TAKE_RAW = 1; // 生但能煮
+const TIER_NONE = -1;
+
+/** 第二档的浮字：必须写清「生的，得先煮」，绝不让它看起来像第一档。 */
+const RAW_TAG = "生的，得先煮";
 
 /** 容器 type → 中文名。认不出来的照抄 type，再不行用 key。 */
 const BOX_TYPE_LABEL = {
@@ -125,7 +160,7 @@ function num(value, fallback) {
   return Number.isFinite(Number(fallback)) ? Number(fallback) : 0;
 }
 
-/** lib.value 的唯一入口：食物 / 饮料 / 毒液的判据都在那边，调用时取（加载顺序会踩空）。 */
+/** lib.value 的唯一入口：食物 / 饮料 / 生但能煮 / 毒液的判据都在那边，调用时取（加载顺序会踩空）。 */
 function valueOf() {
   const shared = lib.value;
   return shared && typeof shared === "object" ? shared : null;
@@ -183,7 +218,7 @@ function bridgeDown(raw) {
 }
 
 /**
- * 这一次失败是「意图被拒（桥没接管）」吗？三条任一命中即是：
+ * 这一次失败是「意图被拒（桥没接管）」吗？两条任一命中即是：
  *   一、错误原文里有 intent_lost / intent rejected / armed / 没接管；
  *   二、control 段明摆着 armed = false 或 paused = true。
  * 命中就不许重试，也不许把箱子记成空的。
@@ -204,34 +239,49 @@ function lostText(raw, result) {
   return "桥没接管，身体动不了（" + flags.join("、") + (why !== "" ? "，" + why : "") + "）";
 }
 
-/** 这件东西能不能吃：有 food 字段且安全（生肉 / 腐烂 / 发焦 / 有毒都不算）。 */
-function edibleFood(item) {
+/** 第一档：熟食或饮料（生肉 / 腐烂 / 发焦 / 有毒都不算，空瓶子也不算）。 */
+function cookedOrDrink(item) {
   const value = valueOf();
   if (value && typeof value.isFoodItem === "function") {
-    if (!value.isFoodItem(item)) return false;
-    if (typeof value.isEdibleFood === "function") return value.isEdibleFood(item);
+    if (value.isFoodItem(item)) {
+      if (typeof value.isEdibleFood === "function") return value.isEdibleFood(item);
+      return typeof lib.isSafeFood === "function" ? lib.isSafeFood(item) : false;
+    }
+  } else if (item && item.food) {
     return typeof lib.isSafeFood === "function" ? lib.isSafeFood(item) : false;
   }
-  if (!item || !item.food) return false;
-  return typeof lib.isSafeFood === "function" ? lib.isSafeFood(item) : false;
-}
-
-/** 这件东西能不能喝：没有 food 字段、装着液体、且不是毒液（牛奶算，漂白剂不算）。 */
-function drinkable(item) {
-  const value = valueOf();
   if (value && typeof value.isDrinkItem === "function") return value.isDrinkItem(item);
+  // 后备：lib/value 还没就绪时，退到 lib.loot 同名判据，最后才用 lib/fluidOf 自己拼。
+  const loot = lootOf();
+  if (loot && typeof loot.isDrinkableFluid === "function" && item && !item.food) {
+    return loot.isDrinkableFluid(item);
+  }
   if (!item || item.food) return false;
   if (typeof lib.fluidOf === "function" ? lib.fluidOf(item) <= 0 : true) return false;
-  if (value && typeof value.isToxicFluid === "function") return !value.isToxicFluid(item);
   const fluid = item.fluid;
   return !(fluid && (fluid.poisonous === true || fluid.tainted === true));
 }
 
-/** 食物或水，只此一类；衣服、工具、空瓶子一概不碰。 */
-function edible(item) {
-  if (!item) return false;
-  if (item.food) return edibleFood(item);
-  return drinkable(item);
+/**
+ * 第二档：生但能煮。判据只此一份，在 lib/value 的 isRawCookableFood ——
+ * 本文件不重抄任何安全性字段，免得两处口径打架。
+ * lib/value 还没就绪时保守返回 false：宁可这一趟不背生肉，也不许把腐烂 / 下毒的当生肉背回去。
+ */
+function rawCookable(item) {
+  const value = valueOf();
+  if (!value || typeof value.isRawCookableFood !== "function") return false;
+  return value.isRawCookableFood(item) === true;
+}
+
+/**
+ * 这件东西归哪一档：TAKE_COOKED（先搬）> TAKE_RAW（有余量才搬）> TIER_NONE（不碰）。
+ * 第一档先判且判成功就立刻返回，所以两档绝不重叠 —— 生肉永远进不了第一档。
+ */
+function takeTier(item) {
+  if (!item) return TIER_NONE;
+  if (cookedOrDrink(item)) return TAKE_COOKED;
+  if (rawCookable(item)) return TAKE_RAW;
+  return TIER_NONE;
 }
 
 function weightOf(item) {
@@ -241,6 +291,7 @@ function weightOf(item) {
 /**
  * 现在装不装得下：判据交给 lib/loot 的 fitsNow（硬线是真实 maxWeight），
  * 取不到就只比硬线 —— 这里不许自己另立一套重量规则。
+ * 第二档只有 fits() 说装得下才搬，所以生肉永远挤不掉第一档的东西。
  */
 function fits(item, carried, maxWeight) {
   const weight = weightOf(item);
@@ -267,13 +318,14 @@ function boxItems(box) {
 }
 
 /**
- * 这个箱子里有没有「能吃能喝、且现在装得下」的东西。
- * 逐件复用本文件的 edible() 与 fits()：判据只有一份，选箱和搬货走同一套。
+ * 这个箱子里有没有「这一趟愿意搬、且现在装得下」的东西。
+ * 逐件复用本文件的 takeTier() 与 fits()：判据只有一份，选箱和搬货走同一套。
+ * 第二档也算数 —— 否则只剩生肉的冰箱会被当成「里面没东西」，整趟不出发。
  */
-function holdsEdible(box, carried, maxWeight) {
+function holdsWanted(box, carried, maxWeight) {
   for (const item of boxItems(box)) {
     if (!item) continue;
-    if (!edible(item)) continue;
+    if (takeTier(item) === TIER_NONE) continue;
     if (!fits(item, carried, maxWeight)) continue;
     return true;
   }
@@ -281,7 +333,7 @@ function holdsEdible(box, carried, maxWeight) {
 }
 
 /**
- * 候选排序：先按档位（已确认有可吃可喝 → 清单没下放），再按距离最小，
+ * 候选排序：先按档位（已确认有货 → 清单没下放），再按距离最小，
  * 最后按 containerKey 字典序 —— 保证同一帧里每次选出来的都是同一个箱子。
  */
 function compareBoxes(a, b) {
@@ -292,8 +344,8 @@ function compareBoxes(a, b) {
 }
 
 /**
- * 选箱子：只挑「真的装着能吃能喝」的容器里最近的那个。
- * 距离最近但只有杂志、胶卷、录像带的书架不再入选 —— 这正是这一版修的账。
+ * 选箱子：只挑「真的装着愿意搬的东西」的容器里最近的那个。
+ * 距离最近但只有杂志、胶卷、录像带的书架不再入选 —— 这正是上一版修的账。
  * 清单还没下放（items 空、itemCount > 0）的容器保守留在候选里，但排在确认过的后面。
  */
 function nearestBox(raw, carried, maxWeight) {
@@ -306,7 +358,7 @@ function nearestBox(raw, carried, maxWeight) {
     if (items.length === 0) {
       // 数据没下放：不知道里面是什么，宁可白跑一趟也不漏掉冰箱。
       rank = RANK_UNEXPANDED;
-    } else if (holdsEdible(box, carried, maxWeight)) {
+    } else if (holdsWanted(box, carried, maxWeight)) {
       rank = RANK_CONFIRMED;
     } else {
       continue; // 只有书、衣服、杂物：走过去也是白跑
@@ -383,12 +435,14 @@ export function* run(params, ctx) {
     return ctx.done(lostText(first, null));
   }
 
-  // 选箱：先看「里面到底有没有能吃能喝」，再比距离。
+  // 选箱：先看「里面到底有没有愿意搬的」，再比距离。
   const target = nearestBox(first, carried, maxWeight);
   if (!target) {
     const census = containerCensus(first);
     return ctx.done(
-      "拿到 0 件食物/水（视野里没有装着能吃能喝的容器" + (census !== "" ? "：" + census : "") + "）"
+      "拿到 0 件食物/水（视野里没有装着能吃能喝或生但能煮的容器" +
+        (census !== "" ? "：" + census : "") +
+        "）"
     );
   }
 
@@ -413,30 +467,37 @@ export function* run(params, ctx) {
     }
   }
 
-  // 第二步：一件一件搬。只认能吃能喝的，最多 maxTakes 件，装不下就停。
+  // 第二步：一件一件搬。每轮先扫第一档（熟食 / 饮料），挑不出才轮到第二档（生但能煮）。
   const attempted = {};
   const names = [];
+  const rawNames = [];
   const skipped = [];
   const rounds = maxTakes * 3 + 3;
 
-  for (let round = 0; round < rounds && names.length < maxTakes; round += 1) {
+  for (let round = 0; round < rounds && names.length + rawNames.length < maxTakes; round += 1) {
     const raw = ctx.raw() || {};
     const live = liveBox(raw, key) || target;
     let pick = null;
+    let pickTier = TIER_NONE;
 
-    for (const item of boxItems(live)) {
-      if (!item) continue;
-      const id = Number(item.id);
-      if (attempted[id] === true) continue;
-      if (!edible(item)) continue;
-      if (!fits(item, carried, maxWeight)) {
-        // 装不下了：记下来，接着看有没有更轻的。
-        attempted[id] = true;
-        skipped.push(String(item.name || item.fullType || "东西"));
-        continue;
+    // 第一档优先：只要还有一件熟食 / 饮料装得下，就绝不先动生肉。
+    for (let tier = TAKE_COOKED; tier <= TAKE_RAW && pick === null; tier += 1) {
+      for (const item of boxItems(live)) {
+        if (!item) continue;
+        const id = Number(item.id);
+        if (attempted[id] === true) continue;
+        if (takeTier(item) !== tier) continue;
+        if (!fits(item, carried, maxWeight)) {
+          // 装不下了：记下来，接着看有没有更轻的同档东西。
+          // 第二档装不下就跳过，绝不为了塞生肉去挤掉后来的第一档。
+          attempted[id] = true;
+          skipped.push(String(item.name || item.fullType || "东西"));
+          continue;
+        }
+        pick = item;
+        pickTier = tier;
+        break;
       }
-      pick = item;
-      break;
     }
     if (pick === null) break;
 
@@ -469,22 +530,32 @@ export function* run(params, ctx) {
     }
 
     carried = num((after.state || {}).inventoryWeight, carried + weightOf(pick));
-    names.push(name);
-    yield ctx.emit("拿到 " + name, "gain");
+    if (pickTier === TAKE_RAW) {
+      // 第二档的浮字必须自己标明身份：生肉不是拿到就能吃的东西。
+      rawNames.push(name);
+      yield ctx.emit("拿到 " + name + "（" + RAW_TAG + "）", "gain");
+    } else {
+      names.push(name);
+      yield ctx.emit("拿到 " + name, "gain");
+    }
   }
 
-  // 收尾：拿到几件、拿了什么、背包还差多少。
-  const got = names.length;
+  // 收尾：熟食 / 饮料一档、生但能煮一档，分开报数，绝不含糊成「拿到 N 件能吃」。
+  const got = names.length + rawNames.length;
   let detail;
   if (got > 0) {
-    detail = "（" + names.join("、") + "）";
+    const chunks = [];
+    if (names.length > 0) chunks.push("熟食/饮料 " + names.join("、"));
+    if (rawNames.length > 0) chunks.push("生食 " + rawNames.length + " 件（需煮熟）：" + rawNames.join("、"));
+    detail = "（" + chunks.join("；") + "）";
   } else if (boxItems(liveBox(ctx.raw() || {}, key) || target).length === 0) {
     // 选中的是清单还没下放的容器：如实说看不到里面，别把它说成「空的」。
     detail = "（" + label + "的清单还没下放，看不到里面有什么）";
   } else {
-    detail = "（" + label + "里没有能吃能喝的）";
+    detail = "（" + label + "里没有能吃能喝或生但能煮的）";
   }
   const parts = ["拿到 " + got + " 件食物/水" + detail];
+  if (rawNames.length > 0) parts.push("其中生食 " + rawNames.length + " 件（需煮熟）");
   if (skipped.length > 0) parts.push(skipped.length + " 件没搬动：" + skipped.join("、"));
   parts.push("负重 " + carried.toFixed(1) + "/" + maxWeight);
   return ctx.done(parts.join("，"));
