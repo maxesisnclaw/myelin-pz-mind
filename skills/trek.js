@@ -8,28 +8,39 @@
  *    不是「人已经走了」的证明。所以步长必须自己压在 20 格以内，位移必须自己回读。
  * 三、grid_survey 在一个 90×40 格的矩形里试了 8 段、被挡 10 次、两条轴都被墙顶住就收工，
  *    而那里其实是室外开阔地 —— 它被判「走不通」是因为把「一脚没走成」直接当成了「这一侧是墙」。
- *    这里改口径：**一段的实测位移小于这一段格数的一半才算被挡**，
- *    被挡也只是换 45°/90° 再试，连续 6 次推不动才承认前面真有墙。
+ * 四、（本次）两趟都在 (3255,5700) 这类地方收工报「被墙挡住」，
+ *    可同一帧 sectors 显示八个方向里七向 firstWallDist=1 / blockedBy:"solid"，
+ *    而 E / S / W 三向 clearDist=20 完全空旷；手动 nav_head 带 allowHop:true 就能跨矮栅栏走出去。
+ *    也就是说：那不是墙，是**矮栅栏与院墙围出来的一格**。
+ *
+ * ── 这一版定死的四件事 ────────────────────────────────────────
+ * ① **矮栏与窗不算墙**：每一脚 nav_head 都带 allowHop:true、allowWindow:true，
+ *    并关掉 threatGuard / bleedGuard（那两道锁会在手无寸铁、伤口流血时把人钉在原地）；
+ *    赤脚磨伤仍然 run:false，只慢走，绝不跑。
+ * ② **「被挡」只认真挡**：位移不到本段一半，且回读后仍在原地附近（<2 格）= 真挡；
+ *    位移偏少但方向仍朝目标（离目标确实近了）就照常走下一段，**不记障碍**、不换向。
+ * ③ **换向改成「贴墙滑行」**：真挡时先试与目标方位垂直的两侧（各 6~10 格），
+ *    哪边回读有真位移就往那边滑，滑完再重新朝目标走；连续 8 次真挡才如实收工。
+ * ④ **入口信号优先于终点**：每段之后扫 sectors，任一方向出现 doorDist /
+ *    windowDist / indoorOutdoorToggleDist 就立刻改把那一扇门 / 那一格当目标 ——
+ *    这是这一带唯一比「一直朝终点走」更有价值的信号，收尾的 ctx.done 里如实报入口坐标。
  *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
- *   ① 读 state.x / state.y，算出「我 → 目标」的 8 向罗盘方位；
- *   ② nav_head{dir, dist: 本段格数, run: false} —— 赤脚磨伤只慢走，永不跑；
- *      步长 = min(legTiles, 离目标还剩多少)，绝不越过目标；
- *   ③ 回读坐标，量本段真实位移：
- *        位移 ≥ 本段格数的一半  → 这一段算走成了，连续被挡计数清零，
- *                                  这一侧之前的「临时障碍」记录也一并清掉（它是临时的）；
- *        位移 < 一半              → 判「被挡」，把这一侧记成临时障碍，
- *                                  下一段按 偏转 45° → 90° → -45° → -90° 换方向再试；
- *   ④ 连续 6 次被挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
- *   ⑤ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
- *   ⑥ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
+ *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
+ *   ② nav_head{dir, dist: 本段格数, run:false, allowHop:true, allowWindow:true,
+ *      threatGuard:false, bleedGuard:false}；步长 = min(legTiles, 离目标还剩多少)，绝不越过目标；
+ *   ③ 回读坐标量真实位移，按上面 ② 分档；
+ *   ④ 真挡 → 贴墙滑行（上面 ③），再重新朝目标走；
+ *   ⑤ 连续 8 次真挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
+ *   ⑥ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
+ *   ⑦ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
  *
  * ── 三条硬规矩 ────────────────────────────────────────────────
  * 一、**z 只取 state.z 的真实值**，绝不写死 0。人在哪一层就报哪一层；
  *    写死 0 的老账记过两次（人在 z=1 的楼里，导航被带到地面层，整趟跑在另一栋楼上）。
- * 二、**绝对不许死循环**：`while (legs < maxLegs)` 每圈 leg 必加一，
+ * 二、**绝对不许死循环**：`while (legs < maxLegs)` 每圈至少消耗一段（滑行也算段），
  *    段内等待有回合上限（按格数配，再封顶），整趟还有 maxMs 时间预算兜底，
- *    另外连续被挡 6 次就收手。任意两条同时坏掉也停得住。
+ *    另外连续 8 次真挡就收手。任意两条同时坏掉也停得住。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。取「测量值」与「累加值」
  *    的较大者，误差只会让预算更早到，不会让它永远不到。
@@ -44,19 +55,29 @@
 export const SKILL_META = {
   name: "trek",
   description:
-    "Long-haul walk to a far tile, one bearing leg at a time. Each leg is nav_head{dir, dist: legTiles(=20 max), run:false} " +
-    "towards the 8-way compass bearing of the target; the coordinate is read back afterwards and the leg only counts as " +
-    "walked when the real displacement reaches half of the leg length. A blocked leg records that side as a temporary " +
-    "obstacle and the next leg deflects 45°, 90°, -45°, -90°; six blocked legs in a row end the run with an honest " +
-    "'wall in the way' report. Emits remaining tiles every 10 legs, stops and reports inside 4 tiles of the target, " +
-    "gives up the whole run when a zombie is within 2 m while 2-6 m is only mentioned, always takes z from state.z, " +
-    "and is bounded by both maxLegs and a maxMs time budget so it can never loop forever.",
+    "Long-haul walk to a far tile, one bearing leg at a time. Every leg is nav_head{dir, dist: legTiles(=20 max), " +
+    "run:false, allowHop:true, allowWindow:true, threatGuard:false, bleedGuard:false} towards the 8-way compass bearing " +
+    "of the current goal, so low fences and openable windows stop counting as walls while a barefoot limping walker " +
+    "still never runs. The coordinate is read back after each leg: a leg only counts as walked when the real " +
+    "displacement reaches half of the leg length; a leg that moved a little but still got closer to the goal simply " +
+    "continues to the next leg and records no obstacle; a leg that both fell short and left the walker within 2 tiles " +
+    "of where it started is a true block, and a true block first tries the two directions perpendicular to the goal " +
+    "bearing (6-10 tiles each) and slides along whichever one really moves, then re-aims. Eight true blocks in a row " +
+    "end the run with an honest 'wall in the way' report. After every leg the sectors are scanned and any direction " +
+    "with a doorDist / windowDist / indoorOutdoorToggleDist immediately becomes the new goal, because that doorstep is " +
+    "the only real entrance signal out here; the entrance coordinates are reported when the run ends. " +
+    "avoidRepeatDir demotes a direction after two consecutive blocks. Emits remaining tiles every 10 legs, stops and " +
+    "reports inside 4 tiles of the goal, gives up the whole run when a zombie is within 2 m while 2-6 m is only " +
+    "mentioned, always takes z from state.z, and is bounded by both maxLegs and a maxMs time budget so it can never " +
+    "loop forever.",
   params: {
     targetX: "target tile x (required)",
     targetY: "target tile y (required)",
     legTiles: "tiles per leg, always clamped to 1..20 (default 12)",
-    maxLegs: "hard cap on legs for this run (default 120)",
-    maxMs: "hard time budget for this run in milliseconds (default 300000)"
+    maxLegs: "hard cap on legs for this run, slide legs included (default 120)",
+    maxMs: "hard time budget for this run in milliseconds (default 300000)",
+    avoidRepeatDir:
+      "demote a direction after it was blocked twice in a row and stop preferring it (default true)"
   }
 };
 
@@ -87,8 +108,23 @@ const DEFAULT_MAX_MS = 300000;
 const ABORT_DIST = 2;
 const WARN_DIST = 6;
 
-/** 连续这么多次被挡，才如实报告「被墙挡住」。 */
-const BLOCK_LIMIT = 6;
+/** 连续这么多次「真挡」，才如实报告「被墙挡住」。 */
+const BLOCK_LIMIT = 8;
+
+/** 回读到原地不到 2 格 = 这一脚其实没挪窝（真挡的第二个条件）。 */
+const NEAR_ORIGIN = 2;
+/** 位移不足一半、但离目标至少近了这么多格，就算「方向仍对」，照常走下一段。 */
+const PARTIAL_GAIN = 0.5;
+
+/** 贴墙滑行：与目标方位垂直的两侧各滑这么长（格）。 */
+const SLIDE_MIN = 6;
+const SLIDE_MAX = 10;
+/** 滑行侧回读到这么多真位移，才认「这一边是通的」。 */
+const SLIDE_MIN_PROGRESS = 2;
+const SLIDE_MOVE_RATIO = 0.3;
+
+/** 同一方向连续被挡这么多次就降权（avoidRepeatDir）。 */
+const REPEAT_LIMIT = 2;
 
 /** 段内等待的耐心：每格给 8 回合（4Hz → 2 秒一格，够一个跛脚的人走完），再封顶。 */
 const ROUNDS_PER_TILE = 8;
@@ -110,6 +146,16 @@ const FRAME_MS = 250;
 const TURNS_FREE = [0, 1, 2, -1, -2, 3];
 const TURNS_PLUS_BLOCKED = [0, -1, -2, 1, 2, -3];
 const TURNS_BOTH_BLOCKED = [0, 3, -3, 1, -1, 2];
+
+/**
+ * sectors 里的入口信号：门最值钱，其次是室内外过渡那一格（院子门 / 门槛），
+ * 最后才是要翻的可开窗。penalty 把「种类」折算成几格的代价，和距离一起比。
+ */
+const SIGNAL_KINDS = [
+  { key: "door", label: "门", penalty: 0, fields: ["doorDist"] },
+  { key: "toggle", label: "进出屋的门槛", penalty: 1.5, fields: ["indoorOutdoorToggleDist"] },
+  { key: "window", label: "可翻的窗", penalty: 3, fields: ["windowDist", "windowDest"] }
+];
 
 function num(value, fallback) {
   const number = Number(value);
@@ -204,13 +250,144 @@ function makeBudget(ctx, maxMs) {
   };
 }
 
-/** 这一段该朝哪个角度（转几个 45°）：被挡几次就按顺序往后挪一位。 */
-function turnOf(blocks, mem) {
-  let order = TURNS_FREE;
-  if (mem.plusBlocked === true && mem.minusBlocked === true) order = TURNS_BOTH_BLOCKED;
-  else if (mem.plusBlocked === true) order = TURNS_PLUS_BLOCKED;
+/** sectors 的扇区数组：raw.sectors 既可能是数组，也可能是带 .sectors 的盒子。 */
+function sectorList(raw) {
+  const box = (raw || {}).sectors;
+  if (Array.isArray(box)) return box;
+  if (box && Array.isArray(box.sectors)) return box.sectors;
+  return [];
+}
+
+/** 扇形统计的圆心（survey 的原点，可能和脚下这一格差一点）；取不到就用脚下。 */
+function sectorOrigin(raw) {
+  const box = (raw || {}).sectors;
+  const origin = box && box.origin ? box.origin : null;
+  if (origin) {
+    const x = Number(origin.x);
+    const y = Number(origin.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) return { x: x, y: y };
+  }
+  return posOf(raw);
+}
+
+/**
+ * 扫 sectors 找入口：任一方向出现 doorDist / windowDist / indoorOutdoorToggleDist，
+ * 就把那一格算成坐标返回 { kind, label, dir, distance, x, y, score }。
+ * 距离 + 种类代价一起比，最近的那扇门优先。没有信号返回 null。
+ */
+function entranceSignal(raw) {
+  const entries = sectorList(raw);
+  if (entries.length === 0) return null;
+  const origin = sectorOrigin(raw);
+  let best = null;
+
+  for (const entry of entries) {
+    if (!entry) continue;
+    const dir = String(entry.dir === undefined || entry.dir === null ? "" : entry.dir).toUpperCase();
+    if (dir === "") continue;
+    const unit = lib.unitVector(dir);
+
+    for (const kind of SIGNAL_KINDS) {
+      let distance = Infinity;
+      for (const field of kind.fields) {
+        const value = entry[field];
+        if (value === null || value === undefined) continue;
+        const number = Number(value);
+        if (Number.isFinite(number) && number > 0 && number < distance) distance = number;
+      }
+      if (!Number.isFinite(distance)) continue;
+
+      const score = distance + kind.penalty;
+      if (best !== null && score >= best.score) continue;
+      best = {
+        score: score,
+        kind: kind.key,
+        label: kind.label,
+        dir: dir,
+        distance: distance,
+        x: Math.round(origin.x + unit.x * distance),
+        y: Math.round(origin.y + unit.y * distance)
+      };
+    }
+  }
+  return best;
+}
+
+/**
+ * 每一段的 nav_head 参数，全仓只在这里拼一次：
+ * 矮栅栏能跨（allowHop）、可开的窗能翻（allowWindow），
+ * 两道护栏都关掉（它们会在没武器 / 伤口流血时把最该走的一步钉死），
+ * 但赤脚磨伤就是赤脚磨伤 —— run 永远是 false，只慢走。
+ */
+function headParams(dir, dist) {
+  return {
+    dir: dir,
+    dist: dist,
+    run: false,
+    allowHop: true,
+    allowWindow: true,
+    bleedGuard: false,
+    threatGuard: false
+  };
+}
+
+/** 「同一方向连续被挡几次」的账本：普通对象，键是 COMPASS 字母。 */
+function streakOf(streaks, dir) {
+  const value = Number(streaks[dir]);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function bumpStreak(streaks, dir) {
+  if (dir === undefined || dir === null || dir === "") return;
+  streaks[dir] = streakOf(streaks, dir) + 1;
+}
+
+function clearStreak(streaks, dir) {
+  if (dir === undefined || dir === null || dir === "") return;
+  streaks[dir] = 0;
+}
+
+/** 这一类现场该用哪张偏转表。 */
+function turnTable(mem) {
+  if (mem.plusBlocked === true && mem.minusBlocked === true) return TURNS_BOTH_BLOCKED;
+  if (mem.plusBlocked === true) return TURNS_PLUS_BLOCKED;
+  return TURNS_FREE;
+}
+
+/** 偏转候选：从「被挡几次」对应的那一格开始，把整张表绕一圈排成优先顺序。 */
+function turnCandidates(blocks, mem) {
+  const order = turnTable(mem);
   const index = Math.min(Math.max(0, Math.round(num(blocks, 0))), order.length - 1);
-  return order[index];
+  const out = [];
+  for (let step = 0; step < order.length; step += 1) {
+    out.push(order[(index + step) % order.length]);
+  }
+  return out;
+}
+
+/**
+ * 这一段该转几个 45°。
+ * avoidRepeatDir 打开时，先把「同一方向连续被挡 ≥ 2 次」的候选降权（跳过），
+ * 全都降权时才退回去挑被挡次数最少的那个 —— 降权不等于封死。
+ */
+function chooseTurn(base, blocks, mem, streaks, avoidRepeat) {
+  const candidates = turnCandidates(blocks, mem);
+  if (avoidRepeat !== true) return candidates[0];
+
+  for (const turn of candidates) {
+    if (streakOf(streaks, lib.compassTurn(base, turn)) < REPEAT_LIMIT) return turn;
+  }
+
+  let best = candidates[0];
+  let bestStreak = Infinity;
+  for (const turn of candidates) {
+    const streak = streakOf(streaks, lib.compassTurn(base, turn));
+    if (streak < bestStreak) {
+      bestStreak = streak;
+      best = turn;
+    }
+  }
+  return best;
 }
 
 /** 僵尸分档：2 米内整趟作废；2~6 米只提醒一次，不抢身体。返回新的「已提醒」状态。 */
@@ -265,6 +442,58 @@ function* settleLeg(ctx, before, want, budget) {
   return { moved: moved, rounds: rounds, aborted: aborted };
 }
 
+/**
+ * 贴墙滑行：与目标方位垂直的两侧各试一次，谁回读到真位移就往那边滑。
+ * 先试「没被记成障碍」的那一侧；avoidRepeatDir 打开时，连续被挡过的方向排到后面。
+ * 每一侧都是一次完整的 nav_head + 回读（所以段数要算进去，绝不白跑无限多段）。
+ * 返回 { moved, attempts, dir, readError, aborted }。
+ */
+function* slideAlong(ctx, base, span, budget, mem, streaks, avoidRepeat) {
+  const plus = lib.compassTurn(base, 2);
+  const minus = lib.compassTurn(base, -2);
+  const sides = [];
+
+  // 一侧已经记成障碍，就先试另一侧。
+  if (mem.plusBlocked === true && mem.minusBlocked !== true) sides.push(minus, plus);
+  else if (mem.minusBlocked === true && mem.plusBlocked !== true) sides.push(plus, minus);
+  else sides.push(plus, minus);
+
+  if (avoidRepeat === true && sides.length > 1 &&
+      streakOf(streaks, sides[1]) < streakOf(streaks, sides[0])) {
+    sides.reverse();
+  }
+
+  const need = Math.max(SLIDE_MIN_PROGRESS, span * SLIDE_MOVE_RATIO);
+  let moved = 0;
+  let attempts = 0;
+  let used = "";
+  let readError = "";
+
+  for (const dir of sides) {
+    if (budget.exceeded()) break;
+
+    const before = posOf(ctx.raw() || {});
+    const resp = yield ctx.call("nav_head", headParams(dir, span));
+    const settled = yield* settleLeg(ctx, before, span, budget);
+    attempts += 1;
+
+    if (settled.aborted) {
+      return { moved: moved, attempts: attempts, dir: used, readError: readError, aborted: true };
+    }
+
+    if (settled.moved >= need) {
+      moved += settled.moved;
+      used = dir;
+      break;
+    }
+
+    bumpStreak(streaks, dir);
+    if (resp && resp.error) readError = String(resp.error);
+  }
+
+  return { moved: moved, attempts: attempts, dir: used, readError: readError, aborted: false };
+}
+
 export function* run(params, ctx) {
   const options = params || {};
   // 目标坐标：优先 targetX/targetY，也认 x/y 的老写法。
@@ -274,18 +503,20 @@ export function* run(params, ctx) {
     return ctx.done("没给目标坐标（targetX / targetY），原地不动");
   }
 
-  const goal = { x: targetX, y: targetY };
+  const originalGoal = { x: targetX, y: targetY };
   const goalText = "(" + Math.round(targetX) + "," + Math.round(targetY) + ")";
   const legTiles = clampInt(options.legTiles, DEFAULT_LEG_TILES, 1, LEG_TILE_CAP);
   const maxLegs = clampInt(options.maxLegs, DEFAULT_MAX_LEGS, 1, 4000);
   const maxMs = positiveOr(options.maxMs, DEFAULT_MAX_MS);
+  const avoidRepeat = options.avoidRepeatDir !== false;
+  const slideSpan = Math.min(SLIDE_MAX, Math.max(SLIDE_MIN, legTiles));
 
   const first = ctx.raw() || {};
   if (((first.state || {}).playerDead) === true) return ctx.done("人已经死了，走不动");
 
   const startPos = posOf(first);
   const startFloor = floorOf(first, 0);
-  const startRemaining = lib.distanceBetween(startPos, goal);
+  const startRemaining = lib.distanceBetween(startPos, originalGoal);
   const startText = "(" + Math.round(startPos.x) + "," + Math.round(startPos.y) + ")";
 
   if (startRemaining <= ARRIVE_RADIUS) {
@@ -304,19 +535,26 @@ export function* run(params, ctx) {
 
   yield ctx.emit(
     "走长途：从 " + startText + " 去 " + goalText + "，还有 " + Math.round(startRemaining) +
-      " 格，一段 " + legTiles + " 格慢慢走（第 " + startFloor + " 层）",
+      " 格，一段 " + legTiles + " 格慢慢走（第 " + startFloor + " 层，矮栏和窗都敢过）",
     "act"
   );
 
-  // 连续被挡计数、累计位移、段数；mem 记「哪一侧是临时障碍」。
+  // 当前目标：默认是终点，看到门窗就换成那一格。
+  let goal = { x: originalGoal.x, y: originalGoal.y };
+  let goalNowText = goalText;
+  let entrance = null;
+  let entranceActive = false;
+
+  // 连续真挡计数、累计位移、段数；mem 记「哪一侧是临时障碍」，streaks 记「哪个方向连着被挡几次」。
   let legs = 0;
   let walked = 0;
   let blocks = 0;
   let lastError = "";
   let stopBy = "legs";
   const mem = { plusBlocked: false, minusBlocked: false };
+  const streaks = {};
 
-  // 双保险之一：段数上限。每圈 legs 必加一，循环一定收敛。
+  // 双保险之一：段数上限。每圈至少消耗一段（滑行也算），循环一定收敛。
   while (legs < maxLegs) {
     // 双保险之二：时间预算。
     if (budget.exceeded()) {
@@ -328,13 +566,13 @@ export function* run(params, ctx) {
     const here = posOf(raw);
     const remaining = lib.distanceBetween(here, goal);
 
-    // ⑤ 到达判定：真实距离 ≤ 4 格。
+    // 到达判定：真实距离 ≤ 4 格。到了入口也在这里收手。
     if (remaining <= ARRIVE_RADIUS) {
-      stopBy = "arrived";
+      stopBy = entranceActive ? "entrance" : "arrived";
       break;
     }
 
-    // ⑤ 僵尸 2 米内放弃整趟；2~6 米只提醒不停。
+    // 僵尸 2 米内放弃整趟；2~6 米只提醒不停。
     const near = nearestZombie(raw);
     if (near < ABORT_DIST) {
       stopBy = "zombie";
@@ -342,14 +580,32 @@ export function* run(params, ctx) {
     }
     warned = yield* warnGate(ctx, near, warned);
 
+    // ④ 入口信号优先于终点：sectors 里出现门 / 窗 / 室内外门槛，就改去那一格。
+    if (!entranceActive) {
+      const signal = entranceSignal(raw);
+      if (signal !== null) {
+        entrance = signal;
+        entranceActive = true;
+        goal = { x: signal.x, y: signal.y };
+        goalNowText = "(" + signal.x + "," + signal.y + ")";
+        yield ctx.emit(
+          "发现" + signal.label + "：在 " + goalNowText + "（" + dirText(signal.dir) + "边 " +
+            Math.round(signal.distance) + " 格），先不去终点，改去这道门",
+          "gain"
+        );
+        continue;
+      }
+    }
+
     // ①② 算方位、发这一段：只给方位不给落点，位移自己量。
-    const turn = turnOf(blocks, mem);
     const base = lib.bearingBetween(here, goal);
+    const turn = chooseTurn(base, blocks, mem, streaks, avoidRepeat);
     const dir = lib.compassTurn(base, turn);
     const span = Math.max(1, Math.min(legTiles, Math.ceil(remaining)));
     const before = { x: here.x, y: here.y };
+    const half = Math.max(0.5, span * 0.5);
 
-    const resp = yield ctx.call("nav_head", { dir: dir, dist: span, run: false });
+    const resp = yield ctx.call("nav_head", headParams(dir, span));
     const settled = yield* settleLeg(ctx, before, span, budget);
 
     legs += 1;
@@ -360,12 +616,18 @@ export function* run(params, ctx) {
       break;
     }
 
-    // ③ 本段实际位移够一半：这一段走成了。
-    if (settled.moved >= span * 0.5) {
+    const moved = settled.moved;
+    const after = posOf(ctx.raw() || {});
+    const gain = remaining - lib.distanceBetween(after, goal);
+    const parked = moved < NEAR_ORIGIN;
+
+    // ③ 本段位移够一半：这一段走成了。
+    if (moved >= half) {
       blocks = 0;
       // 临时障碍是「临时」的：走开了就忘掉，别记恨一整趟。
       mem.plusBlocked = false;
       mem.minusBlocked = false;
+      clearStreak(streaks, dir);
       if (legs % 10 === 0) {
         const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
         yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
@@ -373,66 +635,105 @@ export function* run(params, ctx) {
       continue;
     }
 
-    // ③ 被挡：记这一侧为临时障碍，下一段按 45° → 90° → -45° → -90° 换方向再试。
+    // ③ 位移偏少、但方向仍对（离目标确实近了）：照常走下一段，不记障碍。
+    if (!parked && gain > PARTIAL_GAIN) {
+      clearStreak(streaks, dir);
+      if (legs % 10 === 0) {
+        const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
+        yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
+      }
+      continue;
+    }
+
+    // ③ 真挡（位移不足一半且仍在原地 2 格内），或者明明挪了几格却离目标更远：记障碍。
     blocks += 1;
+    bumpStreak(streaks, dir);
     if (turn > 0) mem.plusBlocked = true;
     else if (turn < 0) mem.minusBlocked = true;
     lastError = resp && resp.error ? String(resp.error) : "";
-
-    if (legs % 10 === 0) {
-      const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
-      yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
-    }
 
     if (blocks >= BLOCK_LIMIT) {
       stopBy = "wall";
       break;
     }
 
-    const nextDir = lib.compassTurn(base, turnOf(blocks, mem));
+    // ③ 贴墙滑行：先往垂直的两侧各走一段，哪边有真位移就往那边滑。
     yield ctx.emit(
-      "往" + dirText(dir) + "这一脚被挡（连续第 " + blocks + " 次），改朝" + dirText(nextDir) + "再试",
+      "往" + dirText(dir) + "这一脚被挡（连续第 " + blocks + " 次），贴着墙横着滑一段",
       "warn"
     );
+    const slide = yield* slideAlong(ctx, base, slideSpan, budget, mem, streaks, avoidRepeat);
+    legs += slide.attempts;
+    walked += slide.moved;
+
+    if (slide.aborted) {
+      stopBy = "zombie";
+      break;
+    }
+    if (slide.dir !== "") {
+      mem.plusBlocked = false;
+      mem.minusBlocked = false;
+      clearStreak(streaks, slide.dir);
+      yield ctx.emit("往" + dirText(slide.dir) + "滑开了 " + lib.roundNumber(slide.moved, 0) +
+        " 格，重新朝目标走", "act");
+    } else {
+      if (slide.readError !== "") lastError = slide.readError;
+      yield ctx.emit("两侧都滑不动，下一段换个方向再试", "warn");
+    }
   }
 
   // ── 收尾：一律以回读到的真实坐标说话 ───────────────────────────
   const endRaw = ctx.raw() || {};
   const endPos = posOf(endRaw);
   const endText = "(" + Math.round(endPos.x) + "," + Math.round(endPos.y) + ")";
-  const left = lib.distanceBetween(endPos, goal);
+  const left = lib.distanceBetween(endPos, originalGoal);
+  const leftCurrent = lib.distanceBetween(endPos, goal);
   const legsText = legs + " 段";
   const walkedText = lib.roundNumber(walked, 0) + " 格";
+
+  // ④ 到了入口：如实把入口坐标交出去，这是这趟最值钱的产出。
+  if (entrance !== null && leftCurrent <= ARRIVE_RADIUS) {
+    return ctx.done(
+      "找到入口：" + entrance.label + "在 (" + entrance.x + "," + entrance.y + ")，已经走到跟前；" +
+        "全程走了 " + walkedText + "、" + legsText
+    );
+  }
 
   if (left <= ARRIVE_RADIUS) {
     return ctx.done("到了 " + endText + "，全程走了 " + walkedText + "、" + legsText);
   }
 
+  const entranceNote = entrance !== null
+    ? "；路上看见" + entrance.label + "在 (" + entrance.x + "," + entrance.y + ")，离那儿还差 " +
+      Math.round(leftCurrent) + " 格"
+    : "";
+
   if (stopBy === "zombie") {
     const nearNow = nearestZombie(endRaw);
     return ctx.done(
-      "僵尸贴到 " + metres(nearNow) + " 米，这趟放弃；在 " + endText + "，目标 " + goalText +
-        "，还差 " + Math.round(left) + " 格（已走 " + walkedText + "、" + legsText + "）"
+      "僵尸贴到 " + metres(nearNow) + " 米，这趟放弃；在 " + endText + "，目标 " + goalNowText +
+        "，还差 " + Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
+        entranceNote
     );
   }
 
   if (stopBy === "wall") {
     const note = lastError !== "" ? "；最后一次驳回：" + lastError : "";
     return ctx.done(
-      "被墙挡住：在 " + endText + "，目标 " + goalText + "，还差 " + Math.round(left) + " 格" +
-        note
+      "被墙挡住：在 " + endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) +
+        " 格（连续 " + blocks + " 次真挡）" + note + entranceNote
     );
   }
 
   if (stopBy === "time") {
     return ctx.done(
-      "时间预算用完，先停：在 " + endText + "，目标 " + goalText + "，还差 " + Math.round(left) +
-        " 格（已走 " + walkedText + "、" + legsText + "）"
+      "时间预算用完，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
+        Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" + entranceNote
     );
   }
 
   return ctx.done(
-    "段数到顶，还没到：在 " + endText + "，目标 " + goalText + "，还差 " + Math.round(left) +
-      " 格（已走 " + walkedText + "、" + legsText + "）"
+    "段数到顶，还没到：在 " + endText + "，目标 " + goalNowText + "，还差 " +
+      Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" + entranceNote
   );
 }
