@@ -55,6 +55,10 @@
  * 第二档永远排在第一档后面：每轮都先在第一档里找，第一档挑不出东西才轮到第二档，
  * 所以一箱生肉绝不会挤掉一盒牛奶。
  *
+ * 顺带把默认件数上限从 6 提到 8：现场那台冰箱正好 7 件（5 件熟食 + 2 件生肉），
+ * 上限 6 会把排在最后一名的 612 卡肉饼直接截掉 —— 正是这次要救的东西。
+ * 真正的安全线是负重，由 fits() 的硬线把关，条数上限只是防着箱子太大一趟搬空。
+ *
  * **「生肉不算能吃」这条全局口径一个字都没改**：isEdibleFood 对生肉继续判 false，
  * 本文件也不自己复述任何安全性判断 —— 两档全部来自 lib/value 的同一个出口，
  * 生肉只是被允许「背回来」，不是被允许「直接吃」。
@@ -91,22 +95,25 @@ export const SKILL_META = {
     "(list not sent down yet, e.g. an unopened fridge) is still kept as a candidate, but ranked after " +
     "every confirmed-good one. If no container qualifies at all, nothing is issued and the run reports " +
     "every container's name and item count, so a shelf full of magazines is visibly 'books and junk', " +
-    "not 'empty'. At most 6 items, and it stops when the hard carry limit is reached. Nothing else is " +
-    "touched: no changing clothes, no ripping, no fighting, no doors, no windows — only nav_approach and " +
-    "transfer_item are ever issued. Every pick-up emits '拿到 X', and the run ends with " +
+    "not 'empty'. At most 8 items (by default), and it stops when the hard carry limit is reached. " +
+    "Nothing else is touched: no changing clothes, no ripping, no fighting, no doors, no windows — only " +
+    "nav_approach and transfer_item are ever issued. Every pick-up emits '拿到 X', and the run ends with " +
     "'拿到 N 件食物/水' plus a separate count of raw-but-cookable items. If nav_approach or " +
     "transfer_item comes back with a rejected intent (intent_lost, 'intent rejected', armed, or " +
     "control.armed = false / paused = true) it stops at once saying the bridge is not driving the body — " +
     "no retry, no other container, and the box is never recorded as empty.",
   params: {
-    maxTakes: "hard cap on how many items are moved in one run (default 6)"
+    maxTakes: "hard cap on how many items are moved in one run (default 8)"
   }
 };
 
 /** 已经贴着箱子了就不过去（和 scavenge_run 用同一个伸手距离）。 */
 const REACH = 1.6;
-/** 默认最多搬几件。 */
-const DEFAULT_MAX_TAKES = 6;
+/**
+ * 默认最多搬几件。8 而不是 6：现场冰箱正好 7 件（5 熟食 + 2 生肉），
+ * 上限 6 会把排在最后的 612 卡肉饼截掉。负重才是真安全线，由 fits() 把关。
+ */
+const DEFAULT_MAX_TAKES = 8;
 /** 等搬运落地最多几回合（只打浮字，不碰身体）。 */
 const CONFIRM_ROUNDS = 6;
 
