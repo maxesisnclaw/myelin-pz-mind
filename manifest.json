@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 10 代现场证据：背包里 Base.Socks_Long（长袜，category Clothing，clothing.bodyLocation=base:socks，无 rippable 字段）的右键菜单只有 制作/检查/穿上/扔掉，没有「撕开衣服」，撕不成布。但 clothLikeItem 的名字兜底正则里含 …"
+      "summary": "现场实测：Base.Socks_Long（长袜，category Clothing，clothing.bodyLocation=base:socks，无 rippable 字段）的右键菜单只有 制作/检查/穿上/扔掉，没有「撕开衣服」，它撕不成布。但 clothLikeItem 的名字兜底把 sock 当布制品，cl…"
     },
     "lib/travel.js": {
       "version": 1,
