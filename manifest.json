@@ -32,9 +32,9 @@
       "summary": "事故：脚伤感染、健康掉到 54 时，包扎动作被 idle 反射反复下发的 door_toggle 顶掉，recentActions 里全是 ISOpenCloseDoor cancelled，bandaged 一直是 false。根因是反射只看 control.intent、不看身体手上有没有活，且对同一扇门反复下发…"
     },
     "skills/loot_matching.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "上一版把桥的 accepted 当作搬运完成，被取消的搬运也计入负重，导致它报 9.8 公斤而实际只有 5.9 公斤并提前停止；改为每次搬运后核对背包与真实负重。"
+      "summary": "现场证据：手动搬止痛药/创可贴都 accepted 且确实到手，技能跑同一批容器却 taken=0。原因是 ISInventoryTransferAction 异步落地，原实现搬完立刻回读一次背包，carriedItem 必然 false，连续 3 次 miss 就 break 并误报「没有找到匹配的东西」。同时「负…"
     },
     "skills/treat_wounds.js": {
       "version": 2,
