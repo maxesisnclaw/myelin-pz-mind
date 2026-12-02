@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "感知层的 DRESSING_HINT 与 lib 口径对齐（补 dishcloth / dishtowel / washcloth / 抹布 / 洗碗布 / 擦碗布 / 破布），用光的 drainable.usesLeft<=0 不算敷料；摘要里「有敷料」带上件数，并新增「感染未包 N 处(...)」，让不流血但感染…"
+      "summary": "现场实测：armed=false、paused=true、frame=0 时 summaryText 与正常态完全一样，但所有 syscall 都回 intent_lost。读 control.armed/paused/frame/faulted/faultText，在两个状态异常时于摘要结尾追加明确提示，并把 pa…"
     },
     "reflex/guard.js": {
       "version": 32,

@@ -499,6 +499,47 @@ function readSupply(items, boxes) {
   return { dressing: dressing, cloth: cloth, clothSource: clothSourceOf(items, boxes) };
 }
 
+/**
+ * 桥自己的控制状态 —— 第 33 代的「哑巴身体」。
+ *
+ * 现场实测：连续两次 nav_approach 和一次 nav_head 全部回 intent_lost，
+ * 同一时刻 control.armed=false、paused=true、frame=0、intent=null、events 只有一条 installed，
+ * state.gameTime 与 actionSeq 都没推进 —— 也就是说身体完全没在被驱动。
+ * 可摘要跟正常时一模一样，观众看不出「这人根本发不出动作」。
+ *
+ * 这里只读 control 上已经存在的标量，不遍历任何数组；
+ * armed / intent / lastRelease 三个字段保持原语义（下游还在读），新增的 paused / frame /
+ * faulted / faultText 只做加法。
+ */
+function readControl(control) {
+  const raw = control || {};
+  const frameValue = Number(raw.frame);
+  return {
+    armed: raw.armed === true,
+    intent: raw.intent ? `${raw.intent.kind}:${raw.intent.stance}` : null,
+    lastRelease: raw.lastRelease ? raw.lastRelease.reason : null,
+    paused: raw.paused === true,
+    frame: Number.isFinite(frameValue) ? lib.roundNumber(frameValue, 0) : 0,
+    faulted: raw.faulted === true,
+    faultText: textOf(raw.faultText)
+  };
+}
+
+/**
+ * 桥没接管的时候，摘要结尾必须写出来：否则 summaryText 报的是一份「正常」的身体，
+ * 而每条 syscall 都在回 intent_lost。armed 且未暂停且没故障时才闭嘴（正常态零开销）。
+ */
+function controlText(bridge) {
+  if (!bridge) return "";
+  if (bridge.armed && bridge.paused !== true && bridge.faulted !== true) return "";
+  const reasons = [];
+  if (bridge.armed !== true) reasons.push("桥未接管");
+  if (bridge.paused === true) reasons.push("暂停");
+  if (bridge.faulted === true) reasons.push(bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
+  const head = reasons.length === 0 ? "桥未接管" : reasons.join(",");
+  return ` ⚠${head}(frame ${bridge.frame}) 动作发不出`;
+}
+
 /** 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。 */
 function routeText(sectors) {
   if (sectors.length === 0) return "";
@@ -598,6 +639,7 @@ export function project(raw) {
   const wounds = readWounds(state);
   const unbandaged = wounds.filter((wound) => wound.bleeding && !wound.bandaged);
   const threats = readThreats(state, control);
+  const bridge = readControl(control);
   const helicopter = state.helicopter || {};
   const items = lib.asList((root.inventory || {}).items);
   const barefoot = barefootOf(state);
@@ -666,11 +708,9 @@ export function project(raw) {
     },
     containers: openings.containers,
     helicopter: { active: helicopter.active === true },
-    control: {
-      armed: control.armed === true,
-      intent: control.intent ? `${control.intent.kind}:${control.intent.stance}` : null,
-      lastRelease: control.lastRelease ? control.lastRelease.reason : null
-    },
+    // armed / intent / lastRelease 原样保留；paused / frame / faulted / faultText 只做加法，
+    // 这样「桥掉了」这件事在信号里也查得到，不必再去下钻原始快照。
+    control: bridge,
     // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
     landmarks: readLandmarks(root),
     sectors: readSectors(root),
@@ -695,6 +735,9 @@ export function project(raw) {
     .filter((piece) => piece !== "")
     .join(" ");
   const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${infected}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
-  const summaryText = extras === "" ? base : `${base} ${extras}`;
+  const world = extras === "" ? base : `${base} ${extras}`;
+  // 桥没接管时，这句话必须落在最末尾：否则观众读到的是一份「正常」的身体，
+  // 而每条 syscall 都在回 intent_lost。
+  const summaryText = `${world}${controlText(bridge)}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }
