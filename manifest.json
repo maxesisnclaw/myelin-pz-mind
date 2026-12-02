@@ -77,9 +77,9 @@
       "summary": "左脚抓伤已感染、疼痛近 5，而 treat_wounds 只能报「没有可用绷带」；需要一条专门的补给链路：先在包里找敷料，再去附近容器（含可撕衣物）找，拿到后包扎并回读确认，找不到就兜一圈再回来，避免把感染伤口晾着。"
     },
     "skills/make_bandage.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "现场实测长袜 Base.Socks_Long 撕不成布（右键菜单没有「撕开衣服」）。本技能改为：布源只认 lib.dressing.isRippableCloth；背包有真布料就直接撕，没有就 nav_approach 走到 12 格内真有布的容器旁、transfer_item 后回读确认落地、再用 rippable…"
+      "summary": "软仓的 lib 是扁平命名空间，导出直接挂在 lib 上（lib.isRippableCloth / lib.isDressingItem / lib.waitUntil），不存在 lib.dressing / lib.wait 这类按文件分组的子对象。旧代码 shared() 取 lib.dressing 恒为 u…"
     },
     "skills/swap_bandage.js": {
       "version": 2,

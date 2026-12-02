@@ -8,7 +8,7 @@
  *
  * 一、私有判据把真布判成了垃圾。旧 isRippable 要求 item.clothing 且 rippable，
  *     于是 Base.DishCloth 抹布（两个字段都没有）直接消失。
- *     → 判据全仓只有一份，就在 lib.dressing：一律走 isRippableCloth / isDressingItem。
+ *     → 判据全仓只有一份（扁平导出的 lib.isRippableCloth / isDressingItem）。
  *       本文件里不再写任何一条「看着像布」的正则，也不再自己数敷料。
  *
  * 二、「僵尸 < 4 米就 break」是那条致命条。现场僵尸长期贴在 2 米，
@@ -28,14 +28,14 @@
  * → 每次搬运后回读确认（约 8 个回合），没落地就再催一次**同一笔**；
  *   确认不在包里才算失败，并且如实说「没拿进包」。
  *
- * ── 第 18 代（本次改的）：手上有「以为是布其实撕不动」的东西时，先别动剪刀 ──
+ * ── 第 18 代：手上有「以为是布其实撕不动」的东西时，先别动剪刀 ──
  * 现场实测：Base.Socks_Long（长袜，category Clothing，clothing.bodyLocation=base:socks，
  *          没有任何 rippable 字段）的右键菜单只有 制作 / 检查 / 穿上 / 扔掉，
  *          根本没有「撕开衣服」—— 它撕不成布。
  *          可旧的名字兜底把 sock 当布制品，护栏于是以为身边有布、反复派本技能空转；
  *          人一路流血被追杀，伤口始终敞着。
  * 两件事一起落到本技能里：
- *   一、只认 lib.dressing 的判据（袜子、鞋、手套、帽、夹克、雨衣、皮革都已在那边挡掉），
+ *   一、只认 lib 上的那份判据（袜子、鞋、手套、帽、夹克、雨衣、皮革都已在那边挡掉），
  *       本文件不新增任何「像布」的正则，也不自己数布源；
  *   二、**动剪刀之前必须回读确认**：撕之前重新读一遍快照，确认背包里真的有
  *       可撕衣物（按 id，id 变了就按全名 + 同一判据重新认一遍），
@@ -43,6 +43,22 @@
  *       —— 对着一件撕不动的东西点菜单，等于把流血的每一秒都花在空转上。
  *   三、僵尸只有贴到 1.2 米内才放弃撕布；1.2~5 米照常走过去、照常撕、照常包。
  *       被追杀不是罢工的理由 —— 之前就是「有威胁就停手」把人顶到了今天。
+ *
+ * ── 第 19 代（本次改的）：判据挂错了地方，手里的真布被判成「零布源」──
+ * 现场证据：背包里 Base.DressKnees_Straps 与 Base.Vest_DefaultTEXTURE_TINT 都写着
+ *           rippable = "RipClothing"，右键菜单 path [2] 就是「撕开衣服」
+ *           （fn = ISInventoryPaneContextMenu.OnNewCraft），
+ *           可本技能每次都立刻回「包里弄不到布，快照里也没有任何容器放着布或能撕的衣服」。
+ * 病因：软仓的 lib 是**扁平命名空间** —— 判据直接挂成 lib.isRippableCloth /
+ *       lib.isDressingItem / lib.clothSourceCount，根本不存在 lib.dressing 这种
+ *       按文件分组的子对象。旧代码写 lib.dressing.isRippableCloth，
+ *       于是 shared() 恒为 {}、isRippable 恒为 false —— 手上有布也判成零布源，
+ *       自救链在最后一米处断掉（lib/menu.js 顶部早就记过这条教训）。
+ * → 一、改成扁平取用：lib.isRippableCloth / lib.clothLikeItem / lib.isDressingItem /
+ *      lib.waitUntil 直接调，并且**每一个都带 typeof 保护**；
+ *   二、函数不在时退回引擎字段判据（rippable === true / "RipClothing"、
+ *      medical.canBandage === true），**绝不因为判据没注册就宣布「没有布」**；
+ *   三、lib 上没有 as_list 这类别名，列表一律走本地 listOf 兜底（Array.isArray 优先）。
  *
  * 收尾必须诚实：包里还是弄不到布，就明确说出
  * 「我离最近的布还有多少格、仓库里还有没有布」。
@@ -77,36 +93,49 @@ const DEFAULT_MAX_TAKES = 3;
 const DEFAULT_TRIES = 4;
 const DEFAULT_CONFIRM_ROUNDS = 8;
 
-/* ── 唯一的判据都在 lib.dressing，这里只做取用，不重写 ─────────── */
+/* ── 判据都在 lib 顶层（扁平命名空间），这里只做取用，不重写 ──────
+ * 每个取用点都带 typeof 保护：注册不到位时退回引擎字段判据，
+ * 绝不因为「lib 上没有这个函数」就把手里的真布判成零（第 19 代）。
+ * ─────────────────────────────────────────────────────────── */
 
-/** lib.dressing 的引用；注册还没到位时返回空对象（判据取不到就宁可不撕）。 */
-function shared() {
-  return lib.dressing || {};
+/** 列表兜底：lib.asList 是扁平导出，取不到就本地 Array.isArray。 */
+function listOf(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof lib.asList === "function") return lib.asList(value);
+  return [];
 }
 
-/** 这件东西能不能撕成布条（唯一口径：lib.dressing.isRippableCloth）。 */
+/**
+ * 这件东西能不能撕成布条（唯一口径：lib.isRippableCloth）。
+ * 顺序：权威判据 → clothLikeItem 兜底 → 只认引擎字段（rippable）。
+ * 「只认引擎字段」时绝不按名字猜：长袜那种「像布其实撕不动」的教训就在这一档。
+ */
 function isRippable(item) {
-  const box = shared();
-  if (typeof box.isRippableCloth !== "function") return false;
-  return box.isRippableCloth(item) === true;
+  if (!item) return false;
+  if (typeof lib.isRippableCloth === "function") return lib.isRippableCloth(item) === true;
+  if (typeof lib.clothLikeItem === "function") return lib.clothLikeItem(item) === true;
+  if (item.rippable === true) return true;
+  return String(item.rippable || "") === "RipClothing";
 }
 
-/** 这件东西能不能直接当敷料用（绷带 / 创可贴 / 纱布 / 碎布条）。 */
+/**
+ * 这件东西能不能直接当敷料用（绷带 / 创可贴 / 纱布 / 碎布条）。
+ * lib.isDressingItem 不在时只认引擎字段 medical.canBandage —— 不按名字猜。
+ */
 function isDressing(item) {
-  const box = shared();
-  if (typeof box.isDressingItem === "function") return box.isDressingItem(item) === true;
-  // lib 还没注册时只认引擎字段，绝不按名字猜。
-  return Boolean(item && item.medical && item.medical.canBandage === true);
+  if (!item) return false;
+  if (typeof lib.isDressingItem === "function") return lib.isDressingItem(item) === true;
+  return Boolean(item.medical && item.medical.canBandage === true);
 }
 
 /* ── 背包 / 容器 / 僵尸：只读，不改身体 ─────────────────────────── */
 
 function carriedList(raw) {
-  return lib.asList(((raw || {}).inventory || {}).items);
+  return listOf(((raw || {}).inventory || {}).items);
 }
 
 function boxList(raw) {
-  return lib.asList(((raw || {}).containers || {}).containers);
+  return listOf(((raw || {}).containers || {}).containers);
 }
 
 /** 包里有没有能直接包的敷料。 */
@@ -117,11 +146,19 @@ function hasDressing(raw) {
   return false;
 }
 
+/** 包里有没有能撕的布（敷料之外的第二条路）。 */
+function carriedCloth(raw) {
+  for (const item of carriedList(raw)) {
+    if (isRippable(item)) return true;
+  }
+  return false;
+}
+
 /** 最近的僵尸（米）；一只都没有是 Infinity。 */
 function nearestZombie(raw) {
   const state = (raw || {}).state || {};
   let nearest = Infinity;
-  for (const zombie of lib.asList(state.nearestZombies)) {
+  for (const zombie of listOf(state.nearestZombies)) {
     const distance = Number(zombie && zombie.distance);
     if (Number.isFinite(distance) && distance < nearest) nearest = distance;
   }
@@ -137,7 +174,7 @@ function bittenNow(raw) {
 function openWounds(raw) {
   const state = (raw || {}).state || {};
   let count = 0;
-  for (const wound of lib.asList(state.injuries)) {
+  for (const wound of listOf(state.injuries)) {
     if (!wound) continue;
     const time = Number(wound.bleedingTime);
     const bad =
@@ -158,7 +195,7 @@ function openWounds(raw) {
 function woundSummary(raw) {
   const state = (raw || {}).state || {};
   const bits = [];
-  for (const wound of lib.asList(state.injuries)) {
+  for (const wound of listOf(state.injuries)) {
     if (!wound || wound.bandaged === true) continue;
     const tags = [];
     if (wound.bleeding) tags.push("流血");
@@ -220,9 +257,11 @@ function landedInPack(raw, plan) {
 }
 
 /**
- * 回读确认（第 18 代）：背包里那件「能撕的布」此刻到底在不在。
+ * 回读确认（第 18 / 19 代）：背包里那件「能撕的布」此刻到底在不在。
  * 按 id 找；id 变了（引擎换了一堆实例）就按全名找，并且**必须重新过一遍同一判据** ——
  * 长袜那种「名字像布其实撕不动」的东西，就在这里被挡在剪刀之前。
+ * 判据本身是扁平导出的 lib.isRippableCloth，所以 rippable="RipClothing" 的衣物
+ * （DressKnees_Straps / Vest 这类）现在能真正被认出来（第 19 代）。
  * 找到就返回背包里的那一条（用它的新 id 去点菜单），找不到返回 null。
  */
 function rippableInPack(raw, plan) {
@@ -243,12 +282,12 @@ function rippableInPack(raw, plan) {
 
 /**
  * 静默推进若干回合，直到 condition() 为真。
- * 只打浮字、不碰身体（见 lib/wait 的教训：移动意图会把正在落地的动作顶掉）。
+ * 只打浮字、不碰身体：lib 上的等待原语是扁平导出的 lib.waitUntil，
+ * 根本不存在 lib.wait 这种子对象（第 19 代），取不到就本地做同一件事。
  */
 function* settle(ctx, rounds, condition) {
-  const waiter = lib.wait;
-  if (waiter && typeof waiter.waitUntil === "function") {
-    return yield* waiter.waitUntil(ctx, condition, rounds);
+  if (typeof lib.waitUntil === "function") {
+    return yield* lib.waitUntil(ctx, condition, rounds);
   }
   for (let index = 0; index < rounds; index += 1) {
     if (condition()) return true;
@@ -280,7 +319,7 @@ function containerPool(raw, radius) {
     if (!box) continue;
     const distance = Number(box.distance);
     if (Number.isFinite(distance) && distance > radius) continue;
-    for (const item of lib.asList(box.items)) {
+    for (const item of listOf(box.items)) {
       const dressing = isDressing(item);
       const cloth = dressing === false && isRippable(item);
       if (!dressing && !cloth) continue;
@@ -301,7 +340,8 @@ function containerPool(raw, radius) {
 
 /**
  * 现场布源全貌（**不限半径**，这样收尾才能说出「离最近的布还有多少格」）。
- * 有没有布一律问 lib.dressing 的两个判据，不在这里重新认布料。
+ * 有没有布一律问 lib 上的两个判据，不在这里重新认布料。
+ * 另外先问一遍扁平导出的 lib.clothSourceCount：它数出来有布，就绝不许说「一件都没有」。
  */
 function clothOutlook(raw, radius) {
   let nearest = Infinity;
@@ -311,7 +351,7 @@ function clothOutlook(raw, radius) {
   for (const box of boxList(raw)) {
     if (!box) continue;
     let hits = 0;
-    for (const item of lib.asList(box.items)) {
+    for (const item of listOf(box.items)) {
       if (isDressing(item) || isRippable(item)) hits += 1;
     }
     if (hits === 0) continue;
@@ -320,6 +360,11 @@ function clothOutlook(raw, radius) {
     const distance = Number(box.distance);
     if (Number.isFinite(distance) && distance < nearest) nearest = distance;
     if (!Number.isFinite(distance) || distance <= radius) within += 1;
+  }
+  if (items === 0 && !carriedCloth(raw) && typeof lib.clothSourceCount === "function") {
+    // 兜底口径：权威清点说现场还有布，就不许把话说死。
+    const value = Number(lib.clothSourceCount(raw, { radius: radius }));
+    if (Number.isFinite(value) && value > 0) items = Math.round(value);
   }
   return { nearest: nearest, items: items, boxes: boxes, within: within };
 }
@@ -427,7 +472,7 @@ export function* run(params, ctx) {
   let used = 0;
 
   // 1) 包里的可撕衣物：撕一件，包一次。
-  //    「哪里有真布料」只由 lib.dressing 说了算；撕之前再回读确认一次。
+  //    「哪里有真布料」只由 lib 上的判据说了算；撕之前再回读确认一次。
   for (const entry of carriedPool(ctx.raw() || {})) {
     if (used >= maxTakes || budget.left() <= 0) break;
     if (bittenNow(ctx.raw() || {})) {
@@ -486,7 +531,7 @@ export function* run(params, ctx) {
     yield ctx.emit("拿了 " + name, "gain");
 
     if (!hasDressing(ctx.raw() || {})) {
-      // 动手撕之前，用回读确认背包里真的有可撕衣物（第 18 代）。
+      // 动手撕之前，用回读确认背包里真的有可撕衣物（第 18 / 19 代）。
       // 长袜这类「名字像布其实撕不动」的东西，就死在这一步上。
       const verified = rippableInPack(ctx.raw() || {}, taken.plan);
       if (!verified) {
