@@ -36,7 +36,7 @@
  *   刻意不把「僵尸在靠近」这类描述性状态算进来（那会让反射长期静音），
  *   只认真正在执行的攻击动作名。
  *
- * ── 第 19 代（本次）：只盯 currentActions 还不够，那一刀常常还挂在历史里 ────
+ * ── 第 19 代：只盯 currentActions 还不够，那一刀常常还挂在历史里 ────
  * 第 18 代只扫 currentActions。可挥砍是半秒级的短动作，4Hz 的采样里经常
  * 「刚发起 → 下一帧已经被顶掉」，于是在两帧之间它只出现在 recentActions 里，
  * 第 18 代就整段都看不见它，照样每 250ms 喊一次逃。
@@ -50,6 +50,20 @@
  *      距离只认真正的 number（Number(null) === 0 的老债不许再犯）。
  *   四、带 12 秒卡死保护：同一条挥砍记录挂过 12 秒还没变，就不再为它静音整个反射。
  *   五、只屏蔽「动作」，不屏蔽「有僵尸靠近」这类描述 —— 否则整段交战都被静音，那是另一种死法。
+ *
+ * ── 第 20 代（本次）：光着脚一样逃，但不许全速跑 ────────────────
+ * 现场实测：这一代从 100% 掉到 93.9%，injuries 里 Foot_L（health 90.87 / pain 7.04）
+ * 与 Foot_R（health 82.95 / pain 4.52）双双 scratched = true，状态被系统标成
+ * 「赤脚磨伤(只能慢走)」，而 state.shoesCondition 是 null —— 鞋根本没有。
+ * 死法与第 10 代一模一样：光脚跑 → 脚磨烂 → 只能慢走 → 僵尸贴住 → 空手被咬死。
+ * 病因就在本文件这几行：撤离动作一律带着 lib.flee 的 run:true，
+ * 脚上什么都没穿也照跑不误，每跑一步就加深一次伤口。
+ * → 一、撤离动作一律过 walkOnly()：lib.dressing.barefootOf(raw) 为真时把 run 降成 false，
+ *      并把原因写进 reason（flee_walk_barefoot），观众看得见这不是懒，是在护脚。
+ *   二、**绝不因此不逃**：动作名、方向、落点一字不动，只把速度改慢 ——
+ *      第 4/6 代那种「换了一道令、身体原地打转」绝不许重演。
+ *   三、唯一例外：血量 ≤ 30（tactics / guard 同口径）时仍然全速跑。
+ *      脚磨烂是慢性死，被咬到 30% 以下再慢走就是当场死。
  */
 
 /**
@@ -73,6 +87,13 @@ const LANDING_GRACE_MS = 12000;
 const MELEE_GRACE_MS = 12000;
 /** 4Hz 一帧约 250ms：拿不到毫秒时钟时，用桥的 frame 折算一个。 */
 const FRAME_MS = 250;
+
+/**
+ * 光脚护栏（第 20 代）：光着脚撤离时只许慢走。
+ * 血掉到这个值以下就不再护脚 —— 那时被咬死的风险已经高过磨脚。
+ * 30 与 reflex/guard.js、reflex/tactics.js 的濒死线同口径，别各写一个数。
+ */
+const BAREFOOT_RUN_HEALTH = 30;
 
 /**
  * 「正在挥砍」的动作名特征。
@@ -106,6 +127,62 @@ function activeIntent(raw) {
   return control.intent;
 }
 
+/** 只认「真的是个数字」的字段：Number(null) === 0 的老债不许再犯一次。 */
+function realNumber(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return null;
+}
+
+function bodyHealthOf(raw) {
+  const state = (raw || {}).state || {};
+  const body = realNumber(state.bodyHealth);
+  if (body !== null) return body;
+  return realNumber(state.health);
+}
+
+/* ── 光脚护栏（第 20 代）─────────────────────────────────────── */
+
+/**
+ * 现在是不是光着脚。唯一口径在 lib.dressing.barefootOf；
+ * 取不到那个模块时用同一套判据兜底（shoesCondition === null 或 state.barefoot === true）。
+ * 字段整个缺失不算光脚 —— 缺数据不许凭空把人降成慢走。
+ */
+function barefootNow(raw) {
+  const shared = lib.dressing;
+  if (shared && typeof shared.barefootOf === "function") return shared.barefootOf(raw) === true;
+  const state = (raw || {}).state || {};
+  if (state.barefoot === true) return true;
+  return state.shoesCondition === null;
+}
+
+/**
+ * 这一帧要不要把撤离降成慢走：光脚，而且血还没掉到「不跑就死」那一档。
+ * 血量读不到时按「要护脚」处理：磨烂脚是确定的伤害，被咬是不确定的。
+ */
+function walkOnlyNow(raw) {
+  if (!barefootNow(raw)) return false;
+  const health = bodyHealthOf(raw);
+  if (health !== null && health <= BAREFOOT_RUN_HEALTH) return false;
+  return true;
+}
+
+/**
+ * 把一条移动动作的 run 降成 false。动作名、方向、落点、护栏开关一律不动 ——
+ * 只改速度，绝不换动作：换动作等于换意图，那正是第 4/6 代原地打转的起因。
+ * nav_* 的 run 在 params 上；技能自己的导航可能再包一层 params.params.run。
+ */
+function walkAction(action) {
+  if (!action || typeof action !== "object") return action;
+  const params = action.params;
+  if (!params || typeof params !== "object") return action;
+  const inner = params.params;
+  const innerRuns = inner && typeof inner === "object" && inner.run === true;
+  if (params.run !== true && !innerRuns) return action;
+  const next = Object.assign({}, params, { run: false });
+  if (innerRuns) next.params = Object.assign({}, inner, { run: false });
+  return { name: action.name, params: next };
+}
+
 /** 撤离动作：唯一来源 lib.flee。 */
 function fleeAction(raw) {
   const shared = lib.flee;
@@ -125,6 +202,17 @@ function fleeAction(raw) {
       bleedGuard: false
     }
   };
+}
+
+/**
+ * 本帧的撤离动作 + 该写进 reason 的标签。
+ * 光脚时只把速度改成慢走，方向与落点原样保留：先活着走开，再谈脚。
+ */
+function pacedFlee(raw, reason) {
+  const action = fleeAction(raw);
+  if (!action) return { action: null, reason: reason };
+  if (!walkOnlyNow(raw)) return { action: action, reason: reason };
+  return { action: walkAction(action), reason: reason + "_barefoot" };
 }
 
 /* ── 动作落地保护（第 17 代）─────────────────────────────────────── */
@@ -282,19 +370,6 @@ function realNearestHostile(raw) {
   return best;
 }
 
-/** 只认「真的是个数字」的字段：Number(null) === 0 的老债不许再犯一次。 */
-function realNumber(value) {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return null;
-}
-
-function bodyHealthOf(raw) {
-  const state = (raw || {}).state || {};
-  const body = realNumber(state.bodyHealth);
-  if (body !== null) return body;
-  return realNumber(state.health);
-}
-
 /**
  * 这一帧要不要为「正在落地的那件东西」闭嘴。
  * 返回 true 就是「本帧绝不下发任何动作」，唯一例外写在下面：
@@ -436,11 +511,13 @@ export function step(view, raw, mem) {
   if (intent && nearest > 2.5) return { action: null, reason: "yield_to_intent" };
 
   if (nearest < 3.5) {
-    const action = fleeAction(raw);
-    if (!action) return { action: null, reason: "no_real_threat" };
+    // 光着脚：撤离动作照发，但只许慢走（flee_walk_barefoot），
+    // 除非血已经掉到 ≤ 30 —— 那时被咬死的风险高过磨脚，全速跑。
+    const paced = pacedFlee(raw, "threat_on_the_way");
+    if (!paced.action) return { action: null, reason: "no_real_threat" };
     return {
-      action: action,
-      reason: "threat_on_the_way"
+      action: paced.action,
+      reason: paced.reason
     };
   }
 
@@ -454,5 +531,6 @@ export const CONSTANTS = {
   MELEE_GRACE_MS: MELEE_GRACE_MS,
   MELEE_ESCAPE_HEALTH: MELEE_ESCAPE_HEALTH,
   SURROUND_RANGE: SURROUND_RANGE,
-  SURROUND_MIN: SURROUND_MIN
+  SURROUND_MIN: SURROUND_MIN,
+  BAREFOOT_RUN_HEALTH: BAREFOOT_RUN_HEALTH
 };

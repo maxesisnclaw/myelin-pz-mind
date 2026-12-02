@@ -22,9 +22,9 @@
       "summary": "tactics 的 4 格逃跑线同样每 250ms 下发撤离令，会和 guard 一起把引擎自发的 zombie_at_arm / critical_melee_escape 顶成 cancelled（第 7 代斧头在手 60 分钟击杀 0 的签名）。新增独立近战闸门 meleeGate，排在落地保护之前：curre…"
     },
     "reflex/motion.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "motion 第 18 代的近战保护只扫 currentActions：挥砍是半秒级短动作，4Hz 采样里常常只来得及挂在 recentActions 上，于是照样每 250ms 发撤离令把 zombie_at_arm / critical_melee_escape 顶掉。现扩到 currentActions 或 r…"
+      "summary": "现场实测：血 100%→93.9%，Foot_L / Foot_R 双双 scratched、状态被标成「赤脚磨伤(只能慢走)」，而 state.shoesCondition 是 null。病根是 motion 唯一的撤离动作来自 lib.flee.action，一律带 run:true，光脚也照跑，每跑一步都在加深…"
     },
     "reflex/idle.js": {
       "version": 6,
