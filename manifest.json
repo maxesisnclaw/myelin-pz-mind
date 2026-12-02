@@ -12,9 +12,9 @@
       "summary": "threats 只按直线距离统计，隔墙/隔窗的僵尸也被算成贴身威胁，导致反射误判。补上 hostileNearest / hostileCount / hostileWithin3 / hostileTargeting 与 pinned 字段（数据源为 lib.threats，取不到时用同规则本地副本，避免加载顺序把…"
     },
     "reflex/guard.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "现场证据：僵尸 0.51m/0.59m 贴身、六处流血、健康 0.2~3.2，旧逻辑每帧只 nav_head 退 6 格，尸群推进速度比这快，等于原地挨打。改成：贴身或被 3 米内两只以上围住时用 lib.escapePlan 的投票方位与扇区净空算 16 格外的落点、run:true 一口气跑（同一方位连续被抓住就…"
+      "summary": "第 3 代僵尸贴 0.5m 咬死，原因是 guard 用直线距离判威胁、只逃 6 格，还和 tactics/motion 每帧互相取消。改为：真实威胁判据（hostileNearest / pinned），逃跑动作统一取自 lib/flee（固定 22 格、run true，与另外两个槽位字面一致即续租）；血量 ≤4…"
     },
     "reflex/tactics.js": {
       "version": 2,
