@@ -177,9 +177,9 @@
       "summary": "现场 doors/containers 全程为 0，而 sectors 一直报 2~20 格内有墙或矮栏：门快照只有 5 格半径，一次走 40~60 格时整段路上的门都落在采样间隙里。新增 grid_survey：每 sampleEvery(3) 格回读一次 doors+containers，割草机式长段（legTi…"
     },
     "skills/entrance_hunt.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "现场：沿一条线往东走 300 多格，doors/containers/landmarks 快照全程 count=0，只有 sectors 每帧给出八向的 indoorOutdoorToggleDist / doorDist / windowDist。indoorOutdoorToggleDist 是「走到这一格会从室…"
+      "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
     },
     "skills/trek.js": {
       "version": 3,
