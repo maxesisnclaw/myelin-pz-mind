@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "view 自带的 barefootOf(state) 是第三份赤脚判据（null=赤脚、undefined=不赤脚），本世代实测 shoesCondition=24 且 state.barefoot 键不存在，虽当前结论碰巧正确但与其他模块口径不同源。改为优先委托 lib.barefootNow({state}) 并…"
+      "summary": "摘要里的「食 N 水 N」用的是 view 自带的第三套判据：isDrinkItem 只看 fluid.amount > 0，漂白剂/染发剂(fluid.poisonous)照样被算成「水 1」；isFoodItem 只看有没有 food 字段，生培根(dangerousUncooked)也算成「食」。改为在原来那一…"
     },
     "reflex/guard.js": {
       "version": 33,

@@ -19,7 +19,6 @@ const LANDMARK_LIMIT = 5;
 /** 数「现场还能不能弄到布」时，容器只算这个半径以内的（格）。 */
 const CLOTH_SOURCE_RADIUS = 8;
 
-const FOOD_CATEGORY = /^(food|drink)$/i;
 const WEAPON_CATEGORY = /^weapon$/i;
 
 /**
@@ -44,7 +43,7 @@ const DRESSING_HINT =
  * Foot_R 疼痛 20.36、局部 health 0 —— 这不是被咬，是赤脚跑步磨烂的。
  * 所以「赤脚」和「脚上有伤」必须分开报，反射才知道该不该把跑步改成慢走。
  *
- * 第 34 代（本次）：判据与 lib/barefoot.barefootNow() 收成同一条 ——
+ * 第 34 代：判据与 lib/barefoot.barefootNow() 收成同一条 ——
  * 鞋槽有数字就看数字（> 0 有鞋、≤ 0 磨穿），数字不成立时才看 state.barefoot，
  * **其余一律按「有鞋」**。理由见下面 barefootOf 的注释。
  */
@@ -362,19 +361,60 @@ function looksLikeWeapon(item) {
   return typeof item.category === "string" && WEAPON_CATEGORY.test(item.category);
 }
 
-function isFoodItem(item) {
-  if (!item) return false;
-  if (item.food && typeof item.food === "object") return true;
-  return typeof item.category === "string" && FOOD_CATEGORY.test(item.category);
+/* ── 吃喝判据：唯一口径在 lib/value.js（第 35 代）─────────────────── */
+
+/**
+ * 取 lib/value 里那份唯一判据里的一个函数；取不到就返回 null。
+ * 每帧只解析一次，不放进物品循环里反复探测。
+ */
+function sharedValueFn(name) {
+  const shared = typeof lib !== "undefined" ? lib : null;
+  const fn = shared ? shared[name] : null;
+  return typeof fn === "function" ? fn : null;
 }
 
-function isDrinkItem(item) {
+/**
+ * 毒液 / 脏水的本地兜底（与 lib.isToxicFluid 同一条）：漂白剂、染发剂、脏水。
+ * 只在 lib 取不到时才走；**它也必须排除毒液**，否则懒报的病根又回来了。
+ */
+function localToxicFluid(item) {
+  const fluid = item && item.fluid;
+  if (!fluid) return false;
+  return fluid.poisonous === true || fluid.tainted === true;
+}
+
+/**
+ * 能吃的本地兜底（与 lib.isEdibleFood 逐条同口径）：
+ * 必须有 food 字段（水果 / 罐头 / 熟食），且不是生肉、不腐烂、不发焦、没毒没污染。
+ *
+ * 只有 category 是 Food 却没有 food 字段的东西**一律不算**：
+ * 那种东西无从核对安全性，lib.isEdibleFood 也判 false。
+ * 摘要跟 lib 一致比「多算一件」重要 —— 少报一件不会骗人，多报一件会。
+ */
+function localEdibleFood(item) {
+  const food = item && item.food;
+  if (!food) return false;
+  if (food.dangerousUncooked === true) return false;
+  if (food.rotten === true || food.burnt === true) return false;
+  if (food.poison === true || food.tainted === true) return false;
+  return true;
+}
+
+/**
+ * 能喝的本地兜底（与 lib.isDrinkItem 逐条同口径）：
+ * 没有 food 字段、装着实实在在能喝的液体（amount > 0 且非毒液）。
+ * 牛奶 / 巧克力奶走这条；空瓶子不算；漂白剂、染发剂、脏水不算。
+ */
+function localDrinkItem(item) {
   if (!item) return false;
+  if (item.food) return false; // 有 food 字段的走 localEdibleFood，别两头都判
   const fluid = item.fluid;
-  if (fluid && Number(fluid.amount) > 0) return true;
-  return typeof item.category === "string" && /^drink$/i.test(item.category);
+  if (!fluid) return false;
+  if (!(Number(fluid.amount) > 0)) return false;
+  return !localToxicFluid(item);
 }
 
+/** 容器里现在装的升数；调用方保证它已经被判成「能喝」。 */
 function fluidLitresOf(item) {
   const fluid = item && item.fluid;
   if (!fluid) return 0;
@@ -383,8 +423,26 @@ function fluidLitresOf(item) {
 }
 
 /**
- * 家底摘要：打、吃、喝三件事。食物不一定带 food 字段（罐头、零食的内嵌结构各不相同），
- * 所以 category 也当判据，两边任一命中就算。重量和全名不进 signals，这里只留判断需要的数字。
+ * 家底摘要：打、吃、喝三件事。
+ *
+ * ── 这一版修的账：一瓶漂白剂被报成一瓶水 ────────────────────────
+ * 摘要原本自带第三套吃喝判据：isDrinkItem 只看 fluid.amount > 0，
+ * 于是漂白剂（Base.Bleach）和染发剂（fluid.poisonous = true、amount = 1）
+ * 都能让摘要写出「水 2」；食物那边只问「有没有 food 字段」，
+ * 生培根 / 生肉饼（dangerousUncooked = true）也算进「食」。
+ * 现场眼下只有 0 食 0 水，谎报看不出来；可下一步就是去 4 米外的冰箱搬吃喝，
+ * 一旦 poisonous 液体进了背包，摘要立刻开始骗观众，也骗反射。
+ *
+ * 现在的规矩：**计数与 lib/value 逐字同一份判据**，本文件不再持有自己的口径。
+ *   · 食物 = lib.isEdibleFood（有 food 字段且安全；生肉 / 腐烂 / 发焦 / 有毒都不算）；
+ *   · 饮料 = lib.isDrinkItem 且 !lib.isToxicFluid（漂白剂 / 染发剂 / 脏水不算水）；
+ *   · drinkLitres 只累加这几件真能喝的东西的 fluid.amount；
+ *   · 毒液一件都不进「食」，也不进「水」。
+ * lib 里取不到才退到 localEdibleFood / localDrinkItem / localToxicFluid，
+ * 兜底与 lib 同口径、同样排除毒液 —— 兜底自己另发明一套，就是这轮谎报的病根。
+ *
+ * 仍然只是原来那一次 items 循环里顺手判完：没有新增遍历，没有新增数组，
+ * 武器那四个字段（meleeAverage / bestWeaponName / bestWeaponId / equippedMeleeAverage）一个都不碰。
  */
 function readGear(items, equippedWeapon) {
   let bestAverage = 0;
@@ -393,6 +451,11 @@ function readGear(items, equippedWeapon) {
   let foodCount = 0;
   let drinkCount = 0;
   let litres = 0;
+
+  // 三份判据每帧解析一次；取不到就是 null，循环里自动走同口径兜底。
+  const isEdibleFood = sharedValueFn("isEdibleFood");
+  const isDrinkItem = sharedValueFn("isDrinkItem");
+  const isToxicFluid = sharedValueFn("isToxicFluid");
 
   for (const item of items) {
     if (!item) continue;
@@ -404,8 +467,11 @@ function readGear(items, equippedWeapon) {
         bestId = item.id === undefined ? null : plainValue(item.id);
       }
     }
-    if (isFoodItem(item)) foodCount += 1;
-    if (isDrinkItem(item)) {
+    // 毒液先判一次：它既不是饭，也不是水，一件都不计数。
+    const toxic = isToxicFluid ? isToxicFluid(item) === true : localToxicFluid(item);
+    if (toxic) continue;
+    if (isEdibleFood ? isEdibleFood(item) === true : localEdibleFood(item)) foodCount += 1;
+    if (isDrinkItem ? isDrinkItem(item) === true : localDrinkItem(item)) {
       drinkCount += 1;
       litres += fluidLitresOf(item);
     }
@@ -732,6 +798,7 @@ export function project(raw) {
     // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
     landmarks: readLandmarks(root),
     sectors: readSectors(root),
+    // 吃喝计数与 lib/value 同一份判据：毒液既不算饭也不算水（第 35 代）。
     gear: readGear(items, state.equippedWeapon || null),
     // 敷料清点是 guard 分岔的唯一依据：有就包（含抹布），没有就去找，撕不出布就别派人空转。
     supply: readSupply(items, boxes)
