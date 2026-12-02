@@ -10,26 +10,39 @@
  * 防汗带 / 手上旧绷带贴图**右键菜单里全都没有「撕开衣服」** → 7.7% 归零。
  * 也就是说：找鞋这件事的价值不在「脚疼」，而在「磨穿之前穿上，否则这一世就结束了」。
  *
+ * ── 第 16 代现场：自己把自己关在第一栋楼里 ──────────────────────
+ * 开局站在 livingroom / kitchen，这条技能的第一句话就是收工：
+ *   「40 格内的 13 个容器和背包里都没有能穿的鞋；sectors 那边也没能进屋（起步就在室内）」。
+ * 可那栋楼里真的没有鞋 —— 只有冰箱食物、锅具、抹布。第二栋楼就在街对面，人一步没挪。
+ * 根因很硬：进屋那一段（enterIndoors）遇到「already_inside」就当成**整趟任务的目标已达成**，
+ * 而主流程在进屋之后只重扫一次半径，扫不到就 ctx.done。于是「起步在室内」等于
+ * 「永远只搜这一栋楼」。
+ *
+ * 这一版把方向反过来：**起步在室内不是终点，是起点**。
+ *
  * ── 这一版守住的规矩 ─────────────────────────────────────────
  * 1) 挑鞋的判据一行都不重写：槽位认鞋（长袜 base:socks 不算鞋）、磨穿计 0 分、
  *    按耐久比例 / 鞋底厚 / 护甲 / 破洞排序，全部来自 lib/dressing（shoeScore / bestShoeOf /
  *    shoeState 在软仓里是扁平导出的，直接 lib.shoeScore(...) 调用）。
- *    这里只多决定一件事：先跑哪个容器、以及要不要进屋。
+ *    这里只多决定一件事：先跑哪个容器、以及要不要出门去下一栋。
  * 2) **默认半径 40 格**（第 22 代）：16 格在这片荒地里实测永远是「附近没有鞋」。
- *    那不是没鞋，是半径不对 —— 赤脚走 40 格换一双鞋，比赤脚走五百格换一条命划算。
- * 3) 先近后远：背包里已有的（不用走路）最优先，其余按容器距离升序，
- *    同一距离里先挑更扛磨的那双。
- * 4) **周边 doors / containers 全为空时不许收工**（第 22 代）：这种「快照一片空白」
- *    的地方只在两种情况下出现 —— 纯野地，或者人站在楼外面、门窗与家具都在采样半径之外。
- *    后一种情况靠 sectors 的 **indoorOutdoorToggleDist**（「走到这一格会从室外变室内」）
- *    来救：朝那个方位走过去、落进那一格、回读 state.isOutside 验收，进屋之后重扫容器。
- *    sectors 没有切换点时才退回 doorDist / windowDist；实在没有信号才如实收工。
- * 5) 搬运和穿戴都是异步的（ISInventoryTransferAction / ISWearClothing 要几帧才落地）：
- *    桥说 accepted 只代表意图被接受。所以每一笔都**重新下发 + 重新回读**，
- *    回读用 lib.waitUntil（只打空浮字、零身体意图，不会把正在跑的动作顶掉），
- *    绝不拿一帧快照就宣布「穿上了」。
- * 6) 没有鞋就说没有：附近 0 双、够不到、搬不动、穿不上，四种情况分开如实回报，
- *    不许把「拿在手上没穿上」说成「穿好了」。
+ * 3) 先近后远：背包里已有的（不用走路）最优先，其余按容器距离升序。
+ * 4) **起步在室内且半径内没鞋 → 先出门**（第 16 代）：
+ *    用 doors 快照找一扇朝外的门 / 窗（exterior === true 优先；
+ *    insideSquare 就是屋里那一格，朝它的**相反方向**一格就是门外那格），
+ *    nav_approach → door_toggle open（窗就 climb_window）→ nav_goto 门外那格，
+ *    并且**回读 state.isOutside === true** 才算真出去了，桥说 ok 不算。
+ *    doors 快照是空的（它在采样半径只有几格）时退回 sectors 的 indoorOutdoorToggleDist：
+ *    从室内看，那正是「走到这一格就从室内变室外」，朝那个方位走到 dist-1、再落 dist+1。
+ * 5) **出门之后把搜索扩到 40 格内的其它建筑，最多进 3 栋**（参数 maxBuildings）：
+ *    候选两路合并 —— ① doors 行里带 buildingId / insideSquare 的门窗（看得见门就知道楼在哪，
+ *    还能直接点它）；② sectors 的 indoorOutdoorToggleDist（20 格内唯一能提前发现入口的尺）。
+ *    每进一栋就等容器快照落地、再整栋重扫鞋子；找到了就走原来的 tryWearAll 穿上验收。
+ * 6) **不重复搜同一栋**：进过的楼记 buildingId，进过的位置记坐标（8 格内不再当成新楼），
+ *    翻过的容器记 containerKey —— 候选表里重复的一律跳过。第 3/4/6 代都死在「同一个点上反复试」。
+ * 7) **时间上限走 raw.tick**（默认 180 秒）：超时如实收工，说清搜了几栋楼、看了几个容器。
+ * 8) 收尾一句话必须说清三件事：搜了 N 栋楼、看过 M 个容器、鞋到底穿上没有。
+ *    「拿在手上没穿上」永远不许说成「穿好了」。
  *
  * 全部动作走 ctx.call，步数封顶；威胁、流血之类的打断交给 reflex/guard，
  * 技能自己不发保命意图（那会把 guard 正在下的令顶掉）。
@@ -39,24 +52,33 @@
 export const SKILL_META = {
   name: "find_shoes",
   description:
-    "Walk to the nearest container holding wearable shoes, take them, wear them, and confirm by re-reading " +
+    "Walk to a container holding wearable shoes, take them, wear them, and confirm by re-reading " +
     "shoesCondition. The default search radius is 40 tiles, because in open ground a 16-tile radius never " +
-    "sees a house. When the doors and containers snapshots are both empty it does not give up: it scans the " +
-    "eight sectors for an indoorOutdoorToggleDist / doorDist / windowDist, walks that bearing, sends a " +
-    "landing nav_goto with allowWindow, confirms state.isOutside actually flipped, and only then re-scans the " +
-    "containers for shoes. Every movement is a walk, every transfer is re-issued and read back, and the " +
-    "report always separates 'never had shoes nearby' from 'had shoes but could not get them on'.",
+    "sees a house. Starting indoors is treated as a starting point, not a finish line: it picks an outward " +
+    "door or window from the doors snapshot (exterior first; the outside tile is found by stepping away " +
+    "from insideSquare), walks up, opens it, steps out and confirms state.isOutside actually became true — " +
+    "falling back to the sectors indoorOutdoorToggleDist when the doors snapshot is empty. Once outside it " +
+    "researches doors, containers and sectors and walks into up to maxBuildings (default 3) more buildings, " +
+    "using door rows that carry a buildingId and the toggle signals as candidates, waiting for the container " +
+    "snapshot to settle and rescanning for shoes inside each one. Buildings already searched (by buildingId " +
+    "and by entry point within 8 tiles) and containers already opened (by containerKey) are skipped. The " +
+    "whole run is capped by raw.tick (default 180 s), and the report always states how many buildings were " +
+    "searched, how many containers were looked into, and whether shoes actually ended up on the feet.",
   params: {
     maxDist: "container search radius in tiles (default 40)",
     tries: "how many times to re-issue a failed wear attempt (default 3)",
-    enterBuildings: "use sectors to walk into a house and look inside when nothing is in reach (default true)"
+    maxBuildings: "how many other buildings to walk into and search (default 3)",
+    maxMs: "hard time budget for the whole run, in milliseconds (default 180000)",
+    enterBuildings: "leave the building you start in and search other buildings (default true)"
   }
 };
 
-/** 身体动作的硬上限：走过去、进屋、拿起、穿上、重试全算在内。 */
-const STEP_LIMIT = 48;
-/** 一趟的时间上限（毫秒）：靠 raw.tick 判断，读不到就不设限。 */
-const DEFAULT_MAX_MS = 240000;
+/** 身体动作的硬上限：出门、走过去、进屋、拿起、穿上、重试全算在内。 */
+const STEP_LIMIT = 90;
+/** 一趟的时间上限（毫秒）：靠 raw.tick 判断，读不到就不设限。第 16 代：180 秒。 */
+const DEFAULT_MAX_MS = 180000;
+/** 默认最多进几栋楼（不含起步那一栋的「已经站在里面」这件事本身）。 */
+const DEFAULT_MAX_BUILDINGS = 3;
 /** 一次搬运 / 穿戴落地要几帧，回读允许等这么多回合。 */
 const CONFIRM_ROUNDS = 8;
 /** 重催同一笔之后的再等待。 */
@@ -64,10 +86,7 @@ const RETRY_ROUNDS = 4;
 /** 进屋之后等容器快照落地的回合数。 */
 const CONTAINER_ROUNDS = 8;
 
-/**
- * 默认搜索半径（第 22 代：从 8 放宽到 40）。
- * 现场：doors=0、containers=0、landmarks=0 的荒地里，16 格永远是「附近没有鞋」。
- */
+/** 默认搜索半径（第 22 代：从 8 放宽到 40；第 16 代继续沿用）。 */
 const DEFAULT_RADIUS = 40;
 
 /** 单次 nav_head 最多几格：超过 20 格时桥经常立刻回 arrived 却几乎没位移。 */
@@ -79,14 +98,26 @@ const SETTLE_ROUNDS = 14;
 /** 进屋那一步的租约与等待回合。 */
 const ENTER_MS = 12000;
 const ENTER_ROUNDS = 8;
+/** 出门那一步的租约与等待回合。 */
+const EXIT_MS = 12000;
+const EXIT_ROUNDS = 8;
 /** 落点兜底走法的租约。 */
 const GOTO_MS = 14000;
 /** 朝门窗信号走到几格内，再近距离操作。 */
 const DOOR_REACH = 2;
-/** 进屋最多试几个入口（切换点 / 门窗各算一个）。 */
+/** 进屋 / 出门各自最多试几个入口。 */
 const ENTRANCE_TRIES = 3;
-/** 进屋这一段自己的步数上限：不许把「找鞋」变成一次没有尽头的远征。 */
+const EXIT_TRIES = 3;
+/** 进屋那一段自己的步数上限：不许把「找鞋」变成一次没有尽头的远征。 */
 const INDOOR_STEP_LIMIT = 22;
+/** 进出单栋楼的步数上限（比 INDOOR_STEP_LIMIT 略紧，因为正常进出只要几脚）。 */
+const BUILDING_STEP_LIMIT = 20;
+/** 「这一栋已经搜过」的判定半径（格）：进入点这么多格以内的入口不再当成新楼。 */
+const ENTERED_RADIUS = 8;
+/** 没看见别的楼时，最多朝最空的方向探几次。 */
+const PROBE_LIMIT = 2;
+/** 主循环的硬迭代上限：防止在两栋楼之间来回折腾。 */
+const LOOP_GUARD = 14;
 
 /** 方位中文，只给浮字用。 */
 const DIR_TEXT = {
@@ -147,6 +178,10 @@ function doorsOf(raw) {
   return lib.asList(((raw || {}).doors || {}).doors);
 }
 
+function sectorEntries(raw) {
+  return lib.asList(((raw || {}).sectors || {}).sectors);
+}
+
 function nameOf(item) {
   return String((item && (item.name || item.fullType)) || "一双鞋");
 }
@@ -167,12 +202,18 @@ function errorOf(result, previous, fallback) {
   return previous || fallback;
 }
 
-/** 人现在是不是在室内（进屋这一步唯一可靠的验收判据）。 */
+/** 人现在是不是在室内。 */
 function insideOf(raw) {
   const state = (raw || {}).state || {};
   if (state.isOutside === false) return true;
   if (state.buildingId !== undefined && state.buildingId !== null) return true;
   return Boolean(state.roomName);
+}
+
+/** 人现在是不是**确定在室外**：只认引擎明说 true，猜出来的不算（出门这一步的验收判据）。 */
+function outsideNow(raw) {
+  const state = (raw || {}).state || {};
+  return state.isOutside === true;
 }
 
 /** 最近一只僵尸的距离（米）；一只都没有返回 Infinity。 */
@@ -196,6 +237,39 @@ function kindOf(row) {
   return "";
 }
 
+/** 门的当前状态；找不到返回 null（可能已经滑出快照）。 */
+function doorRow(raw, objectKey) {
+  for (const row of doorsOf(raw)) {
+    if (String(row && row.objectKey) === String(objectKey)) return row;
+  }
+  return null;
+}
+
+/** 容器的稳定身份：containerKey 缺失时退回坐标，二者都用来去重。 */
+function boxKeyOf(box) {
+  if (!box) return "";
+  const key = box.containerKey;
+  if (key !== undefined && key !== null && String(key) !== "") return String(key);
+  const x = Number(box.x);
+  const y = Number(box.y);
+  const z = Number(box.z);
+  if (Number.isFinite(x) && Number.isFinite(y)) {
+    return Math.round(x) + "," + Math.round(y) + "," + (Number.isFinite(z) ? Math.round(z) : 0);
+  }
+  return "";
+}
+
+function signOf(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number === 0) return 0;
+  return number > 0 ? 1 : -1;
+}
+
+function nearPoint(point, origin, radius) {
+  const limit = Math.max(0, num(radius, 0));
+  return lib.distanceBetween(point, origin) <= limit;
+}
+
 /* ── 脚上到底穿上这双了没有 ─────────────────────────────────── */
 
 /**
@@ -213,14 +287,63 @@ function wornNow(raw, itemId) {
   return false;
 }
 
+/** 脚下现状的人话（收尾用）。 */
+function footVerdict(raw) {
+  const info = lib.shoeState(raw);
+  if (info.known && info.condition !== null && info.condition > 0) {
+    return "脚上有鞋（耐久 " + Math.round(info.condition) + "）";
+  }
+  if (info.known) return "脚还是光的";
+  return "读不到鞋耐久，脚多半还是光的";
+}
+
+/* ── 搜过什么：楼、位置、容器 ───────────────────────────────── */
+
+/** 记下「这一栋已经搜过」：楼号 + 进入点（没有楼号时只靠位置）。 */
+function noteBuilding(cfg, raw, pos) {
+  const state = (raw || {}).state || {};
+  if (state.buildingId !== undefined && state.buildingId !== null && String(state.buildingId) !== "") {
+    cfg.visited[String(state.buildingId)] = true;
+  }
+  if (state.buildingDefId !== undefined && state.buildingDefId !== null && String(state.buildingDefId) !== "") {
+    cfg.visited["def:" + String(state.buildingDefId)] = true;
+  }
+  if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
+  const point = { x: Math.round(pos.x), y: Math.round(pos.y) };
+  for (const one of cfg.entered) {
+    if (nearPoint(one, point, 3)) return;
+  }
+  cfg.entered.push(point);
+}
+
+/** 这个坐标算不算「已经搜过的那一栋」。 */
+function nearEntered(cfg, point) {
+  for (const one of cfg.entered) {
+    if (nearPoint(one, point, ENTERED_RADIUS)) return true;
+  }
+  return false;
+}
+
+/** 这一行门窗属于搜过的楼吗（楼号已知就直接判，未知就交给 nearEntered）。 */
+function visitedBuilding(cfg, row) {
+  if (!row) return false;
+  const building = row.buildingId;
+  if (building === undefined || building === null || String(building) === "") return false;
+  if (cfg.visited[String(building)] === true) return true;
+  const def = row.buildingDefId;
+  if (def === undefined || def === null || String(def) === "") return false;
+  return cfg.visited["def:" + String(def)] === true;
+}
+
 /* ── 候选鞋表 ───────────────────────────────────────────────── */
 
 /**
  * 候选鞋表，按「先近后远」排。
- * 背包里已有的 distance 记 0（不用走路）；每个容器只出它里面最扛磨的那双，
- * 免得为了同一格容器里的两双破鞋多跑一趟。磨穿的鞋在 shoeScore 里已经是 0 分，进不来。
+ * 背包里已有的 distance 记 0（不用走路）；每个容器只出它里面最扛磨的那双。
+ * 顺手记两件账：seen 里累积「这一趟看过哪些容器」（去重计数），
+ * skip 里的容器已经翻过，不再排进候选（第 3/4/6 代的教训：同一个点反复试）。
  */
-function shoeCandidates(raw, maxDistance) {
+function shoeCandidates(raw, maxDistance, skip, seen) {
   const out = [];
 
   const onHand = lib.bestShoeOf(itemsOf(raw));
@@ -229,6 +352,9 @@ function shoeCandidates(raw, maxDistance) {
   }
 
   for (const box of boxesOf(raw)) {
+    const key = boxKeyOf(box);
+    if (seen && key !== "" && seen[key] !== true) seen[key] = true;
+    if (key !== "" && skip && skip[key] === true) continue;
     const distance = Number(box.distance);
     if (Number.isFinite(distance) && distance > maxDistance) continue;
     if (box.explored === false) continue;
@@ -253,7 +379,7 @@ function shoeCandidates(raw, maxDistance) {
   return out;
 }
 
-/* ── 进屋搜鞋：sectors 是唯一向导 ────────────────────────────── */
+/* ── sectors ─────────────────────────────────────────────────── */
 
 /**
  * 扫八个方向，把「室内外切换点」与「门窗」两种信号摊平出来。
@@ -262,7 +388,7 @@ function shoeCandidates(raw, maxDistance) {
 function scanSectors(raw) {
   const toggles = [];
   const entrances = [];
-  for (const entry of lib.asList(((raw || {}).sectors || {}).sectors)) {
+  for (const entry of sectorEntries(raw)) {
     if (!entry) continue;
     const dir = String(entry.dir || "").toUpperCase();
     if (dir === "") continue;
@@ -278,27 +404,6 @@ function scanSectors(raw) {
   toggles.sort((left, right) => left.dist - right.dist);
   entrances.sort((left, right) => left.dist - right.dist);
   return { toggles: toggles, entrances: entrances };
-}
-
-/**
- * 这一帧值不值得为「进屋」花一趟。
- * 硬条件（第 22 代）：周边 doors 与 containers 全为空 —— 这种地方只有两种解释，
- * 纯野地，或者门窗家具都在采样半径之外，而人就站在楼外面。两种情况都该先找门。
- * 放宽条件：sectors 已经报出切换点 / 门窗信号，那就顺手进去看看（鞋在卧室衣柜里）。
- */
-function indoorsPlan(raw) {
-  const scan = scanSectors(raw);
-  const doors = doorsOf(raw).length;
-  const boxes = boxesOf(raw).length;
-  const empty = doors === 0 && boxes === 0;
-  return {
-    empty: empty,
-    doors: doors,
-    boxes: boxes,
-    toggles: scan.toggles,
-    entrances: scan.entrances,
-    worth: empty || scan.toggles.length > 0 || scan.entrances.length > 0
-  };
 }
 
 /** 回读位移：桥可能只回执「意图被接受」，量到没动就再让几帧。 */
@@ -360,14 +465,17 @@ function* moveChunk(ctx, cfg, dir, want) {
   return { ok: false, moved: 0 };
 }
 
-/** 朝一个方位走 tiles 格，每脚都回读坐标。返回实际走了几格。 */
-function* walkToward(ctx, cfg, dir, tiles) {
+/**
+ * 朝一个方位走 tiles 格，每脚都回读坐标。返回实际走了几格。
+ * reached(raw) 为真就停：进屋时是「已经在室内」，出门时是「已经在室外」。
+ */
+function* walkToward(ctx, cfg, dir, tiles, reached) {
   let left = Math.max(0, num(tiles, 0));
   let walked = 0;
   let stuck = 0;
   while (left > 0.5) {
     if (cfg.left <= 0) break;
-    if (insideOf(ctx.raw() || {})) break;
+    if (typeof reached === "function" && reached(ctx.raw() || {}) === true) break;
     const move = yield* moveChunk(ctx, cfg, dir, Math.min(CHUNK, left));
     if (!move.ok) {
       stuck += 1;
@@ -377,6 +485,7 @@ function* walkToward(ctx, cfg, dir, tiles) {
     stuck = 0;
     left -= move.moved;
     walked += move.moved;
+    cfg.walked += move.moved;
   }
   return walked;
 }
@@ -392,6 +501,17 @@ function* waitInside(ctx, rounds) {
   return insideOf(ctx.raw() || {});
 }
 
+/** 等「真的出到室外了」：判据只认 state.isOutside === true。 */
+function* waitOutside(ctx, rounds) {
+  const waiter = lib.waitUntil;
+  if (typeof waiter === "function") {
+    return yield* waiter(ctx, () => outsideNow(ctx.raw() || {}), rounds);
+  }
+  const total = Math.max(1, Math.round(Number(rounds) || 1));
+  for (let index = 0; index < total; index += 1) yield ctx.emit("", "act");
+  return outsideNow(ctx.raw() || {});
+}
+
 /** 进屋之后等容器快照落地（容器也走同一份快照，进屋那几帧可能还是空的）。 */
 function* waitContainers(ctx, rounds) {
   if (boxesOf(ctx.raw() || {}).length > 0) return true;
@@ -402,8 +522,98 @@ function* waitContainers(ctx, rounds) {
   return boxesOf(ctx.raw() || {}).length > 0;
 }
 
-/** 门窗快照里这一层值得试的行（被钉死 / 锁着 / 别的楼层一律跳过）。 */
-function doorCandidates(raw, floor) {
+/* ── 长途推进：lib/travel 的 advance，兜底自己一段段走 ───────── */
+
+function travelAdvance() {
+  const mod = lib.travel;
+  if (mod && typeof mod.advance === "function") return mod.advance;
+  if (typeof lib.advance === "function") return lib.advance;
+  return null;
+}
+
+/**
+ * 走到 goal 附近（停 stopDist 格内）。
+ * 有 lib/travel.advance 就用它（nav_head 一段段推，nav_goto 只做兜底 ——
+ * 这是这台桥上唯一稳的长途走法）；没有就自己按方位一段段走。
+ * 它吃掉的回合与位移都记进 cfg 的账里，步数上限照旧生效。
+ */
+function* travelTo(ctx, cfg, goal, stopDist) {
+  const advance = travelAdvance();
+  const target = { x: Math.round(num(goal && goal.x, 0)), y: Math.round(num(goal && goal.y, 0)) };
+  const arrive = Math.max(1, Math.round(num(stopDist, 2)));
+  const span = lib.distanceBetween(posOf(ctx.raw() || {}), target);
+  const hops = Math.max(2, Math.min(10, Math.ceil(span / 8) + 1));
+
+  if (typeof advance === "function") {
+    const result = yield* advance(ctx, target, {
+      step: 10,
+      maxHops: hops,
+      arriveRadius: arrive,
+      stopDist: 0,
+      run: false,
+      allowHop: true,
+      allowWindow: true
+    });
+    const used = Math.max(1, Math.round(num(result && result.hops, 1)));
+    cfg.left = Math.max(0, cfg.left - used);
+    cfg.walked += num(result && result.walked, 0);
+    return {
+      ok: lib.distanceBetween(posOf(ctx.raw() || {}), target) <= arrive + 1,
+      stoppedBy: String((result && result.stoppedBy) || "none")
+    };
+  }
+
+  let guard = 0;
+  while (guard < hops && cfg.left > 0) {
+    guard += 1;
+    const here = posOf(ctx.raw() || {});
+    const left = lib.distanceBetween(here, target);
+    if (left <= arrive) break;
+    const dir = lib.bearingBetween(here, target);
+    const one = yield* moveChunk(ctx, cfg, dir, Math.min(CHUNK, Math.max(1, Math.ceil(left))));
+    if (!one.ok) break;
+  }
+  return { ok: lib.distanceBetween(posOf(ctx.raw() || {}), target) <= arrive + 1, stoppedBy: "legs" };
+}
+
+/* ── 出门：从室内走到室外（第 16 代新增）───────────────────── */
+
+/**
+ * 从一扇门 / 窗推出「门外那一格」的方向。
+ * 一、doors 行带 insideSquare（屋里那一格）时，朝它的反方向就是屋外；
+ *    斜着的时候取轴差大的那一边（斜墙拐角上斜着走一格往往是墙角，不是路）；
+ * 二、没有 insideSquare 时退回「我在屋里，朝门窗的方向穿过它就是屋外」。
+ */
+function outwardStep(row, here) {
+  const x = Number(row && row.x);
+  const y = Number(row && row.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+  const square = row && row.insideSquare;
+  if (square && Number.isFinite(Number(square.x)) && Number.isFinite(Number(square.y))) {
+    const rawX = x - Number(square.x);
+    const rawY = y - Number(square.y);
+    const spanX = Math.abs(rawX);
+    const spanY = Math.abs(rawY);
+    if (spanX > spanY) return { dx: signOf(rawX), dy: 0 };
+    if (spanY > spanX) return { dx: 0, dy: signOf(rawY) };
+    if (spanX > 0) return { dx: signOf(rawX), dy: signOf(rawY) };
+  }
+
+  const origin = here || { x: 0, y: 0 };
+  const deltaX = x - num(origin.x, 0);
+  const deltaY = y - num(origin.y, 0);
+  const alongX = Math.abs(deltaX);
+  const alongY = Math.abs(deltaY);
+  if (alongX > alongY) return { dx: signOf(deltaX), dy: 0 };
+  if (alongY > alongX) return { dx: 0, dy: signOf(deltaY) };
+  if (alongX > 0) return { dx: signOf(deltaX), dy: signOf(deltaY) };
+  return null;
+}
+
+/** 出门候选：只留能推出「门外那一格」、同层、没被钉死 / 锁死的门窗，朝外的排前面。 */
+function exitRows(raw, floor) {
+  const here = posOf(raw);
   const out = [];
   for (const row of doorsOf(raw)) {
     if (!row) continue;
@@ -414,44 +624,270 @@ function doorCandidates(raw, floor) {
     if (kind === "window" && row.climbable === false) continue;
     const rowZ = Number(row.z);
     if (Number.isFinite(rowZ) && rowZ !== floor) continue;
+    if (outwardStep(row, here) === null) continue;
     out.push(row);
   }
-  out.sort((left, right) => num(left.distance, 99) - num(right.distance, 99));
+  out.sort((left, right) => {
+    const leftOut = left.exterior === true ? 0 : 1;
+    const rightOut = right.exterior === true ? 0 : 1;
+    if (leftOut !== rightOut) return leftOut - rightOut;
+    const leftFar = Number.isFinite(Number(left.distance)) ? Number(left.distance) : 99;
+    const rightFar = Number.isFinite(Number(right.distance)) ? Number(right.distance) : 99;
+    return leftFar - rightFar;
+  });
   return out;
 }
 
-/** 走到一扇门 / 窗并真的进去；能进去返回 true。 */
-function* enterThroughRow(ctx, cfg, row) {
+/**
+ * 走到一扇门 / 窗、打开（窗就翻过去）、走到门外那一格，
+ * 每一步都回读 state.isOutside —— 桥说 ok 不代表人在外面。
+ */
+function* exitThroughRow(ctx, cfg, row) {
   const kind = kindOf(row);
-  const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, 0);
+  const kindText = kind === "window" ? "窗" : "门";
+  const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, cfg.floor);
 
   const approach = yield* call(ctx, cfg, "nav_approach", {
     x: Number(row.x),
     y: Number(row.y),
     z: z
   });
-  if (!approach || approach.ok !== true) return false;
+  if (!approach || approach.ok !== true) return { ok: false, note: "够不到那扇" + kindText };
+
+  // 走动这几帧里门窗的状态可能变了，一律以最新快照为准。
+  const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+  if (live.barricaded === true) return { ok: false, note: "那扇" + kindText + "被钉死了" };
+
+  if (live.open !== true) {
+    const opened = yield* call(ctx, cfg, "door_toggle", { objectKey: live.objectKey, op: "open" });
+    if (kind === "door" && (!opened || opened.ok !== true)) {
+      return { ok: false, note: "门打不开" };
+    }
+  }
 
   if (kind === "window") {
-    let climb = yield* call(ctx, cfg, "climb_window", { objectKey: row.objectKey });
+    const climb = yield* call(ctx, cfg, "climb_window", { objectKey: live.objectKey });
+    if (climb && climb.ok === true && (yield* waitOutside(ctx, EXIT_ROUNDS)) === true) {
+      return { ok: true, how: "window", note: "翻窗出了门" };
+    }
+  }
+
+  const step = outwardStep(live, posOf(ctx.raw() || {}));
+  if (step === null) return { ok: false, note: "推不出门外那一格" };
+  const baseX = num(live.x, num(row.x, 0));
+  const baseY = num(live.y, num(row.y, 0));
+
+  for (let span = 1; span <= 2; span += 1) {
+    if (cfg.left <= 0) break;
+    yield* call(ctx, cfg, "nav_goto", {
+      x: Math.round(baseX + step.dx * span),
+      y: Math.round(baseY + step.dy * span),
+      z: z,
+      run: false,
+      allowHop: true,
+      allowWindow: true,
+      threatGuard: false,
+      bleedGuard: false,
+      arrivalRadius: 1,
+      timeoutMs: EXIT_MS
+    });
+    if ((yield* waitOutside(ctx, EXIT_ROUNDS)) === true) {
+      return { ok: true, how: kind, note: "从" + kindText + "走到了屋外" };
+    }
+  }
+
+  // 落点被门槛吃掉时，朝门外那个方向再顶一脚（方位不会错，落点会被吃掉）。
+  if (typeof lib.compassOf === "function" && cfg.left > 0) {
+    yield* call(ctx, cfg, "nav_head", {
+      dir: lib.compassOf(step.dx, step.dy),
+      dist: 3,
+      run: false,
+      threatGuard: false,
+      bleedGuard: false
+    });
+    if ((yield* waitOutside(ctx, EXIT_ROUNDS)) === true) {
+      return { ok: true, how: kind, note: "从" + kindText + "走到了屋外" };
+    }
+  }
+
+  return { ok: false, note: "门开了没走出去" };
+}
+
+/**
+ * sectors 兜底出门：从室内看，indoorOutdoorToggleDist 就是「走到那一格会从室内变室外」。
+ * 走到 dist-1、再落 dist+1，然后回读 isOutside。
+ */
+function* exitOnToggle(ctx, cfg, sig) {
+  const raw0 = ctx.raw() || {};
+  const here = posOf(raw0);
+  const floor0 = floorOf(raw0, cfg.floor);
+  const unit = lib.unitVector(sig.dir);
+
+  yield ctx.emit(
+    "sectors 报" + dirText(sig.dir) + " " + round1(sig.dist) + " 格能走出室外，朝那边走",
+    "act"
+  );
+
+  yield* walkToward(ctx, cfg, sig.dir, Math.max(0, sig.dist - 1), outsideNow);
+  if (outsideNow(ctx.raw() || {})) return { ok: true, how: "toggle", note: "顺着切换点走了出来" };
+
+  yield* call(ctx, cfg, "nav_goto", {
+    x: Math.round(here.x + unit.x * (sig.dist + 1)),
+    y: Math.round(here.y + unit.y * (sig.dist + 1)),
+    z: floorOf(ctx.raw() || {}, floor0),
+    run: false,
+    allowHop: true,
+    allowWindow: true,
+    threatGuard: false,
+    bleedGuard: false,
+    arrivalRadius: 1,
+    timeoutMs: EXIT_MS
+  });
+  if ((yield* waitOutside(ctx, EXIT_ROUNDS)) === true) {
+    return { ok: true, how: "toggle", note: "顺着切换点走了出来" };
+  }
+
+  yield* call(ctx, cfg, "nav_head", {
+    dir: sig.dir,
+    dist: 3,
+    run: false,
+    threatGuard: false,
+    bleedGuard: false
+  });
+  if ((yield* waitOutside(ctx, EXIT_ROUNDS)) === true) {
+    return { ok: true, how: "toggle", note: "顺着切换点走了出来" };
+  }
+  return { ok: false, note: "那个切换点没能走出去" };
+}
+
+/**
+ * 出门的总入口：先试 doors 快照里朝外的门窗，再退回 sectors 的切换点。
+ * 返回 { ok, how, note }。
+ */
+function* leaveBuilding(ctx, cfg) {
+  if (outsideNow(ctx.raw() || {})) return { ok: true, how: "already_outside", note: "本来就在室外" };
+
+  let tried = 0;
+
+  for (const row of exitRows(ctx.raw() || {}, floorOf(ctx.raw() || {}, cfg.floor))) {
+    if (tried >= EXIT_TRIES || cfg.left <= 0) break;
+    tried += 1;
+    const kindText = kindOf(row) === "window" ? "窗" : "门";
+    yield ctx.emit(
+      "门在这边一格内有一扇朝外的" + kindText + "，走过去推开",
+      "act"
+    );
+    const result = yield* exitThroughRow(ctx, cfg, row);
+    if (result.ok === true) return result;
+    yield ctx.emit("那扇" + kindText + "没出去（" + String(result.note || "没辙") + "），换一处", "warn");
+  }
+
+  const scan = scanSectors(ctx.raw() || {});
+  for (const sig of scan.toggles) {
+    if (tried >= EXIT_TRIES || cfg.left <= 0) break;
+    tried += 1;
+    const result = yield* exitOnToggle(ctx, cfg, sig);
+    if (result.ok === true) return result;
+    yield ctx.emit("那个切换点没出去（" + String(result.note || "没辙") + "），换下一处", "warn");
+  }
+
+  const doors = doorsOf(ctx.raw() || {}).length;
+  return {
+    ok: false,
+    how: "none",
+    note: doors === 0 ? "门窗快照是空的、sectors 也没有能走出去的切换点" : "能看到的门窗都走不出去"
+  };
+}
+
+/* ── 下一栋楼：候选表 ───────────────────────────────────────── */
+
+/**
+ * 出门之后「下一栋楼」的候选，两路信号摊平成一张表：
+ *   一、doors 行里的门窗：看得见门就知道楼在哪，而且还能直接点它（approach + open）；
+ *   二、sectors 的 indoorOutdoorToggleDist：20 格内唯一能提前发现入口的尺。
+ * 搜过的楼（buildingId / 进入点 8 格内）与试死的目标一律跳过。
+ */
+function nextTargets(raw, cfg) {
+  const here = posOf(raw);
+  const floor = floorOf(raw, cfg.floor);
+  const out = [];
+
+  for (const row of doorsOf(raw)) {
+    if (!row) continue;
+    if (row.barricaded === true) continue;
+    const kind = kindOf(row);
+    if (kind === "") continue;
+    if (kind === "door" && row.locked === true) continue;
+    if (kind === "window" && row.climbable === false) continue;
+    const rowZ = Number(row.z);
+    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
+
+    const key = "row:" + String(row.objectKey);
+    if (cfg.dead[key] === true) continue;
+    if (visitedBuilding(cfg, row)) continue;
+
+    const at = { x: num(row.x, here.x), y: num(row.y, here.y) };
+    if (nearEntered(cfg, at)) continue;
+    const distance = lib.distanceBetween(here, at);
+    if (distance > cfg.maxDist + 4) continue;
+    out.push({ kind: "door", key: key, row: row, at: at, z: rowZ, distance: distance });
+  }
+
+  for (const sig of scanSectors(raw).toggles) {
+    const key = "toggle:" + sig.dir + "@" + Math.round(sig.dist);
+    if (cfg.dead[key] === true) continue;
+    const unit = lib.unitVector(sig.dir);
+    const at = {
+      x: Math.round(here.x + unit.x * (sig.dist + 1)),
+      y: Math.round(here.y + unit.y * (sig.dist + 1))
+    };
+    if (nearEntered(cfg, at)) continue;
+    if (sig.dist > cfg.maxDist + 4) continue;
+    out.push({ kind: "toggle", key: key, dir: sig.dir, dist: sig.dist, at: at, z: floor, distance: sig.dist });
+  }
+
+  out.sort((left, right) => left.distance - right.distance);
+  return out;
+}
+
+/* ── 进屋 ───────────────────────────────────────────────────── */
+
+/** 走到一扇门 / 窗并真的进去；能进去返回 { ok:true, note }。 */
+function* enterThroughRow(ctx, cfg, row) {
+  const kind = kindOf(row);
+  const kindText = kind === "window" ? "窗" : "门";
+  const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, cfg.floor);
+
+  const approach = yield* call(ctx, cfg, "nav_approach", {
+    x: Number(row.x),
+    y: Number(row.y),
+    z: z
+  });
+  if (!approach || approach.ok !== true) return { ok: false, note: "走不到那扇" + kindText };
+
+  const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+  if (live.barricaded === true) return { ok: false, note: "那扇" + kindText + "被钉死了" };
+
+  if (kind === "window") {
+    let climb = yield* call(ctx, cfg, "climb_window", { objectKey: live.objectKey });
     if (!climb || climb.ok !== true) {
-      yield* call(ctx, cfg, "door_toggle", { objectKey: row.objectKey, op: "open" });
-      climb = yield* call(ctx, cfg, "climb_window", { objectKey: row.objectKey });
+      yield* call(ctx, cfg, "door_toggle", { objectKey: live.objectKey, op: "open" });
+      climb = yield* call(ctx, cfg, "climb_window", { objectKey: live.objectKey });
     }
-    if (!climb || climb.ok !== true) return false;
+    if (!climb || climb.ok !== true) return { ok: false, note: "翻不进去" };
   } else {
-    if (row.open !== true) {
-      const opened = yield* call(ctx, cfg, "door_toggle", { objectKey: row.objectKey, op: "open" });
-      if (!opened || opened.ok !== true) return false;
+    if (live.open !== true) {
+      const opened = yield* call(ctx, cfg, "door_toggle", { objectKey: live.objectKey, op: "open" });
+      if (!opened || opened.ok !== true) return { ok: false, note: "门打不开" };
     }
-    const square = row.insideSquare;
+    const square = live.insideSquare || row.insideSquare;
     const goal = square && Number.isFinite(Number(square.x)) && Number.isFinite(Number(square.y))
       ? {
         x: Math.round(Number(square.x)),
         y: Math.round(Number(square.y)),
         z: Number.isFinite(Number(square.z)) ? Number(square.z) : z
       }
-      : { x: Math.round(Number(row.x)), y: Math.round(Number(row.y)), z: z };
+      : { x: Math.round(Number(live.x)), y: Math.round(Number(live.y)), z: z };
     yield* call(ctx, cfg, "nav_goto", {
       x: goal.x,
       y: goal.y,
@@ -466,135 +902,152 @@ function* enterThroughRow(ctx, cfg, row) {
     });
   }
 
-  return (yield* waitInside(ctx, ENTER_ROUNDS)) === true;
+  if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
+    return { ok: true, how: kind, note: "从" + kindText + "进了屋" };
+  }
+  return { ok: false, note: "门开了没迈进去" };
 }
 
 /**
- * 按 sectors 的指引进屋。顺序：
- *   一、室内外切换点（最近的那个先试）：走到「该距离 - 1」格，
- *       再 nav_goto 落进那一格（allowWindow true），回读 isOutside 验收；
- *       落点被门吃掉时朝同一方位再顶两格。
- *   二、门窗信号：走到 2 格内，doors 快照里有行就 nav_approach + 开门 / 翻窗 +
- *       走进屋里；快照是空的（采样缝隙）就直接朝 sectors 指的那一格硬走一次。
- *   三、都没有：如实返回没进去。
- * 返回 { ok, how, note }。
+ * sectors 的室内外切换点：走到「该距离 - 1」格，再 nav_goto 落进那一格（allowWindow true），
+ * 回读 isOutside 验收；落点被门吃掉时朝同一方位再顶两格。
  */
-function* enterIndoors(ctx, cfg, plan) {
-  const startRaw = ctx.raw() || {};
-  if (insideOf(startRaw)) return { ok: true, how: "already_inside", note: "起步就在室内" };
+function* enterOnToggleSignal(ctx, cfg, sig) {
+  const raw0 = ctx.raw() || {};
+  const here = posOf(raw0);
+  const floor0 = floorOf(raw0, cfg.floor);
+  const unit = lib.unitVector(sig.dir);
 
-  let tried = 0;
+  yield ctx.emit(
+    "sectors 报" + dirText(sig.dir) + " " + round1(sig.dist) + " 格会从室外变室内，走过去看看",
+    "act"
+  );
 
-  for (const sig of plan.toggles) {
-    if (tried >= ENTRANCE_TRIES || cfg.left <= 0) break;
-    tried += 1;
-    const raw0 = ctx.raw() || {};
-    const here = posOf(raw0);
-    const floor0 = floorOf(raw0, 0);
-    const unit = lib.unitVector(sig.dir);
-
-    yield ctx.emit(
-      "sectors 报" + dirText(sig.dir) + " " + round1(sig.dist) + " 格会从室外变室内，走过去看看",
-      "act"
-    );
-
-    yield* walkToward(ctx, cfg, sig.dir, Math.max(0, sig.dist - 1));
-    if (insideOf(ctx.raw() || {})) {
-      const at = posOf(ctx.raw() || {});
-      return { ok: true, how: "toggle", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-    }
-
-    yield* call(ctx, cfg, "nav_goto", {
-      x: Math.round(here.x + unit.x * (sig.dist + 1)),
-      y: Math.round(here.y + unit.y * (sig.dist + 1)),
-      z: floorOf(ctx.raw() || {}, floor0),
-      run: false,
-      allowHop: true,
-      allowWindow: true,
-      threatGuard: false,
-      bleedGuard: false,
-      arrivalRadius: 1,
-      timeoutMs: ENTER_MS
-    });
-
-    if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
-      const at = posOf(ctx.raw() || {});
-      return { ok: true, how: "toggle", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-    }
-
-    yield* call(ctx, cfg, "nav_head", {
-      dir: sig.dir,
-      dist: 2,
-      run: false,
-      threatGuard: false,
-      bleedGuard: false
-    });
-    if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
-      const at = posOf(ctx.raw() || {});
-      return { ok: true, how: "toggle", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-    }
-    yield ctx.emit("那个切换点没进去，换下一处", "warn");
+  yield* walkToward(ctx, cfg, sig.dir, Math.max(0, sig.dist - 1), insideOf);
+  if (insideOf(ctx.raw() || {})) {
+    return { ok: true, how: "toggle", note: "顺着切换点走进了室内" };
   }
 
-  for (const sig of plan.entrances) {
-    if (tried >= ENTRANCE_TRIES || cfg.left <= 0) break;
-    tried += 1;
-    const raw0 = ctx.raw() || {};
-    const here = posOf(raw0);
-    const floor0 = floorOf(raw0, 0);
-    const unit = lib.unitVector(sig.dir);
-    const kindText = sig.kind === "window" ? "窗" : "门";
-
-    yield ctx.emit(
-      "sectors 报" + dirText(sig.dir) + " " + round1(sig.dist) + " 格有" + kindText + "，走过去",
-      "act"
-    );
-
-    yield* walkToward(ctx, cfg, sig.dir, Math.max(0, sig.dist - DOOR_REACH));
-    if (insideOf(ctx.raw() || {})) {
-      const at = posOf(ctx.raw() || {});
-      return { ok: true, how: "door", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-    }
-
-    // 快照里有门窗行：近距离操作它，比硬走可靠。
-    for (const row of doorCandidates(ctx.raw() || {}, floorOf(ctx.raw() || {}, floor0))) {
-      if (cfg.left <= 0) break;
-      if (kindOf(row) !== sig.kind) continue;
-      if ((yield* enterThroughRow(ctx, cfg, row)) === true) {
-        const at = posOf(ctx.raw() || {});
-        return { ok: true, how: "door", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-      }
-    }
-
-    // 快照是空的（门窗的采样半径只有几格）：sectors 已经指明方位与距离，直接朝那一格硬走。
-    yield* call(ctx, cfg, "nav_goto", {
-      x: Math.round(here.x + unit.x * (sig.dist + 1)),
-      y: Math.round(here.y + unit.y * (sig.dist + 1)),
-      z: floorOf(ctx.raw() || {}, floor0),
-      run: false,
-      allowHop: true,
-      allowWindow: true,
-      threatGuard: false,
-      bleedGuard: false,
-      arrivalRadius: 1,
-      timeoutMs: ENTER_MS
-    });
-    if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
-      const at = posOf(ctx.raw() || {});
-      return { ok: true, how: "door", note: "在 (" + Math.round(at.x) + "," + Math.round(at.y) + ") 进了室内" };
-    }
-    yield ctx.emit("那处" + kindText + "没进得去，换下一处", "warn");
+  yield* call(ctx, cfg, "nav_goto", {
+    x: Math.round(here.x + unit.x * (sig.dist + 1)),
+    y: Math.round(here.y + unit.y * (sig.dist + 1)),
+    z: floorOf(ctx.raw() || {}, floor0),
+    run: false,
+    allowHop: true,
+    allowWindow: true,
+    threatGuard: false,
+    bleedGuard: false,
+    arrivalRadius: 1,
+    timeoutMs: ENTER_MS
+  });
+  if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
+    return { ok: true, how: "toggle", note: "顺着切换点走进了室内" };
   }
 
-  return { ok: false, how: "none", note: "sectors 没给出能用的入口" };
+  yield* call(ctx, cfg, "nav_head", {
+    dir: sig.dir,
+    dist: 2,
+    run: false,
+    threatGuard: false,
+    bleedGuard: false
+  });
+  if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
+    return { ok: true, how: "toggle", note: "顺着切换点走进了室内" };
+  }
+  return { ok: false, note: "那个切换点没进去" };
+}
+
+/**
+ * 进一栋楼：切换点候选要走过去再重新量距离（sectors 的距离是相对当前坐标的，
+ * 走了一段之后就过期了），门窗候选则直接近距离操作。
+ */
+function* enterTarget(ctx, cfg, target) {
+  if (target.kind === "door") return yield* enterThroughRow(ctx, cfg, target.row);
+
+  const distance = lib.distanceBetween(posOf(ctx.raw() || {}), target.at);
+  if (distance > 3) {
+    yield ctx.emit(
+      "sectors 报" + dirText(target.dir) + " 那一边 " + round1(target.dist) + " 格有屋子，走过去",
+      "act"
+    );
+    yield* travelTo(ctx, cfg, target.at, 2);
+    if (insideOf(ctx.raw() || {})) {
+      return { ok: true, how: "toggle", note: "半路就走进了室内" };
+    }
+  }
+
+  // 距离过期了：用最新一帧重新量同一个方位的切换点。
+  const fresh = scanSectors(ctx.raw() || {});
+  for (const sig of fresh.toggles) {
+    if (sig.dir !== target.dir) continue;
+    const result = yield* enterOnToggleSignal(ctx, cfg, sig);
+    if (result.ok === true) return result;
+    break;
+  }
+
+  // sectors 不再报这个方向：直接朝刚才算出来的那一格硬走一次。
+  yield* call(ctx, cfg, "nav_goto", {
+    x: target.at.x,
+    y: target.at.y,
+    z: target.z,
+    run: false,
+    allowHop: true,
+    allowWindow: true,
+    threatGuard: false,
+    bleedGuard: false,
+    arrivalRadius: 1,
+    timeoutMs: ENTER_MS
+  });
+  if ((yield* waitInside(ctx, ENTER_ROUNDS)) === true) {
+    return { ok: true, how: "toggle", note: "硬走那一格进了屋" };
+  }
+  return { ok: false, note: "走到那一带也没进屋" };
+}
+
+/* ── 没看见楼时：朝最空的方向探一段，再重扫 ─────────────────── */
+
+function* probeOpen(ctx, cfg) {
+  const raw = ctx.raw() || {};
+  const open = typeof lib.openestSector === "function"
+    ? lib.openestSector(sectorEntries(raw), { minClear: 4 })
+    : null;
+
+  let dir = "";
+  let span = 14;
+  if (open) {
+    dir = String(open.dir || "").toUpperCase();
+    span = Math.min(16, Math.max(6, Math.round(num(open.clearDist, 14))));
+  }
+  if (dir === "" || cfg.dead["dir:" + dir] === true) {
+    let best = null;
+    for (const entry of sectorEntries(raw)) {
+      const one = String((entry && entry.dir) || "").toUpperCase();
+      if (one === "" || cfg.dead["dir:" + one] === true) continue;
+      const clear = Number(entry.clearDist);
+      if (!Number.isFinite(clear) || clear < 3) continue;
+      if (best === null || clear > best.clear) best = { dir: one, clear: clear };
+    }
+    dir = best === null ? "" : best.dir;
+    if (best !== null) span = Math.min(16, Math.max(6, Math.round(best.clear)));
+  }
+  if (dir === "") return { ok: false };
+
+  cfg.probes += 1;
+  const before = posOf(ctx.raw() || {});
+  yield ctx.emit("附近没看见别的楼，朝" + dirText(dir) + "走 " + span + " 格再找", "act");
+  yield* walkToward(ctx, cfg, dir, span, null);
+  const moved = lib.distanceBetween(before, posOf(ctx.raw() || {}));
+  if (moved < 1) {
+    cfg.dead["dir:" + dir] = true;
+    return { ok: false };
+  }
+  return { ok: true };
 }
 
 /* ── 拿 + 穿 ────────────────────────────────────────────────── */
 
 /**
  * 把清单里的鞋一双双试过去：走过去 / 拿起来 / 穿上，每一步都回读验收。
- * rec 是跨趟共享的账：{ carried, lastError, grabbedName, wearAttempts }。
- * 穿上就直接返回 { ok:true, message }，由 run 收尾；一双没穿上返回 { ok:false }。
  */
 function* tryWearAll(ctx, cfg, candidates, rec, maxWeight, tries) {
   for (const entry of candidates) {
@@ -695,6 +1148,38 @@ function* tryWearAll(ctx, cfg, candidates, rec, maxWeight, tries) {
   return { ok: false, message: "" };
 }
 
+/**
+ * 在当前这一帧的半径内找鞋：扫 → 拿 → 穿。
+ * 顺手记两件账：这一趟看过哪些容器（去重）、哪些容器已经翻过（下次跳过）。
+ * 返回 { found, count, message }。
+ */
+function* searchHere(ctx, cfg, rec, maxWeight, tries, label) {
+  const raw = ctx.raw() || {};
+  const candidates = shoeCandidates(raw, cfg.maxDist, rec.tried, cfg.seenBoxes);
+  if (candidates.length === 0) return { found: false, count: 0, message: "" };
+
+  cfg.shoesSeen += candidates.length;
+  yield ctx.emit(
+    label + "看到 " + candidates.length + " 双能穿的鞋，过去拿",
+    "act"
+  );
+
+  const attempt = yield* tryWearAll(ctx, cfg, candidates, rec, maxWeight, tries);
+  for (const entry of candidates) {
+    const key = entry.from === "inventory" ? "" : String(entry.from || "");
+    if (key !== "") rec.tried[key] = true;
+  }
+  return { found: attempt.ok === true, count: candidates.length, message: attempt.message };
+}
+
+/* ── 收尾报告 ───────────────────────────────────────────────── */
+
+/** 「搜了 N 栋楼、看过 M 个容器」——收尾三句话里的前两句，一处口径。 */
+function tallyText(cfg) {
+  const boxes = Object.keys(cfg.seenBoxes).length;
+  return "搜了 " + cfg.searched + " 栋楼、看过 " + boxes + " 个容器";
+}
+
 /* ── 主体 ───────────────────────────────────────────────────── */
 
 export function* run(params, ctx) {
@@ -702,10 +1187,11 @@ export function* run(params, ctx) {
   const asked = Number(options.maxDist);
   const maxDistance = Number.isFinite(asked) && asked > 0 ? asked : DEFAULT_RADIUS;
   const tries = Math.max(1, Math.round(Number(options.tries) || 3));
+  const maxBuildings = Math.max(1, Math.round(num(options.maxBuildings, DEFAULT_MAX_BUILDINGS)));
   const enterBuildings = options.enterBuildings !== false;
 
   const startRaw = ctx.raw() || {};
-  if ((((startRaw || {}).state || {}).playerDead) === true) {
+  if (((startRaw || {}).state || {}).playerDead === true) {
     return ctx.done("人已经死了，找鞋这趟不出发");
   }
 
@@ -721,14 +1207,29 @@ export function* run(params, ctx) {
   const cfg = {
     left: STEP_LIMIT,
     startTick: Number.isFinite(startTick) && startTick > 0 ? startTick : null,
-    maxMs: Math.max(10000, num(options.maxMs, DEFAULT_MAX_MS))
+    maxMs: Math.max(10000, num(options.maxMs, DEFAULT_MAX_MS)),
+    maxDist: maxDistance,
+    maxBuildings: maxBuildings,
+    floor: floorOf(startRaw, 0),
+    searched: 0,
+    enteredCount: 0,
+    shoesSeen: 0,
+    walked: 0,
+    probes: 0,
+    visited: {},
+    entered: [],
+    dead: {},
+    seenBoxes: {},
+    timedOut: false,
+    leaveNote: ""
   };
   const maxWeight = Number(startState.maxWeight) || 12;
   const rec = {
     carried: liveWeight(startRaw, 0),
     lastError: "",
     grabbedName: null,
-    wearAttempts: 0
+    wearAttempts: 0,
+    tried: {}
   };
 
   /** 这一趟的时间闸门：读不到 tick 就不设限。 */
@@ -739,109 +1240,133 @@ export function* run(params, ctx) {
     return tick - cfg.startTick >= cfg.maxMs;
   };
 
+  const startInside = insideOf(startRaw);
+  if (startInside) {
+    // 起步就在室内：这一栋算搜过，位置也记下来，免得一会儿又绕回同一栋。
+    noteBuilding(cfg, startRaw, posOf(startRaw));
+    cfg.searched = 1;
+  }
+
   const nearest = nearestZombie(startRaw);
   yield ctx.emit(
     "找鞋：赤脚（" + (before.known ? "shoesCondition=" + String(before.condition) : "快照读不到鞋") +
-      "），半径 " + maxDistance + " 格" + (Number.isFinite(nearest) && nearest < 8 ? "，身边有僵尸" : ""),
+      "），半径 " + maxDistance + " 格、最多进 " + maxBuildings + " 栋楼" +
+      (Number.isFinite(nearest) && nearest < 8 ? "，身边有僵尸" : ""),
     "act"
   );
+  if (startInside) {
+    yield ctx.emit("起步就在屋里，先在屋里扫，扫不到就推门出去找下一栋", "act");
+  }
 
-  let candidates = shoeCandidates(startRaw, maxDistance);
-  let searchedIndoors = false;
-  let indoorNote = "";
+  // ── 一、眼前这一片先扫干净 ──────────────────────────────────
+  let pass = yield* searchHere(ctx, cfg, rec, maxWeight, tries, "附近");
+  if (pass.found) {
+    return ctx.done(pass.message + "（" + tallyText(cfg) + "）");
+  }
 
-  // ── 一条鞋都没看见：先按 sectors 进屋，再收工（第 22 代，16 格教训）──
-  if (candidates.length === 0 && enterBuildings) {
-    const plan = indoorsPlan(startRaw);
-    if (plan.worth) {
-      const why = plan.empty
-        ? "周边门窗与容器全为空（" + maxDistance + " 格内也没看见鞋）"
-        : "半径内没有鞋";
-      yield ctx.emit(why + "，按 sectors 的室内外切换点进屋搜鞋", "act");
-      const indoorBudget = Math.min(INDOOR_STEP_LIMIT, cfg.left);
-      const savedLeft = cfg.left;
-      cfg.left = indoorBudget;
-      const entered = yield* enterIndoors(ctx, cfg, plan);
-      const usedIndoor = indoorBudget - cfg.left;
-      cfg.left = savedLeft - usedIndoor;
-      searchedIndoors = true;
-      indoorNote = entered.note;
-      if (entered.ok) {
-        yield ctx.emit(indoorNote + "，先看看屋里的柜子和架子", "gain");
-        yield* waitContainers(ctx, CONTAINER_ROUNDS);
-        candidates = shoeCandidates(ctx.raw() || {}, maxDistance);
-        if (candidates.length === 0) {
-          yield ctx.emit("屋里能看到的容器里也没有鞋", "warn");
-        }
-      } else {
-        yield ctx.emit("没进得去（" + indoorNote + "）", "warn");
+  // ── 二、最多搜 maxBuildings 栋楼（含起步这一栋）──────────────
+  if (enterBuildings) {
+    for (let guard = 0; guard < LOOP_GUARD; guard += 1) {
+      if (cfg.left <= 0) break;
+      if (timeUp() === true) {
+        cfg.timedOut = true;
+        break;
       }
-    }
-  }
+      if (cfg.searched >= cfg.maxBuildings) break;
 
-  if (candidates.length === 0) {
-    const plan = indoorsPlan(ctx.raw() || {});
-    let boxes = 0;
-    for (const box of boxesOf(ctx.raw() || {})) {
-      const distance = Number(box.distance);
-      if (!Number.isFinite(distance) || distance <= maxDistance) boxes += 1;
-    }
-    const head = maxDistance + " 格内的 " + boxes + " 个容器和背包里都没有能穿的鞋";
-    const tail = searchedIndoors
-      ? "；sectors 那边也没能进屋（" + indoorNote + "）"
-      : (plan.worth ? "；也没来得及进屋" : "；sectors 连室内外切换点都没报");
-    return ctx.done("附近没有鞋：" + head + tail);
-  }
+      // 已经在室内：这一栋翻完了，先出去（出门本身不计进「进过几栋」）。
+      if (insideOf(ctx.raw() || {})) {
+        noteBuilding(cfg, ctx.raw() || {}, posOf(ctx.raw() || {}));
+        const saved = cfg.left;
+        const budget = Math.min(BUILDING_STEP_LIMIT, cfg.left);
+        cfg.left = budget;
+        const out = yield* leaveBuilding(ctx, cfg);
+        const used = budget - cfg.left;
+        cfg.left = Math.max(0, saved - used);
 
-  // ── 拿 + 穿 ─────────────────────────────────────────────────
-  const first = yield* tryWearAll(ctx, cfg, candidates, rec, maxWeight, tries);
-  if (first.ok) return ctx.done(first.message);
-
-  // 第一轮一双都没弄上脚：进屋再试一次（屋里往往有成双的鞋）。
-  if (!searchedIndoors && enterBuildings && cfg.left > 0 && !timeUp()) {
-    const plan = indoorsPlan(ctx.raw() || {});
-    if (plan.worth) {
-      yield ctx.emit("这一轮没弄上脚，进屋再找一次", "warn");
-      const indoorBudget = Math.min(INDOOR_STEP_LIMIT, cfg.left);
-      const savedLeft = cfg.left;
-      cfg.left = indoorBudget;
-      const entered = yield* enterIndoors(ctx, cfg, plan);
-      const usedIndoor = indoorBudget - cfg.left;
-      cfg.left = savedLeft - usedIndoor;
-      searchedIndoors = true;
-      indoorNote = entered.note;
-      if (entered.ok) {
-        yield* waitContainers(ctx, CONTAINER_ROUNDS);
-        const indoors = shoeCandidates(ctx.raw() || {}, maxDistance);
-        if (indoors.length > 0) {
-          const second = yield* tryWearAll(ctx, cfg, indoors, rec, maxWeight, tries);
-          if (second.ok) return ctx.done(second.message);
+        if (out.ok !== true) {
+          cfg.leaveNote = String(out.note || "找不到路出去");
+          yield ctx.emit("这一栋走不出去（" + cfg.leaveNote + "）", "warn");
+          break;
         }
+        yield ctx.emit("出门了，人是站在室外的，接着找下一栋", "gain");
+
+        // 出门后重新扫 containers：屋外这一带往往也有东西。
+        pass = yield* searchHere(ctx, cfg, rec, maxWeight, tries, "门外");
+        if (pass.found) {
+          return ctx.done(pass.message + "（" + tallyText(cfg) + "）");
+        }
+        continue;
       }
+
+      // 站在室外：挑下一栋。
+      const targets = nextTargets(ctx.raw() || {}, cfg);
+      if (targets.length === 0) {
+        if (cfg.probes >= PROBE_LIMIT) break;
+        const probe = yield* probeOpen(ctx, cfg);
+        if (probe.ok !== true) break;
+        pass = yield* searchHere(ctx, cfg, rec, maxWeight, tries, "那一段路上");
+        if (pass.found) {
+          return ctx.done(pass.message + "（" + tallyText(cfg) + "）");
+        }
+        continue;
+      }
+
+      const target = targets[0];
+      const saved = cfg.left;
+      const budget = Math.min(BUILDING_STEP_LIMIT, cfg.left);
+      cfg.left = budget;
+      const entered = yield* enterTarget(ctx, cfg, target);
+      const used = budget - cfg.left;
+      cfg.left = Math.max(0, saved - used);
+
+      if (entered.ok === true) {
+        cfg.enteredCount += 1;
+        cfg.searched += 1;
+        noteBuilding(cfg, ctx.raw() || {}, posOf(ctx.raw() || {}));
+        cfg.floor = floorOf(ctx.raw() || {}, cfg.floor);
+        yield ctx.emit("进了第 " + cfg.enteredCount + " 栋楼（" + String(entered.note || "进了屋") + "），翻柜子", "gain");
+
+        // 容器快照要几帧才落地，进屋那几帧常常还是上一栋的数据。
+        yield* waitContainers(ctx, CONTAINER_ROUNDS);
+        pass = yield* searchHere(ctx, cfg, rec, maxWeight, tries, "这栋楼里");
+        if (pass.found) {
+          return ctx.done(pass.message + "（" + tallyText(cfg) + "）");
+        }
+        yield ctx.emit("这栋楼里也没有鞋，出去找下一栋", "warn");
+        continue;
+      }
+
+      cfg.dead[target.key] = true;
+      yield ctx.emit("那一处进不去（" + String(entered.note || "没辙") + "），换下一个入口", "warn");
     }
   }
 
-  // ── 收尾：把「到底穿上了没有」和「为什么没穿上」分开说清 ─────
+  // ── 三、收尾：说清搜了几栋楼、看过几个容器、鞋到底穿上没有 ────
   const after = lib.shoeState(ctx.raw() || {});
+  const tally = tallyText(cfg);
+  const verdict = footVerdict(ctx.raw() || {});
   if (after.known && after.condition !== null && after.condition > 0) {
-    return ctx.done("脚上有鞋了（耐久 " + Math.round(after.condition) + "）");
+    return ctx.done(tally + "，脚上有鞋了（耐久 " + Math.round(after.condition) + "）");
   }
 
-  const note = rec.lastError ? "（" + rec.lastError + "）" : "";
-  const indoorPart = searchedIndoors ? "，进屋也看过（" + indoorNote + "）" : "";
+  const head = [];
+  if (cfg.timedOut === true) head.push("超时收工（" + Math.round(cfg.maxMs / 1000) + " 秒）");
+  else if (cfg.left <= 0) head.push("步数用完了");
+  if (cfg.leaveNote !== "") head.push("那一栋走不出去（" + cfg.leaveNote + "）");
+  const prefix = head.length > 0 ? head.join("，") + "：" : "";
+  const why = rec.lastError ? "（" + rec.lastError + "）" : "";
+
   if (rec.grabbedName !== null) {
     // 拿在手上但没穿上：如实说，别说成穿好了。
-    return ctx.done(
-      "拿上了 " + rec.grabbedName + "，但没穿上，脚还是光的" + note
-    );
+    return ctx.done(prefix + tally + "，拿上了 " + rec.grabbedName + " 但没穿上，" + verdict + why);
   }
-  if (rec.wearAttempts === 0) {
-    return ctx.done(
-      "附近有 " + candidates.length + " 双鞋，可一双都没拿到手" +
-        (cfg.left <= 0 ? "（步数用完了）" : "") + indoorPart + note
-    );
-  }
-  return ctx.done(
-    "附近有 " + candidates.length + " 双能穿的鞋，没一双弄到脚上，脚还是光的" + indoorPart + note
-  );
+
+  const seenText = cfg.shoesSeen > 0
+    ? "看见 " + cfg.shoesSeen + " 双能穿的鞋，一双也没弄到脚上"
+    : "一双能穿的鞋都没看见";
+  const tail = enterBuildings && cfg.searched <= 1
+    ? "，也只来得及搜这一栋"
+    : "";
+  return ctx.done(prefix + tally + "，" + seenText + tail + "，" + verdict + why);
 }
