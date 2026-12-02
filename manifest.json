@@ -22,9 +22,9 @@
       "summary": "tactics 的 4 格逃跑线同样每 250ms 下发撤离令，会和 guard 一起把引擎自发的 zombie_at_arm / critical_melee_escape 顶成 cancelled（第 7 代斧头在手 60 分钟击杀 0 的签名）。新增独立近战闸门 meleeGate，排在落地保护之前：curre…"
     },
     "reflex/motion.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "现场实测：dist=60 的 nav_head 经常立刻回 arrived 却只位移个位数格，桥回的 ok 只代表意图被接受。反射每帧只能下发一个动作，所以拆段必须做成跨帧状态机：nav_head 的 dist>20、nav_goto 落点直线>20 格一律拆成每段不超过 MAX_HOP(20) 格；第 k 段落脚点…"
+      "summary": "motion 的光脚护栏自带一份赤脚判据，必须与 guard 口径完全一致。第 20 代那条「赤脚撤离降成慢走」在本世代（出生自带鞋、shoesCondition=24/24）一次都不该触发：barefootNow() 收敛为鞋槽有有限数值即由它决定（>0 有鞋、<=0 磨穿），null 才算没鞋，缺数据一律按有鞋处…"
     },
     "reflex/idle.js": {
       "version": 7,

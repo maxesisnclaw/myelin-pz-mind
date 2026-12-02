@@ -30,8 +30,6 @@
  *   · 引擎自己开始挥砍，currentActions 里出现 zombie_at_arm / critical_melee_escape；
  *   · 而本反射因为 nearest < 3.5 每 250ms 下发一条撤离令，把那一刀 preempt 成 cancelled；
  *   · 结果人一直退、僵尸一直追、刀一次也没落下去，最后被咬颈从 50% 掉到 0。
- * 落地保护（第 17 代）只认搬运 / 握武器 / 开门，唯独没认近战 —— 而近战恰恰是最需要
- * 「这一帧别插嘴」的动作：一次挥砍约半秒，被顶掉一次就等于白挨一次咬。
  * → 加 MELEE_ACTION_HINT，身体正在挥砍时本帧直接闭嘴。
  *   刻意不把「僵尸在靠近」这类描述性状态算进来（那会让反射长期静音），
  *   只认真正在执行的攻击动作名。
@@ -40,46 +38,52 @@
  * 第 18 代只扫 currentActions。可挥砍是半秒级的短动作，4Hz 的采样里经常
  * 「刚发起 → 下一帧已经被顶掉」，于是在两帧之间它只出现在 recentActions 里，
  * 第 18 代就整段都看不见它，照样每 250ms 喊一次逃。
- * 第 7 代的签名正是这样：僵尸距离在 0.54m ~ 6.85m 之间反复摆动 15 分钟却始终不死。
  * → 一、挥砍判据扩到 state.currentActions **或** recentActions 最近 2 条，
  *      且那条记录的 outcome 未结束（cancelled / aborted / preempted 不算「正在挥」，
  *      没有 outcome 字段的按「还在跑」处理）。
  *   二、动作名补全：zombie_at_arm / ISMeleeAction / ISAttackAction / ISMeleeAttack /
  *      critical_melee_escape。
  *   三、唯一例外：血量 ≤ 15 **且** 2.5 格内被 ≥ 2 只僵尸围住 —— 那时逃跑优先。
- *      距离只认真正的 number（Number(null) === 0 的老债不许再犯）。
  *   四、带 12 秒卡死保护：同一条挥砍记录挂过 12 秒还没变，就不再为它静音整个反射。
- *   五、只屏蔽「动作」，不屏蔽「有僵尸靠近」这类描述 —— 否则整段交战都被静音，那是另一种死法。
+ *   五、只屏蔽「动作」，不屏蔽「有僵尸靠近」这类描述 —— 否则整段交战都被静音。
  *
  * ── 第 20 代：光着脚一样逃，但不许全速跑 ────────────────
- * 现场实测：这一代从 100% 掉到 93.9%，injuries 里 Foot_L（health 90.87 / pain 7.04）
- * 与 Foot_R（health 82.95 / pain 4.52）双双 scratched = true，状态被系统标成
- * 「赤脚磨伤(只能慢走)」，而 state.shoesCondition 是 null —— 鞋根本没有。
- * 死法与第 10 代一模一样：光脚跑 → 脚磨烂 → 只能慢走 → 僵尸贴住 → 空手被咬死。
- * 病因就在本文件这几行：撤离动作一律带着 lib.flee 的 run:true，
- * 脚上什么都没穿也照跑不误，每跑一步就加深一次伤口。
- * → 一、撤离动作一律过 walkOnly()：lib.dressing.barefootOf(raw) 为真时把 run 降成 false，
+ * 现场实测：这一代 injuries 里 Foot_L / Foot_R 双双 scratched = true，
+ * 状态被标成「赤脚磨伤(只能慢走)」，而 state.shoesCondition 是 null —— 鞋根本没有。
+ * 死法：光脚跑 → 脚磨烂 → 只能慢走 → 僵尸贴住 → 空手被咬死。
+ * → 一、撤离动作一律过 walkOnly()：真的赤脚时把 run 降成 false，
  *      并把原因写进 reason（flee_walk_barefoot），观众看得见这不是懒，是在护脚。
- *   二、**绝不因此不逃**：动作名、方向、落点一字不动，只把速度改慢 ——
- *      第 4/6 代那种「换了一道令、身体原地打转」绝不许重演。
+ *   二、**绝不因此不逃**：动作名、方向、落点一字不动，只把速度改慢。
  *   三、唯一例外：血量 ≤ 30（tactics / guard 同口径）时仍然全速跑。
- *      脚磨烂是慢性死，被咬到 30% 以下再慢走就是当场死。
  *
- * ── 第 21 代（本次）：超过 20 格的移动一律拆段，并且真的去量位移 ──────
+ * ── 第 21 代：超过 20 格的移动一律拆段，并且真的去量位移 ──────
  * 现场实测：dist=60 的一脚 nav_head 经常**立刻回 arrived，可身体只挪了个位数格**。
- * 桥回的 ok 只代表「意图被接受」，长距离一脚走完这条路在这台桥上根本不存在：
- * 意图刚落地就被判到达，人站在离目标五十格的地方，下一帧又算一条新的长令，
- * 于是每一帧都在「起跑 → 被宣告到达 → 重新起跑」，净位移接近零。
+ * 桥回的 ok 只代表「意图被接受」，长距离一脚走完这条路在这台桥上根本不存在。
  * → 拆段状态机（只在本文件里，不改 lib.flee 的方向与落点算法）：
  *   一、nav_head 的 dist > 20 就拆；nav_goto 的落点直线上超过 20 格也拆。
  *   二、每一段不超过 MAX_HOP(20) 格；第 k 段的落脚点固定在
  *      「起点 + 朝向 × (已推进量 + 本段格数)」这条线上，**同一段内每帧算出来的一模一样**，
- *      桥按续租处理，不会因为身体挪了两格就改道（第 20 代那条教训的同一套逻辑）。
+ *      桥按续租处理，不会因为身体挪了两格就改道。
  *   三、一段还在跑就返回 null，绝不去顶它；租约将尽时原样重发同一段（续租）。
- *   四、走完最后一段回读坐标验收：直线位移不到全程的 FULL_RATIO(0.6) 就重发，
- *      重发超过 MAX_RETRIES(2) 次仍然没挪动，就把身体交还其它槽位，不再死磕。
+ *   四、走完最后一段回读坐标验收：直线位移不到全程的 FULL_RATIO(0.6) 就重发。
  *   五、本项目的问题从来不是「算得不够准」，而是「算了就算到了」——
  *      所以这里唯一的验收判据是坐标，不是桥的回复。
+ *
+ * ── 第 33 代（本次，前提更正）：出生自带鞋 —— 护脚降级成兜底 ────────
+ * Bridge 0.7.6 起角色出生默认穿着标准衣裤、袜子和鞋。实测本世代现场：
+ *   · state.shoesCondition = 24/24、state.barefoot 不是 true；
+ *   · inventory 里 Base.Shoes_Random（bodyLocation base:shoes）equipped = true。
+ * 也就是说第 20 代那条「光脚夺路」的整段逻辑，在本世代**一次都不该触发**：
+ * 鞋在脚上还每帧跑一遍赤脚判据、还留着一条把 run 降成 false 的代码路径，
+ * 就是给「莫名其妙被降速」留了个后门。
+ * → 一、barefootNow() 收敛成和 reflex/guard.js 完全一致的唯一口径：
+ *      ① shoesCondition 是有限数字 → 它说了算（> 0 有鞋，≤ 0 磨穿）；
+ *      ② shoesCondition === null → 引擎明说鞋槽空；
+ *      ③ 都没有才看 state.barefoot 布尔；
+ *      ④ 字段整个缺失 → **按有鞋处理**（缺数据不许凭空降速）。
+ *   二、有鞋时 walkOnlyNow() 第一句就 false，walkAction() 一次都不调用，
+ *      reason 里永远不会出现 _barefoot 后缀 —— 撤离在本世代默认就是全速跑。
+ *   三、第 17 / 18 / 19 / 21 代的落地保护、近战保护、拆段状态机一个字都没动。
  */
 
 /**
@@ -105,9 +109,10 @@ const MELEE_GRACE_MS = 12000;
 const FRAME_MS = 250;
 
 /**
- * 光脚护栏（第 20 代）：光着脚撤离时只许慢走。
+ * 光脚护栏（第 20 代，第 33 代降级为兜底）：真的赤脚撤离时才只许慢走。
  * 血掉到这个值以下就不再护脚 —— 那时被咬死的风险已经高过磨脚。
  * 30 与 reflex/guard.js、reflex/tactics.js 的濒死线同口径，别各写一个数。
+ * 注意：本世代出生自带鞋，这一档数值平时根本读不到（barefootNow() 为 false 就提前返回）。
  */
 const BAREFOOT_RUN_HEALTH = 30;
 
@@ -415,23 +420,33 @@ function bodyHealthOf(raw) {
   return realNumber(state.health);
 }
 
-/* ── 光脚护栏（第 20 代）─────────────────────────────────────── */
+/* ── 光脚护栏（第 20 代，第 33 代降级为兜底）───────────────────── */
 
 /**
- * 现在是不是光着脚。唯一口径在 lib.dressing.barefootOf；
- * 取不到那个模块时用同一套判据兜底（shoesCondition === null 或 state.barefoot === true）。
- * 字段整个缺失不算光脚 —— 缺数据不许凭空把人降成慢走。
+ * 现在是不是真的光着脚。**全文件唯一口径**，与 reflex/guard.js 的 barefootNow() 完全一致。
+ *
+ * 第 33 代的前提更正（Bridge 0.7.6 起出生自带衣裤鞋袜，实测 shoesCondition = 24/24）：
+ * 「赤脚」不再是开局常态，所以这套判据只在鞋**磨穿或脱落**之后才该命中。
+ * 取值顺序：
+ *   1) state.shoesCondition 是有限数字 → 它说了算：> 0 有鞋，≤ 0 磨穿；
+ *   2) state.shoesCondition === null → 引擎明说鞋槽是空的（脱落 / 没穿过）；
+ *   3) 都没有时才看 state.barefoot 布尔；
+ *   4) 字段整个缺失 → **按有鞋处理**。
+ * 第 4 条是本次的关键：缺数据不许凭空把人降成慢走 ——
+ * 那正是「明明穿着鞋却被判赤脚」的后门。
  */
 function barefootNow(raw) {
-  const shared = lib.dressing;
-  if (shared && typeof shared.barefootOf === "function") return shared.barefootOf(raw) === true;
   const state = (raw || {}).state || {};
-  if (state.barefoot === true) return true;
-  return state.shoesCondition === null;
+  const condition = state.shoesCondition;
+  if (typeof condition === "number" && Number.isFinite(condition)) return condition <= 0;
+  if (condition === null) return true;
+  if (typeof state.barefoot === "boolean") return state.barefoot === true;
+  return false;
 }
 
 /**
- * 这一帧要不要把撤离降成慢走：光脚，而且血还没掉到「不跑就死」那一档。
+ * 这一帧要不要把撤离降成慢走：真的赤脚，而且血还没掉到「不跑就死」那一档。
+ * 有鞋（本世代默认）时第一句就返回 false —— 撤离照旧全速跑。
  * 血量读不到时按「要护脚」处理：磨烂脚是确定的伤害，被咬是不确定的。
  */
 function walkOnlyNow(raw) {
@@ -445,6 +460,7 @@ function walkOnlyNow(raw) {
  * 把一条移动动作的 run 降成 false。动作名、方向、落点、护栏开关一律不动 ——
  * 只改速度，绝不换动作：换动作等于换意图，那正是第 4/6 代原地打转的起因。
  * nav_* 的 run 在 params 上；技能自己的导航可能再包一层 params.params.run。
+ * 第 33 代：只在 walkOnlyNow() 为真时才被调用，有鞋时一次都不会进来。
  */
 function walkAction(action) {
   if (!action || typeof action !== "object") return action;
@@ -481,7 +497,8 @@ function fleeAction(raw) {
 
 /**
  * 本帧的撤离动作 + 该写进 reason 的标签。
- * 光脚时只把速度改成慢走，方向与落点原样保留：先活着走开，再谈脚。
+ * 只有真的赤脚才把速度改成慢走，方向与落点原样保留：先活着走开，再谈脚。
+ * 有鞋时 action 与 reason 都原样返回，reason 里不会有 _barefoot 后缀。
  */
 function pacedFlee(raw, reason) {
   const action = fleeAction(raw);
@@ -769,13 +786,9 @@ function meleeGate(raw) {
 
 export function step(view, raw, mem) {
   // 0a) 近战保护：斧头已经砍下去的时候，这一帧谁也不许喊逃。
-  //     第 7 代的现场：满耐久单手斧在手 60 分钟、击杀 0，
-  //     那一刀只来得及出现在 currentActions / recentActions 的一两帧里，
-  //     就被这里的撤离令顶成 cancelled。
   if (meleeGate(raw)) return { action: null, reason: "melee_action_in_flight" };
 
   // 0b) 动作落地保护：搬一件东西 / 握一把武器 / 开一扇门要约 1 秒不被打断。
-  //     这一条排在所有会返回 action 的分支之前，并且自己直接读 raw。
   if (landingGate(raw)) return { action: null, reason: "inventory_action_in_flight" };
 
   const intent = activeIntent(raw);
@@ -786,8 +799,9 @@ export function step(view, raw, mem) {
   if (intent && nearest > 2.5) return { action: null, reason: "yield_to_intent" };
 
   if (nearest < 3.5) {
-    // 光着脚：撤离动作照发，但只许慢走（flee_walk_barefoot），
-    // 除非血已经掉到 ≤ 30 —— 那时被咬死的风险高过磨脚，全速跑。
+    // 撤离动作照发。只有真的赤脚才降成慢走（reason 带 _barefoot 后缀），
+    // 除非血已经掉到 ≤ 30 —— 那时被咬死的风险高过磨脚。
+    // 第 33 代：本世代出生自带鞋，walkOnlyNow() 恒为 false，这里默认就是全速跑。
     const paced = pacedFlee(raw, "threat_on_the_way");
     if (!paced.action) return { action: null, reason: "no_real_threat" };
 
