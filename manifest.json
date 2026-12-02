@@ -180,6 +180,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场：沿一条线往东走 300 多格，doors/containers/landmarks 快照全程 count=0，只有 sectors 每帧给出八向的 indoorOutdoorToggleDist / doorDist / windowDist。indoorOutdoorToggleDist 是「走到这一格会从室…"
+    },
+    "skills/trek.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "nav_goto 对远目标常直接 nav_failed，nav_head 的 dist>20 常回执成功却几乎没位移，而手动一句一句 nav_head 走 1000 格不现实；grid_survey 把「一脚没走成」误判成「这一侧是墙」，在开阔地 8 段就收工。新增 trek：按 8 向罗盘方位每段 nav_head…"
     }
   }
 }
