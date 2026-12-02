@@ -27,9 +27,9 @@
       "summary": "现场实测：dist=60 的 nav_head 经常立刻回 arrived 却只位移个位数格，桥回的 ok 只代表意图被接受。反射每帧只能下发一个动作，所以拆段必须做成跨帧状态机：nav_head 的 dist>20、nav_goto 落点直线>20 格一律拆成每段不超过 MAX_HOP(20) 格；第 k 段落脚点…"
     },
     "reflex/idle.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "第 8 代死因：idle 的 nearestFreshDoor/rememberDoor 在没意图的间隙里把「距离<=6 且 open:true」的门一次次 close，现场站在建筑北墙外，door_toggle open 刚把门推开就被自己关回去，nav_goto 进楼连续 3 次 nav_failed，形成「开门…"
+      "summary": "第 17 代死因：整场 4 分钟摘要一直写「无敷料(撕不出布)」，第一口咬下去之后五处伤口同时流血，背包里只有身份证、钥匙圈和三张伤口贴图，没有任何东西能包，血量从 77% 一路流到 0。等受伤了再找布已经来不及——布必须在伤之前备好。因此在 idle 的生存补给里新增一条「备布」：无真实威胁、没有意图、手上没有活、…"
     },
     "skills/loot_matching.js": {
       "version": 6,

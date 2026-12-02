@@ -1,6 +1,6 @@
 /**
- * Nothing to do. 这个反射的职责就是「待着不动」：不搬东西、不开门、更不关门。
- * 它唯一还会主动做的事，是第 7 代死因补上的那一口吃喝和一觉（见下面的「生存补给」）。
+ * Nothing to do. 这个反射的职责是「待着不动」：不搬东西、不开门、更不关门。
+ * 它主动做的事只有三类：一口吃喝、一觉，以及（本版新增）受伤之前先把布备好。
  *
  * ── 第 8 代死因铁证（本文件最重要的一条规则）───────────────────────
  * 现场：站在建筑 26 的北墙外 1 米（室外、四周都堵），连续 3 次 door_toggle open
@@ -27,7 +27,7 @@
  * ── 第 7 代死因：全仓没有任何槽位会主动吃、喝、睡 ─────────────────
  * 现场：活了 65 分钟，食 0 水 0，疲劳从 0.50 涨到 0.97，endurance 上限被压到 0.24，
  *      最后跑不过僵尸被咬颈致死。
- * → 「生存补给」优先级（本文件唯一保留的主动行为）：
+ * → 「生存补给」优先级（本文件主动行为的第一块）：
  *     没有真实威胁（过了 6 格闸门）、没有意图、手上没有活时，按紧急程度依次下发：
  *       一、eat_drink   —— hunger > 0.35 或 thirst > 0.4，且背包里**真的有**能降饥饿的
  *                          食物 / 能喝的液体（判据与 skills/eat_drink.js 完全一致）。
@@ -37,6 +37,26 @@
  *                          而且重试间隔拉长到 60 秒。
  *     两条都有冷却（吃喝 5 秒、睡觉 20 秒），且只在本帧 bodyFree 时下发，
  *     绝不顶掉 guard 正在跑的包扎 / 找敷料 / 导航。
+ *
+ * ── 第 17 代死因：等到流血才想起布，那时候已经晚了 ──────────────────
+ * 现场铁证：整整 4 分钟的摘要dòng一直写着「无敷料(撕不出布)」。
+ *   背包里只有身份证、钥匙圈和三张伤口贴图（Wound_* 贴图，撕不动）。
+ *   09:46 第一口咬下去 → 09:58 伤口从 1 处裂到 5 处 → 09:59 血 0.3%。
+ *   中间没有任何一帧有过「能不能包一下」的选项：五处开放伤口同时流血，
+ *   包里一张布也没有，bandage 从一开始就不可能有解。
+ * 病根不在包扎链（treat_wounds / lib.dressing 早就修好了），而在**时机**：
+ *   全仓所有涉及敷料的分支都只在「已经有伤」之后才启动，
+ *   于是「备布」这件事永远发生在流血之后——这是结构性迟到。
+ * → 本文件新增第三块主动行为 dressingPrep()：**伤还没来的时候就把布备好**。
+ *   放行条件全部满足才派，一条不满足就让位：
+ *     · 没有意图、手上没有活（和补给同一把闸门，绝不顶掉 guard）；
+ *     · 真实威胁在 6 格之外（step 开头的闸门已经保证）；
+ *     · 血量 **> 70%** —— 这一条是全部意义所在：血还满的时候才叫「提前」；
+ *     · 身上**零**敷料（lib.carriedDressingCount，认得抹布；取不到时用 lib.isDressingItem 数）；
+ *     · 当前**没有**需要处理的伤口 —— 一旦有伤或有血流，这件事立刻归 guard 管，
+ *       它比这里更清楚该先包哪一处；
+ *     · 60 秒冷却（DRESING_PREP_MS），并且只要求备到 PREP_MIN 份就闭嘴。
+ *   派的是 skills/make_bandage（撕衣物 / 窗帘），备够就不再来烦。
  *
  * ── 威胁判据（与 tactics v8 对齐，绝不读 threats.nearest）────────────
  *   1) signals.threats.hostileNearest —— 只认 typeof === "number"（null 不是 0）；
@@ -61,6 +81,18 @@ const BED_RADIUS = 12;
 const FRAME_MS = 250;
 /** 床类家具的线索词（lib.menuBedTargets 不可用时的本地副本）。 */
 const BED_HINT = /bed|bedding|床/i;
+
+/* ── 备布（第 17 代死因）────────────────────────────────────────── */
+
+/**
+ * 备布的血量下限（百分比）：只在「血还满着」的时候做这件事。
+ * 这一条是全部意义所在 —— 等到流血了才找布，就是第 17 代的死法。
+ */
+const PREP_HEALTH_MIN = 70;
+/** 备到几份敷料就不再纠缠（两份足够包住一次被咬出来的几处伤）。 */
+const PREP_MIN = 2;
+/** 备布的重试间隔：撕衣服是慢活，60 秒一次足够，别把身体钉在这上面。 */
+const DRESSING_PREP_MS = 60000;
 
 /* ── 门的红线（第 8 代死因）──────────────────────────────────────── */
 
@@ -112,9 +144,37 @@ function identityOf(view) {
   return ((view && view.signals && view.signals.identity) || {});
 }
 
-function isHurt(view) {
+function woundsOf(view) {
   const wounds = (view && view.signals && view.signals.wounds) || [];
-  return wounds.some((wound) => wound.bleeding === true || wound.scratched === true || wound.infected === true);
+  return lib.asList(wounds);
+}
+
+/**
+ * 有没有「已经需要处理」的伤口。
+ * 一旦有这么一处，包扎就完全归 guard / treat_wounds 管，
+ * 本反射连备布都不该插嘴（手里的布要留给那处伤口，撕新布只会顶掉它们）。
+ */
+function needsCare(wound) {
+  if (!wound) return false;
+  if (wound.bleeding === true) return true;
+  if (wound.deepWound === true) return true;
+  if (wound.cut === true) return true;
+  if (wound.infected === true) return true;
+  if (wound.woundInfected === true) return true;
+  if (wound.fractured === true) return true;
+  if (wound.scratched === true) return true;
+  return false;
+}
+
+function anyWoundNeedingCare(view) {
+  for (const wound of woundsOf(view)) {
+    if (needsCare(wound)) return true;
+  }
+  return false;
+}
+
+function isHurt(view) {
+  return anyWoundNeedingCare(view);
 }
 
 function hasIntent(raw) {
@@ -198,14 +258,13 @@ function noteDoors(view, raw, mem, now) {
   return { fresh: fresh, frozen: doorToggleBlocked(view, raw) };
 }
 
-/* ── 生存补给（第 7 代死因）──────────────────────────────────────── */
+/* ── 补给冷却的观测记忆 ─────────────────────────────────────────── */
 
 /**
- * 补给冷却的观测记忆。
  * mem 不保证持久（见文件头），所以模块级再留一份兜底：
  * 热加载丢一次最多多发一次，绝不会退化成每帧重下。
  */
-const supplyTrace = { supplyEatAt: null, supplySleepAt: null };
+const supplyTrace = { supplyEatAt: null, supplySleepAt: null, dressingPrepAt: null };
 
 /** 毫秒时钟：优先 raw.tick，取不到时用桥的 frame 折算。 */
 function clockOf(raw) {
@@ -239,6 +298,8 @@ function readyToSend(mem, key, now, windowMs) {
   if (now < last) return true; // 时钟倒退：重新起算
   return now - last >= windowMs;
 }
+
+/* ── 生存补给（第 7 代死因）──────────────────────────────────────── */
 
 /** 这瓶东西现在能不能喝：有量、不是毒、不是握在手上。 */
 function drinkableOf(item) {
@@ -389,6 +450,74 @@ function supplyStep(view, raw, mem) {
   };
 }
 
+/* ── 备布（第 17 代死因）────────────────────────────────────────── */
+
+/**
+ * 背包里有几份能直接包伤口的布。
+ * 口径一律走 lib.carriedDressingCount（认得抹布 / 洗碗布 / 破布），
+ * 取不到时退回 lib.isDressingItem 逐件数；两者都取不到就返回 0（宁可不备，不乱撕）。
+ */
+function dressedStock(raw) {
+  const shared = lib.carriedDressingCount;
+  if (typeof shared === "function") {
+    const count = Number(shared(raw));
+    return Number.isFinite(count) ? count : 0;
+  }
+  if (typeof lib.isDressingItem !== "function") return 0;
+  let count = 0;
+  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
+    if (!item) continue;
+    if (lib.isDressingItem(item) === true) count += 1;
+  }
+  return count;
+}
+
+function prepAction() {
+  return {
+    name: "run_skill",
+    params: {
+      skill: "make_bandage",
+      // 备够 PREP_MIN 份就停；技能自己会挑可撕的衣物 / 窗帘。
+      params: { count: PREP_MIN }
+    }
+  };
+}
+
+/**
+ * 备布（第 17 代）。返回 { action, reason } 或 null。
+ *
+ * 一句话：**伤还没来的时候就把布备好。**
+ * 第 17 代的现场是背包里只有身份证、钥匙圈和三张伤口贴图，
+ * 咬第一口之后五处伤口同时流血，bandage 从一开始就没有解。
+ *
+ * 放行条件全部满足才派，一条不满足就让位：
+ *   · 没有意图、手上没有活（绝不顶掉 guard）；
+ *   · 血量 > PREP_HEALTH_MIN —— 只在血还满着的时候做，这才叫「提前」；
+ *   · 当前没有任何需要处理的伤口 —— 有伤就归 guard，它更清楚先包哪一处；
+ *   · 身上零敷料（认得抹布的那种「零」）；
+ *   · 60 秒冷却。
+ */
+function prepStep(view, raw, mem) {
+  if (hasIntent(raw) || busyDoing(raw)) return null;
+
+  const identity = identityOf(view);
+  if (identity.dead === true || identity.asleep === true) return null;
+
+  const vitals = vitalsOf(view);
+  const health = Number(vitals.health);
+  if (!Number.isFinite(health) || health < PREP_HEALTH_MIN) return null;
+
+  // 已经有伤在身：这件事整体归 guard / treat_wounds，本反射不插嘴。
+  if (anyWoundNeedingCare(view)) return null;
+
+  if (dressedStock(raw) >= PREP_MIN) return null;
+
+  const now = clockOf(raw);
+  if (!readyToSend(mem, "dressingPrepAt", now, DRESSING_PREP_MS)) return null;
+  rememberAt(mem, "dressingPrepAt", now);
+  return { action: prepAction(), reason: "prep_dressings" };
+}
+
 export function step(view, raw, mem) {
   const nearest = nearestThreat(view, raw);
 
@@ -400,6 +529,12 @@ export function step(view, raw, mem) {
   // 这里已经过了 6 格威胁闸门，函数内部还要求没有意图、手上没有活。
   const supply = supplyStep(view, raw, mem);
   if (supply) return supply;
+
+  // 备布（第 17 代）：血还满、身上没伤、包里零敷料时，先把布备够。
+  // 排在补给之后、isHurt 之前 —— 所有条件都在函数内部，一条不满足就返回 null，
+  // 于是有伤的那一帧一定落到下面的 isHurt 分支，不会和 guard 抢活。
+  const prep = prepStep(view, raw, mem);
+  if (prep) return prep;
 
   if (isHurt(view)) {
     return { action: null, reason: "hurt_no_chores" };
@@ -445,6 +580,9 @@ export const CONSTANTS = {
   SLEEP_RETRY_MS: SLEEP_RETRY_MS,
   DESPERATE_SLEEP_RETRY_MS: DESPERATE_SLEEP_RETRY_MS,
   BED_RADIUS: BED_RADIUS,
+  PREP_HEALTH_MIN: PREP_HEALTH_MIN,
+  PREP_MIN: PREP_MIN,
+  DRESSING_PREP_MS: DRESSING_PREP_MS,
   DOOR_MEMORY_MS: DOOR_MEMORY_MS,
   DOOR_BLOCK_ZOMBIE: DOOR_BLOCK_ZOMBIE
 };
