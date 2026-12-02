@@ -100,6 +100,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "「睡觉」是要确认框的菜单项，不带 confirm 会被拒；技能因此静默退成「休息」，疲劳纹丝不动。现在只认 onSleep，自动补 confirm，并按疲劳数值判定成败。"
+    },
+    "lib/wait.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "睡觉时用 nav_approach 充当“等一帧”，移动意图把睡眠动作顶掉，导致不断 ISWaitWhileGettingUp、疲劳从 0.79 涨到 0.82。这和当初 idle 反复关门打断包扎是同一类错误。新增只打浮字、不碰身体的安全等待原语。"
     }
   }
 }
