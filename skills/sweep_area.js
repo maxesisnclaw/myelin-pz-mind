@@ -7,10 +7,9 @@
  *
  * 做法：以当前所在格子为中心，走一个逐圈放大的方环（每圈 8 个航点）。
  * 每到一个点就回读快照里的容器，按「类别优先级 → 类别内价值」拿货。
- * 遇到僵尸逼近就立刻收手，别为了一罐豌豆把自己送掉。
  * 路被挡住（nav_goto 不 ok）就跳过这个航点，继续下一个，不整趟作废。
  *
- * ── 这一版修掉的四笔账 ────────────────────────────────────────
+ * ── 这一版修掉的五笔账 ────────────────────────────────────────
  * 一、航点的 z 被写死成 0。角色明明在 z=1 的居民楼里，扫街时导航被带到地面层，
  *    整趟跑在另一栋建筑上，还反复撞「实心外墙」。现在 z 取起始快照 state.z 的真实楼层，
  *    每一站再顺手刷新一次（万一走过楼梯），**任何情况下都不再出现写死的 0**。
@@ -28,6 +27,11 @@
  *    食物只作为垫底（同一档内仍按每公斤热量排，重的沉底）。
  *    医疗小件允许跨过软性负重预算（硬线仍是真实 maxWeight），
  *    因为 18% 血量加七处流血的时候，一条绷带比三罐豆子值钱得多。
+ * 五、只要有一只僵尸进了安全距离就整趟 return 收队 —— 现场周围长期有 4~8 米游荡僵尸，
+ *    于是「扫街」永远在第一站就结束，一件东西都没捡回来。
+ *    现在分两档：safeDist（默认 4 米）以内**只跳过当前航点**，绕开这一片继续搜下一处；
+ *    只有贴到 ABORT_DIST（3 米）以内才真正收队。出发点也一样：3 米以外只是提醒一句，
+ *    不再一动身就放弃整趟。
  */
 
 export const SKILL_META = {
@@ -39,7 +43,7 @@ export const SKILL_META = {
     step: "tiles per ring side (default 8)",
     maxTakes: "stop after this many pick-ups (default 8)",
     maxWeightRatio: "soft looting budget as a fraction of carrying capacity (default 0.9)",
-    safeDist: "abort the whole sweep if a zombie is closer than this (default 5)",
+    safeDist: "skip the current waypoint if a zombie is closer than this, in metres (default 4)",
     lootRadius: "only grab from containers within this many tiles (default 5)",
     roundsPerStop: "pick-up attempts per waypoint before moving on (default 4)",
     allowDangerous: "also take risky food (default false)"
@@ -56,6 +60,10 @@ const MISS_LIMIT = 3;
 const TINY_ITEM = 0.25;
 /** 容器距离超过这个值就先去 nav_approach，别隔着半间屋子伸手。 */
 const REACH = 1.6;
+/** 这只距离以内才真的收队（米）。比 safeDist 更狠的一档，是「不想死」的红线。 */
+const ABORT_DIST = 3;
+/** safeDist 的默认值（米）：在这个距离内只是绕开，不是逃跑。 */
+const DEFAULT_SAFE_DIST = 4;
 
 /** 类别优先级：数字越大越先拿。食物垫底，医疗永远第一。 */
 const TIER_RANK = { medical: 5, water: 4, tool: 3, container: 2, food: 1 };
@@ -76,6 +84,12 @@ function nearestZombie(raw) {
     if (Number.isFinite(distance) && distance < nearest) nearest = distance;
   }
   return nearest;
+}
+
+/** 距离写成整数米，方便观众看：4.37 → "4.4"。 */
+function metres(distance) {
+  if (!Number.isFinite(distance)) return "附近";
+  return (Math.round(distance * 10) / 10).toFixed(1);
 }
 
 function liveWeight(raw, fallback) {
@@ -239,14 +253,17 @@ export function* run(params, ctx) {
   const step = Math.max(3, Math.round(Number(options.step) || 8));
   const maxTakes = Number(options.maxTakes) || 8;
   const ratio = lib.clamp(Number(options.maxWeightRatio) || 0.9, 0.1, 1);
-  const safeDist = Number(options.safeDist) || 5;
+  const safeSetting = Number(options.safeDist);
+  const safeDist = Number.isFinite(safeSetting) && safeSetting > 0 ? safeSetting : DEFAULT_SAFE_DIST;
   const lootRadius = Number(options.lootRadius) || 5;
   const roundsPerStop = Math.max(1, Math.round(Number(options.roundsPerStop) || 4));
   const allowDangerous = options.allowDangerous === true;
 
   const first = ctx.raw() || {};
-  if (nearestZombie(first) < safeDist) {
-    return ctx.done("出发前身边就有僵尸，放弃这趟扫街");
+  const startNear = nearestZombie(first);
+  // 只有贴到 ABORT_DIST 以内才值得放弃整趟；3~4 米只是提醒，绕开走就是了。
+  if (startNear < ABORT_DIST) {
+    return ctx.done("出发前身边 " + metres(startNear) + " 米就有僵尸，放弃这趟扫街");
   }
 
   const start = first.state || {};
@@ -267,6 +284,7 @@ export function* run(params, ctx) {
   let taken = 0;
   let stops = 0;
   let blocked = 0;
+  let skipped = 0;
   let misses = 0;
   let approachMisses = 0;
   let pulled = 0;
@@ -280,15 +298,27 @@ export function* run(params, ctx) {
   if (carried >= budget) {
     yield ctx.emit("已经超重，这趟只看不拿", "warn");
   }
+  if (Number.isFinite(startNear) && startNear < safeDist) {
+    yield ctx.emit("附近 " + metres(startNear) + " 米有东西，边扫边看着", "warn");
+  }
 
   for (let ring = 1; ring <= rings; ring += 1) {
     for (const point of ringWaypoints(originX, originY, step * ring)) {
       if (taken >= maxTakes) break;
 
       const before = ctx.raw() || {};
-      if (nearestZombie(before) < safeDist) {
-        yield ctx.emit("有东西靠近，收队", "warn");
-        return ctx.done("扫了 " + stops + " 处，僵尸太近提前收队，拿走 " + taken + " 件");
+      const nearBefore = nearestZombie(before);
+      if (nearBefore < ABORT_DIST) {
+        yield ctx.emit("贴到 " + metres(nearBefore) + " 米了，收队", "warn");
+        return ctx.done(
+          "扫了 " + stops + " 处，僵尸贴到 " + metres(nearBefore) + " 米提前收队，拿走 " + taken + " 件"
+        );
+      }
+      // 只是「有人在旁边晃」：绕开这个航点，接着扫下一处，不为一条绷带以外的事整趟空手回家。
+      if (nearBefore < safeDist) {
+        skipped += 1;
+        yield ctx.emit("这一片有东西（" + metres(nearBefore) + " 米），跳过这个点", "warn");
+        continue;
       }
 
       // 楼层每一站都取真实值：起始快照的 state.z 兜底，绝不写死 0。
@@ -313,9 +343,18 @@ export function* run(params, ctx) {
         if (taken >= maxTakes) break;
 
         const raw = ctx.raw() || {};
-        if (nearestZombie(raw) < safeDist) {
-          yield ctx.emit("有东西靠近，收队", "warn");
-          return ctx.done("扫了 " + stops + " 处，僵尸太近提前收队，拿走 " + taken + " 件");
+        const nearNow = nearestZombie(raw);
+        if (nearNow < ABORT_DIST) {
+          yield ctx.emit("贴到 " + metres(nearNow) + " 米了，收队", "warn");
+          return ctx.done(
+            "扫了 " + stops + " 处，僵尸贴到 " + metres(nearNow) + " 米提前收队，拿走 " + taken + " 件"
+          );
+        }
+        if (nearNow < safeDist) {
+          // 站在货旁边时有人靠过来：这一站不再伸手，去下一个航点。
+          skipped += 1;
+          yield ctx.emit("有人靠过来（" + metres(nearNow) + " 米），这一站先不翻了", "warn");
+          break;
         }
 
         const held = carriedIds(raw);
@@ -404,22 +443,23 @@ export function* run(params, ctx) {
   }
 
   const blockedNote = blocked > 0 ? "，" + blocked + " 个点走不过去" : "";
+  const skipNote = skipped > 0 ? "，" + skipped + " 处有僵尸靠近跳过" : "";
 
   if (taken === 0) {
     if (stats.seen > 0 && stats.unfit >= stats.seen) {
       return ctx.done(
         "走了 " + stops + " 个点，看到 " + stats.seen + " 件但都装不下（负重 " +
-          carried.toFixed(1) + "/" + maxWeight + "）" + blockedNote
+          carried.toFixed(1) + "/" + maxWeight + "）" + skipNote + blockedNote
       );
     }
     const note = lastError ? "（" + lastError + "）" : "";
     if (stats.seen > 0) {
       return ctx.done(
         "走了 " + stops + " 个点，看到 " + stats.seen + " 件，" + stats.unfit +
-          " 件装不下，" + pulled + " 次搬运没落地" + note + blockedNote
+          " 件装不下，" + pulled + " 次搬运没落地" + note + skipNote + blockedNote
       );
     }
-    return ctx.done("走了 " + stops + " 个点，没找到能拿的东西" + blockedNote);
+    return ctx.done("走了 " + stops + " 个点，没找到能拿的东西" + skipNote + blockedNote);
   }
 
   const parts = [];
@@ -429,6 +469,6 @@ export function* run(params, ctx) {
   const detail = parts.length > 0 ? "（" + parts.join("、") + "）" : "";
   return ctx.done(
     "扫了 " + stops + " 处，拿走 " + taken + " 件" + detail +
-      "，负重 " + carried.toFixed(1) + "/" + maxWeight + blockedNote
+      "，负重 " + carried.toFixed(1) + "/" + maxWeight + skipNote + blockedNote
   );
 }
