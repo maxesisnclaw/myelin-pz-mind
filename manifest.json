@@ -47,9 +47,9 @@
       "summary": "现场实证：架子上有威力 0.75 的哑铃，技能把它拿进包却没握上，最后握着 0.32 的开罐器仍回报「手上有了开罐器」。根因是用单次快照判定装备结果（装备是异步的，4Hz 快照还没轮到），且重试里调用 release_body 会主动交出身体。改为每次重新下发+回读，收尾诚实区分结果。"
     },
     "lib/value.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场扫街一趟拿走 3 件「水」，其中漂白剂(poisonous)和染发剂(poisonous)被当成水和热量：energyOf 把任何液体按 600 卡/单位计价、scoreOf 把液体升数直接计价。新增唯一毒液判据 isToxicFluid，毒液热量归零、可饮水归零。"
+      "summary": "现场冰箱里 1560 卡火腿与牛奶(amount=1)/巧克力奶(0.25)都没拿到，技能报「1 栋楼是空的」：energyOf 对液体也估热量，于是牛奶走「食物」判据，而 isSafeFood 只认 food 字段，牛奶没有 food 字段恒为 false，被整队毙掉。新增 isFoodItem / isEdibl…"
     },
     "skills/purge_dead_weight.js": {
       "version": 2,
