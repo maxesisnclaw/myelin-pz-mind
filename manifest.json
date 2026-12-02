@@ -170,6 +170,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场血债：building 16 南侧四扇 locked:true 的门被 house_raid 挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全是 cancelled（没有匹配钥匙），白跑四趟。把「这扇门能不能试」和「进不去算哪种失败」…"
+    },
+    "skills/grid_survey.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场 doors/containers 全程为 0，而 sectors 一直报 2~20 格内有墙或矮栏：门快照只有 5 格半径，一次走 40~60 格时整段路上的门都落在采样间隙里。新增 grid_survey：每 sampleEvery(3) 格回读一次 doors+containers，割草机式长段（legTi…"
     }
   }
 }
