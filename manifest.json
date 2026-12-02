@@ -112,9 +112,9 @@
       "summary": "贴身逃跑的方位与距离都写在 guard 里，且只认直线距离：两只僵尸挤在东侧时平均向量指西，而西面 3 格是矮栏，于是每帧退 6 格、被反复抓住。把逃生策略收进 threats：escapePlan 按多数投票选方位、核对扇区净空（投票方向被墙或栅栏顶住就改走 clearDist 最大的扇区）、默认要跑 16 格；e…"
     },
     "lib/flee.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "逃跑方位仍围绕\"最近僵尸的反方向\"决定，反方向常是矮栏或另一群僵尸，导致街区里东西来回摆动、反复撞回人群。改为综合评分（clearDist + 扇区僵尸数 + 扇区僵尸最近距离 + 背离票加权），并加重入方向锁与反方向禁选；guard 的触发条件一个字不改。"
+      "summary": "现场 navGuard.interrupts 累计 132、lastRelease 一直是 preempted，说明撤离令每帧重下、每次都被顶掉，角色原地打转 20 分钟。需要把「撤离是否连续失败」变成可复用的判据（打断增量 + 累计阈值 + 顶掉/驳回类 lastRelease），供 guard 决定放弃撤离转去处…"
     },
     "lib/weapon.js": {
       "version": 1,
