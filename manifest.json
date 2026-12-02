@@ -155,6 +155,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 6 代背包只有身份证和钥匙圈、附近容器里只有木板钉子，找敷料和撕布条在物理上不可能成功却被反复派出空转；需要一份 guard 与技能共用的敷料来源清点（clothSourceCount / canObtainDressing），把「撕不出布」变成可计算的判据。"
+    },
+    "lib/travel.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "同一现场实测 nav_goto 连发三次全 nav_failed（有威胁/零威胁、开关都关掉都一样），而 nav_head{dir,dist,run} 每次生效；第 3、4、6 代都死在反复下发走不动的移动令上。需要一份统一的长途移动原语：按目标算 8 向罗盘方位、用 nav_head 8~12 格一段推进、每段回读…"
     }
   }
 }
