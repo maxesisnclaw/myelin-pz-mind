@@ -165,6 +165,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场 barefoot=true、shoesCondition=null（第 7 代就是赤脚跑烂脚致死的），需要可复用的找鞋链路：挑鞋判据全部沿用软仓里 lib.dressing 的扁平导出（shoeScore/bestShoeOf/shoeState/shoeOn 的槽位认鞋、磨穿 0 分、按耐久/鞋底/护甲排序）…"
+    },
+    "lib/doors.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场血债：building 16 南侧四扇 locked:true 的门被 house_raid 挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全是 cancelled（没有匹配钥匙），白跑四趟。把「这扇门能不能试」和「进不去算哪种失败」…"
     }
   }
 }
