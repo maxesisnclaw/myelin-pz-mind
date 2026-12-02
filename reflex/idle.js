@@ -144,6 +144,33 @@
  *   录像带、七件吃喝、空冷冻柜、缝纫图纸、针、两件衬衫、线 —— 一件武器都没有，
  *   所以这一块必须完全不发声、一条意图都不派。
  *
+ * ── 本版修的账：供给判据只许有一个口径（在 lib/value.js）────────────
+ * 现场病因（第 34 代的同一颗雷，最后一条漏网的线）：guard 的 supplyOf、eat_drink 的
+ *   第三份判据、perception 的 readGear 都已经改成问 lib.value 了，只剩本文件的
+ *   stockOf 还自己在判，而且是第三套口径：
+ *     · drinkableOf 只查 fluid.poisonous === true，**不认 tainted** ——
+ *       一瓶脏水（tainted）照样被算成「有水」，于是 supplyStep 认为 wantDrink 为真、
+ *       派 eat_drink 出去，技能上桌一清点发现真正能喝的 0 件：白跑一趟，
+ *       还把「等会儿再喝一口」的窗口顶掉；最坏的结果是把脏水当水喝下去。
+ *     · fillingOf 用「dangerousUncooked === true && cooked !== true」这种自造口径，
+ *       与 lib.isSafeFood（dangerousUncooked 一律不安全，**与 cooked 无关**）不一致，
+ *       同一件生在冰箱里的培根，两处结论可以不一样。
+ *     · 本文件里还并存着两套：搜刮两段的 edibleOrDrinkable / safeFoodItem / drinkItemOf
+ *       走 lib.value，供给这一段自己判 —— 于是会出现「搜刮认为能吃、供给认为不能吃」，
+ *       同一个背包、同一帧、两个相反的结论。
+ * → 现在只有一条路，且两个调用方共用同一对底层函数：
+ *     · 能不能吃 = safeFoodItem → lib.value.isEdibleFood（生食 / 腐烂 / 烧焦 /
+ *       有毒 / 污染一律不算，equipped === true 的东西仍然排除）；
+ *     · 能不能喝 = drinkItemOf → lib.value.isDrinkItem，再额外挡一遍 lib.value.isToxicFluid
+ *       （毒液既看 poisonous 也看 tainted；equipped === true 仍然排除）；
+ *     · lib 里取不到函数时才走**同口径**的本地兜底（localEdibleFoodOf / localDrinkItemOf /
+ *       localToxicFluidOf）—— 兜底少一条，就等于把同一颗雷又埋回去；
+ *     · 压饿在「能吃」之上多要一条 food.hungerChange < 0：skills/eat_drink 只吃这一类，
+ *       缺这一条就又会出现「本文件说有饭、技能说没有」。这不是第二套口径，
+ *       是同一条安全口径上叠的一层「真能顶饿」。
+ *   stockOf 的语义与调用方式**一个字都没改**：仍按 wantFood / wantDrink 只查需要的那一半，
+ *   仍是有界单遍、命中就提前 break，正常帧（数值没过线）连一次遍历都不做。
+ *
  * ── 威胁判据（与 tactics v8 对齐，绝不读 threats.nearest）────────────
  *   1) signals.threats.hostileNearest —— 只认 typeof === "number"（null 不是 0）；
  *   2) lib.flee.nearestOf(raw)        —— 同一套真实威胁判据；
@@ -438,30 +465,102 @@ function readyToSend(mem, key, now, windowMs) {
   return now - last >= windowMs;
 }
 
-/* ── 生存补给（第 7 代死因 + 第 18 代补上的那一半）──────────────── */
+/* ── 吃喝判据：唯一口径在 lib/value.js（本版）────────────────────── */
 
-/** 这瓶东西现在能不能喝：有量、不是毒、不是握在手上。 */
-function drinkableOf(item) {
-  if (!item || item.equipped === true) return false;
+/**
+ * lib.value 的唯一入口：食物 / 饮料 / 毒液的判据都在那边。
+ * 加载顺序会踩空（lib/*.js 按文件名序加载），所以每次调用时取，不在模块顶层抓。
+ */
+function valueLib() {
+  const shared = lib.value;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+/**
+ * 毒液的本地兜底判据。**语义必须与 lib/value.isToxicFluid 一模一样**：
+ * poisonous 与 tainted 都要看 —— 兜底少一条，就等于把同一颗雷又埋回去
+ * （本版修的就是「只认 poisonous、把脏水算成有水」这条债）。
+ * 只在 lib 里取不到函数时才会被走到。
+ */
+function localToxicFluidOf(item) {
+  const fluid = item && item.fluid;
+  if (!fluid) return false;
+  return fluid.poisonous === true || fluid.tainted === true;
+}
+
+/**
+ * 能吃的本地兜底：与 lib/value.isEdibleFood（= isFoodItem + isSafeFood）同口径 ——
+ * 必须有 food 字段；生食（dangerousUncooked）、腐烂、烧焦、有毒、污染一律不算。
+ * 注意 dangerousUncooked 这一档**与 cooked 无关**：lib 就是这么判的，
+ * 兜底不许自己发明「生但煮熟了就算安全」这第三种口径。
+ */
+function localEdibleFoodOf(item) {
+  const food = item && item.food;
+  if (!food) return false;
+  if (food.dangerousUncooked === true) return false;
+  if (food.rotten === true || food.burnt === true) return false;
+  if (food.poison === true || food.tainted === true) return false;
+  return true;
+}
+
+/** 能喝的本地兜底：与 lib/value.isDrinkItem 同口径 —— 没 food 字段、有量、且不是毒液。 */
+function localDrinkItemOf(item) {
+  if (!item) return false;
+  if (item.food) return false; // 有 food 字段的走「能不能吃」，别两头都判
   const fluid = item.fluid;
   if (!fluid) return false;
-  if (fluid.poisonous === true) return false;
-  return Number(fluid.amount) > 0;
+  if (!(Number(fluid.amount) > 0)) return false;
+  return !localToxicFluidOf(item);
+}
+
+/**
+ * 这件东西现在能不能吃。唯一口径是 lib/value.isEdibleFood；
+ * lib 里取不到函数时才用**同口径**的本地兜底（localEdibleFoodOf）。
+ * equipped 的判断留给调用方（搜刮两段自己先挡一遍，见 edibleOrDrinkable）。
+ */
+function safeFoodItem(item) {
+  if (!item) return false;
+  const value = valueLib();
+  if (value && typeof value.isEdibleFood === "function") return value.isEdibleFood(item) === true;
+  return localEdibleFoodOf(item);
+}
+
+/**
+ * 这件东西现在能不能喝。唯一口径是 lib/value.isDrinkItem；
+ * 取到之后再额外挡一遍 isToxicFluid —— isDrinkItem 本来就排掉了毒液，
+ * 这里只是把口径写死在脸上，免得以后有人改了 isDrinkItem 而这条闸门悄悄放宽。
+ * lib 里取不到函数时用同口径的本地兜底（localDrinkItemOf，含 tainted）。
+ */
+function drinkItemOf(item) {
+  if (!item) return false;
+  const value = valueLib();
+  if (!value || typeof value.isDrinkItem !== "function") return localDrinkItemOf(item);
+  if (value.isDrinkItem(item) !== true) return false;
+  if (typeof value.isToxicFluid === "function" && value.isToxicFluid(item) === true) return false;
+  return true;
+}
+
+/**
+ * 这瓶东西现在能不能喝：口径就在 drinkItemOf（lib.value），本函数只剩「不喝手上的」。
+ * 以前这里自己判 fluid.poisonous / amount > 0 —— 于是 tainted 的脏水被算成「有水」，
+ * supplyStep 派 eat_drink 出去，技能上桌才发现能喝的 0 件。见文件头那一条。
+ */
+function drinkableOf(item) {
+  if (!item || item.equipped === true) return false;
+  return drinkItemOf(item);
 }
 
 /**
  * 这件东西是不是真的能压饿。
- * 判据与 skills/eat_drink.js 完全一致：只有 food.hungerChange < 0 才算正餐，
- * 腐烂 / 烧焦 / 有毒 / 污染 / 未煮的危险生食一律不算。
+ * 「能不能吃」问 lib.value.isEdibleFood（生食 / 腐烂 / 烧焦 / 有毒 / 污染一律不算），
+ * 再叠一条 food.hungerChange < 0：skills/eat_drink 只吃这一类
+ * （热量 ≠ 能填饱，豌豆罐头 280 卡但 hungerChange = 0 照样不吃）。
+ * 缺这一条，本文件就会说「有饭」而技能说「没有」，白跑一趟。
  */
 function fillingOf(item) {
   if (!item || item.equipped === true) return false;
-  const food = item.food;
-  if (!food) return false;
-  if (food.rotten === true || food.burnt === true) return false;
-  if (food.poison === true || food.tainted === true) return false;
-  if (food.dangerousUncooked === true && food.cooked !== true) return false;
-  const delta = Number(food.hungerChange);
+  if (!safeFoodItem(item)) return false;
+  const delta = Number((item.food || {}).hungerChange);
   return Number.isFinite(delta) && delta < 0;
 }
 
@@ -469,6 +568,10 @@ function fillingOf(item) {
  * 背包里到底有没有能吃喝的东西。没有就一件都不派——空转不是努力。
  * wantEat / wantDrink 只查需要的那一半：背包为空时一秒就返回，不白扫。
  * 第 18 代的搜刮分支判「包里确实没有」用的就是这一份结论，绝不另写一套判据。
+ *
+ * 判据本身不在这个函数里：能不能吃问 fillingOf（lib.isEdibleFood + hungerChange < 0），
+ * 能不能喝问 drinkableOf（lib.isDrinkItem + 非毒液）。
+ * 有界单遍 + 命中即 break：正常帧（数值没过线）根本不会调到这里。
  */
 function stockOf(raw, wantFood, wantDrink) {
   let food = false;
@@ -511,43 +614,18 @@ function floorOf(raw) {
 /* ── 搜刮的两段（第 18 代 + 上一版两段式）────────────────────────── */
 
 /**
- * lib.value 的唯一入口：食物 / 饮料 / 毒液的判据都在那边。
- * 加载顺序会踩空（lib/*.js 按文件名序加载），所以每次调用时取，不在模块顶层抓。
- */
-function valueLib() {
-  const shared = lib.value;
-  return shared && typeof shared === "object" ? shared : null;
-}
-
-/** 这件是不是「有 food 字段、且安全能吃」的固体食物（生培根、生肉饼一律不算）。 */
-function safeFoodItem(item) {
-  const value = valueLib();
-  if (!value || typeof value.isEdibleFood !== "function") return false;
-  return value.isEdibleFood(item) === true;
-}
-
-/** 这件是不是「没有 food 字段、装着能喝的液体」的饮料（牛奶算，漂白剂、染发剂不算）。 */
-function drinkItemOf(item) {
-  const value = valueLib();
-  if (!value || typeof value.isDrinkItem !== "function") return false;
-  if (value.isDrinkItem(item) !== true) return false;
-  // 再挡一遍毒液：isDrinkItem 已经排掉了毒液，这里只是把口径写死在脸上，
-  // 免得以后有人改了 isDrinkItem 而这条闸门悄悄放宽。
-  if (typeof value.isToxicFluid === "function" && value.isToxicFluid(item) === true) return false;
-  return true;
-}
-
-/**
- * 一件能吃或者能喝的东西。
- * 判据**全部借 lib.value**：isFoodItem / isEdibleFood / isDrinkItem / isToxicFluid，
- * 和 skills/fridge_grab、lib/value 是同一份口径，这里绝不另写一套。
+ * 一件能吃或者能喝的东西（搜刮两段用的那一份）。
+ * 判据**全部借上面那一对底层函数**：safeFoodItem（lib.isEdibleFood）与
+ * drinkItemOf（lib.isDrinkItem + isToxicFluid），与供给那一段、skills/fridge_grab、
+ * lib/value 是同一份口径，这里绝不另写一套。
  * 有 food 字段的走「能不能吃」，没有的走「能不能喝」—— 两条互斥，正是 lib.value 的分工。
+ * 刻意**不**在这里要求 hungerChange < 0：那是「这一口顶不顶饿」，归 fillingOf；
+ * 搜刮要回答的是「值不值得为它起身」，两件事，用的还是同一条安全口径。
  */
 function edibleOrDrinkable(item) {
   if (!item || item.equipped === true) return false;
   const value = valueLib();
-  if (!value) return false;
-  const isFood = typeof value.isFoodItem === "function"
+  const isFood = value && typeof value.isFoodItem === "function"
     ? value.isFoodItem(item) === true
     : Boolean(item.food);
   if (isFood) return safeFoodItem(item);
