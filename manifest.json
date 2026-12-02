@@ -27,9 +27,9 @@
       "summary": "motion 的光脚护栏自带一份赤脚判据，必须与 guard 口径完全一致。第 20 代那条「赤脚撤离降成慢走」在本世代（出生自带鞋、shoesCondition=24/24）一次都不该触发：barefootNow() 收敛为鞋槽有有限数值即由它决定（>0 有鞋、<=0 磨穿），null 才算没鞋，缺数据一律按有鞋处…"
     },
     "reflex/idle.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "第 18 代死因：站在 livingroom，4 格外冰箱有火腿/橘子酱/桃子/牛奶，背包食 0 水 0，supplyStep 因 stockOf 为空返回 null，全仓没有任何槽位会主动去搜刮，于是「有饭吃也会饿死」。在 idle 的生存补给里新增一条搜刮分支：只在 hunger>0.35 或 thirst>0.…"
+      "summary": "第 18 代搜刮分支收尾：把「该出门搜刮」拆成两段式。老闸门 lootNearby（12 格 / 同层 / 非床 / itemCount>0）原样保留作「有没有值得跑一趟的容器」的判门；新增 supplyBoxNearby，在同一批闸门之上再要求「items 里已确认至少一件能吃能喝」（判据全部复用 lib.valu…"
     },
     "skills/loot_matching.js": {
       "version": 6,
