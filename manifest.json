@@ -87,9 +87,9 @@
       "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
     },
     "skills/fill_water.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "走到水槽所在格返回 unreachable——设施占着格子，人只能站旁边。改为 nav_approach 靠上去，失败再试八个邻格，站定了再点菜单。"
+      "summary": "实测 [1,2,1] 是 onTakeWater「灌满全部」，纸盒灌满 1.0L、马克杯 0.2L、水壶 0.7L。之前误以为「饮用」就是接水。技能改为优先选灌满/装水项，站到设施旁，异步多次回读水量。"
     }
   }
 }
