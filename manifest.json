@@ -62,9 +62,9 @@
       "summary": "现场里角色站在洗衣房空等，而南门敞开、僵尸从 23m 推进到 18m；需要一个「安静时把周围还开着的门关上」的协程，替身真正做点防御工作。关门前后都核对真实状态，避免把桥的 accepted 当成结果。"
     },
     "skills/eat_drink.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "现场证据：豌豆罐头 calories=280 但 food.hungerChange=0，被当正餐吃掉后饥饿 0.30→0.31 没降，技能还判失败中断（罐头已变成 Base.TinCanEmpty）。改为以 hungerChange<0 为唯一正餐标准，hungerChange>=0 跳过并说明；成功判定接受「目标…"
+      "summary": "skills/eat_drink.js 里留着第三份吃喝判据：unsafeFood 是 lib.isSafeFood 的手抄副本，drinkable 只看 fluid.poisonous、连 tainted 都不查，与 lib/value 的 isDrinkItem 口径不一致。改成复用 lib.isEdibleFo…"
     },
     "skills/sweep_area.js": {
       "version": 6,

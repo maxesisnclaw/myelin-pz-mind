@@ -10,25 +10,34 @@
  *  3) 判定「吃到了没」不能只比前后两次快照的 hunger —— 进食是异步动作，4Hz 快照还没轮到，
  *     两次读数一样就被判成失败。要同时看「物品还在不在背包里」。
  *  4) 吃到饱就该停：只吃「溢出一小部分」的那件，不要一大份砸在很低的饥饿上。
- *  5) 安全过滤不能只看 rotten / burnt：dangerousUncooked === true 且没煮过的一律排除
+ *  5) 安全过滤不能只看 rotten / burnt：dangerousUncooked === true 一律排除
  *     （生鲑鱼肉就是这样被判成可吃的，别再靠调用方传 minCalories 侥幸躲开）。
- *  6) 【本版修的 · 一】热量 ≠ 能填饱。豌豆罐头 calories=280，但 food.hungerChange = 0，
+ *  6) 【修的 · 一】热量 ≠ 能填饱。豌豆罐头 calories=280，但 food.hungerChange = 0，
  *     吃下去饥饿一点不掉 —— 上一版把它当正餐吃掉，白费一轮还占着胃。
  *     现在只有 food.hungerChange < 0 的东西才算正餐；hungerChange >= 0（含没有该字段的）
  *     一律跳过，并在开吃前把这几件点名说明为什么不吃。
  *     挑选改成按「能降多少饥饿」算：在最好的即食档里，先找刚好够压住当前饥饿的那件，
  *     找不到就吃能降最多的一件，最多吃 maxItems 件。
- *  7) 【本版修的 · 二】「吃成了却报失败」。吃完后罐头变成空罐（Base.TinCanEmpty）、
+ *  7) 【修的 · 二】「吃成了却报失败」。吃完后罐头变成空罐（Base.TinCanEmpty）、
  *     饥饿因为 hungerChange = 0 没动，上一版据此判失败并中断 —— 其实动作是成功的。
  *     现在生效证据是「目标物品消失」或「背包里多出一个空容器（名字里带 empty / 空）」，
  *     饥饿、口渴下降只当加分项，没下降也不影响判定。
  *  8) minCalories / maxCalories 两个参数只为兼容旧调用方保留，不再参与挑选。
+ *  9) 【修的 · 三】**能不能吃 / 能不能喝，判据不在这个文件里**。
+ *     本文件原先自带第三份口径（unsafeFood / drinkable）：drinkable 只看
+ *     fluid.poisonous，tainted 的脏水照样张嘴；而 guard 那边还有第四份只看 amount > 0。
+ *     现场结果就是「水 3 件」里两件是漂白剂和染发剂。
+ *     现在一律复用 lib/value 的唯一条数：
+ *       · 能吃 = lib.isEdibleFood（有位兜底 localEdibleFood，同口径）；
+ *       · 能喝 = lib.isDrinkItem （有位兜底 localDrinkItem，同口径，含毒液判断）；
+ *       · equipped === true 的东西仍然排除（穿身上的衣物不能拿来吃喝）。
+ *     「能不能填饱」（hungerChange < 0）是本技能自己的事，留在本文件，不往 lib 里塞。
  */
 
 export const SKILL_META = {
   name: "eat_drink",
   description:
-    "Eat carried food and drink carried fluids via the context menu; only foods with hungerChange < 0 count as a meal, and success is confirmed by the item vanishing or turning into an empty container.",
+    "Eat carried food and drink carried fluids via the context menu; edibility/drinkability come from lib/value, only foods with hungerChange < 0 count as a meal, and success is confirmed by the item vanishing or turning into an empty container.",
   params: {
     mode: "eat, drink, or both (default both)",
     hungerThreshold: "only eat when hunger is at least this high (default 0.15)",
@@ -47,7 +56,7 @@ const DRINK_FN = "ISInventoryPaneContextMenu.onDrinkFluid";
 // 即食程度分档：数字越小越先吃。
 const READY = 0; // 熟食、罐头（sealed）、本来就即食的东西
 const UNKNOWN = 1; // 没写 cooked 字段的零食之类，默认当作能吃
-const RAW = 2; // 需要烹饪 / 危险生食，只有没别的选择时才轮到它
+const RAW = 2; // 需要烹饪，只有没别的选择时才轮到它
 
 function vitalsOf(raw) {
   const state = (raw || {}).state || {};
@@ -111,40 +120,62 @@ function fillsHunger(item) {
   return !!item && !!item.food && hungerDelta(item) < 0;
 }
 
-/** 危险的生食：标注了 dangerousUncooked，而且没有被烹饪过。 */
+/** 危险生食：标注了 dangerousUncooked（lib 的 isSafeFood 就是这么判的，与 cooked 无关）。 */
 function isDangerousRaw(food) {
   if (!food) return false;
-  return food.dangerousUncooked === true && food.cooked !== true;
+  return food.dangerousUncooked === true;
 }
+
+/* ── 判据：唯一口径在 lib/value.js（第 9 条）────────────────────── */
 
 /**
- * 这件的食物属性是否「不安全」——不看热量，只看吃了会不会出事。
- * 排除：腐烂、烧焦、有毒、被污染、未烹饪的危险生食。
+ * 不能吃的原因：与 lib/value.isSafeFood 完全同口径的本地兜底。
+ * 必须有 food 字段；dangerousUncooked / rotten / burnt / poison / tainted 一律不安全。
+ * 只在 lib 里取不到函数时才被走到 —— 兜底自己发明第三种口径，就是上一轮的病根。
  */
-function unsafeFood(item) {
+function localSafeFood(item) {
   const food = item && item.food;
-  if (!food) return true;
-  if (food.rotten === true || food.burnt === true) return true;
-  if (food.poison === true || food.tainted === true) return true;
-  if (isDangerousRaw(food)) return true;
-  return false;
+  if (!food) return false;
+  if (food.dangerousUncooked === true) return false;
+  if (food.rotten === true || food.burnt === true) return false;
+  if (food.poison === true || food.tainted === true) return false;
+  return true;
 }
 
-function eatCandidate(item) {
-  if (!item || !item.food) return false;
-  if (item.equipped === true) return false;
-  return !unsafeFood(item);
+/** 能吃吗：先问 lib.isEdibleFood，取不到才用本地同口径兜底。 */
+function safeFood(item) {
+  if (!item) return false;
+  if (typeof lib.isEdibleFood === "function") return lib.isEdibleFood(item) === true;
+  return localSafeFood(item);
+}
+
+/** 能喝吗：先问 lib.isDrinkItem（毒液 / 空瓶 / 有 food 字段的都不算），取不到才用兜底。 */
+function localDrinkItem(item) {
+  if (!item) return false;
+  if (item.food) return false;
+  const fluid = item.fluid;
+  if (!fluid) return false;
+  if (!(Number(fluid.amount) > 0)) return false;
+  // 漂白剂、染发剂（fluid.poisonous）和脏水（fluid.tainted）一律不算「有水」。
+  if (fluid.poisonous === true || fluid.tainted === true) return false;
+  return true;
 }
 
 function drinkable(item) {
-  if (!item || item.equipped === true) return false;
-  const fluid = item.fluid;
-  if (!fluid) return false;
-  if (fluid.poisonous === true) return false;
-  return (Number(fluid.amount) || 0) > 0;
+  if (!item) return false;
+  if (item.equipped === true) return false;
+  if (typeof lib.isDrinkItem === "function") return lib.isDrinkItem(item) === true;
+  return localDrinkItem(item);
 }
 
-/** 即食程度：熟食/罐头 0，不明 1，需要烹饪或危险生食 2。 */
+/** 候选：没穿在身上的、lib 说能吃的。能不能填饱另外再判。 */
+function eatCandidate(item) {
+  if (!item || !item.food) return false;
+  if (item.equipped === true) return false;
+  return safeFood(item);
+}
+
+/** 即食程度：熟食/罐头 0，不明 1，需要烹饪 2。 */
 function readyRank(item) {
   const food = (item && item.food) || {};
   if (food.cooked === true || food.sealed === true) return READY;
@@ -201,6 +232,7 @@ export function* run(params, ctx) {
     const before = vitalsOf(beforeRaw);
     if (before.thirst >= thirstThreshold) {
       const beforeIds = idSet(beforeRaw);
+      // drinkable 只认 lib.isDrinkItem：漂白剂 / 染发剂 / 脏水根本进不来这支队伍。
       const fluids = carried(beforeRaw).filter(drinkable);
       for (const item of fluids) {
         if (attempts >= maxItems) break;
