@@ -17,6 +17,7 @@
  * 12) 绝不顶掉一条正在跑的 nav_* 意图（除非 pinned / meleeReachable）——
  *     第 6 代就是每 4 秒把自己派的 find_dressing 和长途 nav 互相顶掉，一步没走出去。
  * 13) 物理上撕不出布时不许派人去找布：直接进冷却，别再空转。
+ * 14) 赤脚 + 脚上有伤 → 一切移动只许慢走，连续走满 40 格站定歇 5 秒（第 7 代的死因）。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -47,7 +48,7 @@
  * → 一、按现场决定走哪条路（身边有装着东西的容器才翻箱，没容器就撕衣物）；
  *   二、连续失败进冷却；三、宽限收到 RETRY_MIN_MS。
  *
- * ── 第 13 代（本次改的）：把「真正的死因」写进判据 ──────────────
+ * ── 第 13 代：把「真正的死因」写进判据 ──────────────────────
  * 现场遥测：health 100 → 39 → 22 → 7 → 0，两处前臂咬伤 bleedingTime 一直 > 0；
  * containers 半径 4 长期 count = 0；进楼后 garagestorage 的 metal_shelves 只有
  * Nails / Plank / Hat_DustMask，barbecue 为空；背包 items 只有 IDcard、KeyRing
@@ -64,6 +65,20 @@
  *   三、敷料来源清点统一走 lib.dressing（clothSourceCount / canObtainDressing）：
  *      数出来是 0 就不许派「找敷料 / 撕布条 / 进屋搜刮」，直接进冷却。
  *      ——空转不是努力，空转是把人钉在原地流血。
+ *
+ * ── 第 14 代（本次改的）：赤脚跑步把脚磨烂了 ───────────────────
+ * 现场遥测：第 7 代血量 100% → 60%，全程 state.shoesCondition = null，
+ * Foot_L 与 Foot_R 一路 scratched = true、woundInfected = true，
+ * Foot_R 疼痛 20.36、局部 health 0；背包只有 IDcard / KeyRing / 一把房屋钥匙，一双鞋都没有。
+ * 结论：这不是被咬死的，是赤脚跑步磨出来的——跑一步就加深一次伤口和感染。
+ * → 一、新增一条**仅次于濒死**的规则（排在贴身逃跑与低血撤离之后，
+ *      排在包扎 / 找敷料 / 吃喝之前）：
+ *      barefoot && feetWound 时，任何 nav_* / run_skill 移动动作的 run 一律强制为 false（慢走）；
+ *   二、连续赤脚移动累计超过 BAREFOOT_REST_DIST = 40 格，就站定歇 BAREFOOT_REST_MS = 5 秒，
+ *      里程清零再继续（歇脚时顺手包扎是唯一例外，反正站着不动）；
+ *   三、只改参数、绝不顶掉正在执行的 nav_* 意图：规则排在 nav_in_flight 让路之后，
+ *      4/6 代那种「每 4 秒换一道令、原地打转」绝不重演；
+ *   四、逃跑不算磨脚里程：保命那几步回头再算，不能因为护脚就不跑。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -112,8 +127,26 @@ const CONTAINER_RADIUS = 8;
 /** 数「现场还能不能弄到布」时，容器只算这个半径以内的（格），与 lib.dressing 同口径。 */
 const CLOTH_SOURCE_RADIUS = 8;
 
+/**
+ * 赤脚护栏的三个数字。
+ * 第 7 代：shoesCondition 全程 null，双脚 scratched + woundInfected，Foot_R 局部 health 0，
+ * 人还在 run:true 一路狂奔 —— 每跑一步都在加深伤口和感染。
+ * 40 格是「磨到该停一停」的量级，5 秒是站着回一口气、让脚别再持续受力。
+ */
+const BAREFOOT_REST_DIST = 40;
+const BAREFOOT_REST_MS = 5000;
+/** 单帧位移超过这个值才算「真的走了一格」，噪声不算。 */
+const BAREFOOT_MOVE_STEP_MIN = 0.5;
+/** 单帧位移上限：防止坐标跳变 / 传送把里程一次刷爆。 */
+const BAREFOOT_MAX_STEP = 8;
+
 /** 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib.dressing 同口径）。 */
 const CLOTH_DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布/i;
+
+/** 脚部伤口的部位名：Foot_L / Foot_R，也兼容 foot / Foot 之类写法。 */
+const FOOT_PART_HINT = /^foot(_|$)/i;
+/** 这几个标记任意一个为真，就是「脚上有伤」。 */
+const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInfected", "infected"];
 
 /** nav_* 意图的识别：kind / stance / 锚点任一像导航，就算身体正在走路。 */
 const NAV_INTENT_HINT = /nav|goto|head|approach|enter|room|walk|move|flee|escape|travel|patrol/i;
@@ -133,7 +166,9 @@ const fallbackMemory = {
   searchFail: 0,
   searchCooldownUntil: null,
   lootAt: null,
-  healthPrev: null
+  healthPrev: null,
+  barefootTravel: 0,
+  barefootRestUntil: null
 };
 
 /**
@@ -142,6 +177,13 @@ const fallbackMemory = {
  * 因为窗口还要求存在 bleedingTime > 0 的伤口。
  */
 const healthSamples = [];
+
+/**
+ * 上一帧的格子坐标，只用来算赤脚走了多少格。
+ * 放模块级而不是 mem：坐标是「这一秒和上一秒」的关系，热加载丢一次只是少记一步，
+ * 而 mem 里空值会被 Number(null) = 0 读成「站在原点」，那会算出一次假位移。
+ */
+const footTrace = { x: null, y: null, z: null };
 
 /** 进冷却的原因，只用来写 reason（mem 只存数字）。 */
 let cooldownReason = "";
@@ -341,6 +383,116 @@ function enduranceOf(view, raw) {
   if (Number.isFinite(fromView)) return fromView;
   const fromState = Number(((raw || {}).state || {}).endurance);
   return Number.isFinite(fromState) ? fromState : null;
+}
+
+/**
+ * 赤脚 + 脚上有伤。优先读感知层的 signals.vitals（唯一口径），
+ * 取不到就直接读原始 state：shoesCondition 为 null（或 0）算赤脚，
+ * Foot_L / Foot_R 上 scratched / cut / bitten / woundInfected 任一为真算脚伤。
+ * 字段整个缺失时不猜——宁可这一帧不动这条规则，也不要凭空把人降成慢走。
+ */
+function feetNow(view, raw) {
+  const vitals = vitalsOf(view);
+  if (typeof vitals.barefoot === "boolean" && typeof vitals.feetWound === "boolean") {
+    return { barefoot: vitals.barefoot, feetWound: vitals.feetWound };
+  }
+  const state = (raw || {}).state || {};
+  const condition = state.shoesCondition;
+  let barefoot = false;
+  if (condition === null) {
+    barefoot = true;
+  } else if (condition !== undefined) {
+    const value = Number(condition);
+    if (Number.isFinite(value) && value <= 0) barefoot = true;
+  }
+  let feetWound = false;
+  for (const injury of lib.asList(state.injuries)) {
+    if (!injury) continue;
+    if (!FOOT_PART_HINT.test(String(injury.part || ""))) continue;
+    for (const flag of FOOT_WOUND_FLAGS) {
+      if (injury[flag] === true) {
+        feetWound = true;
+        break;
+      }
+    }
+    if (feetWound) break;
+  }
+  return { barefoot: barefoot, feetWound: feetWound };
+}
+
+/**
+ * 赤脚走过的格数（累计）。count 为 false 时只更新坐标、不加里程：
+ * 逃跑那几步不算磨脚——保命优先，回头再补歇。
+ * 换楼层（z 变了）不算走路：楼梯不是磨脚的那一段。
+ */
+function footTravelNow(mem, raw, count) {
+  const state = (raw || {}).state || {};
+  const x = Number(state.x);
+  const y = Number(state.y);
+  const z = Number(state.z);
+  let travel = recall(mem, "barefootTravel");
+  if (travel === null) travel = 0;
+
+  const prevX = footTrace.x;
+  const prevY = footTrace.y;
+  const prevZ = footTrace.z;
+  footTrace.x = Number.isFinite(x) ? x : null;
+  footTrace.y = Number.isFinite(y) ? y : null;
+  footTrace.z = Number.isFinite(z) ? z : null;
+
+  if (!count) return travel;
+  if (prevX === null || prevY === null || !Number.isFinite(x) || !Number.isFinite(y)) return travel;
+  if (prevZ !== null && Number.isFinite(z) && prevZ !== z) return travel;
+
+  const dx = x - prevX;
+  const dy = y - prevY;
+  const step = Math.sqrt(dx * dx + dy * dy);
+  if (!(step > BAREFOOT_MOVE_STEP_MIN)) return travel;
+
+  travel += Math.min(step, BAREFOOT_MAX_STEP);
+  remember(mem, "barefootTravel", travel);
+  return travel;
+}
+
+/** 正在歇脚吗。没有 tick 就量不出时间：宁可放过这一帧，也不能把人永久钉在原地。 */
+function barefootResting(mem, clock) {
+  const until = recall(mem, "barefootRestUntil");
+  if (until === null || !(until > 0)) return false;
+  if (!(clock > 0)) {
+    remember(mem, "barefootRestUntil", null);
+    return false;
+  }
+  return clock < until;
+}
+
+/** 站定歇脚：里程清零，5 秒后重新起步。 */
+function startBarefootRest(mem, clock) {
+  remember(mem, "barefootRestUntil", clock > 0 ? clock + BAREFOOT_REST_MS : null);
+  remember(mem, "barefootTravel", 0);
+  return true;
+}
+
+/**
+ * 把一条移动动作降成慢走：nav_* 与 run_skill 的 run 强制为 false。
+ * 只改参数、不改动作名——第 4/6 代的原地打转就是「换了一道令」造成的，
+ * 这里绝不允许出现第二个意图。
+ */
+function slowDownAction(action) {
+  if (!action || typeof action !== "object") return action;
+  const name = String(action.name || "");
+  const isNav = /^nav_/.test(name);
+  const isSkill = name === "run_skill";
+  if (!isNav && !isSkill) return action;
+  const params = action.params;
+  if (!params || typeof params !== "object") return action;
+
+  const inner = params.params;
+  const innerRuns = inner && typeof inner === "object" && inner.run === true;
+  if (params.run !== true && !innerRuns) return action;
+
+  const next = Object.assign({}, params, { run: false });
+  if (innerRuns) next.params = Object.assign({}, inner, { run: false });
+  return { name: name, params: next };
 }
 
 /**
@@ -723,6 +875,16 @@ export function step(view, raw, mem) {
   const losingByHealth = healthDropping(mem, clock, health);
   noteHealth(mem, clock, health);
 
+  // 赤脚磨伤：先判状态，再记里程。危险时不记里程——逃跑那几步不算磨脚，
+  // 但也绝不因为「要护脚」而拒绝逃跑。
+  const feet = feetNow(view, raw);
+  const soreFeet = feet.barefoot === true && feet.feetWound === true;
+  const inDanger = pinned || melee || nearest < 2.5;
+  if (!soreFeet || inDanger) remember(mem, "barefootRestUntil", null);
+  const barefootTravel = footTravelNow(mem, raw, soreFeet && !inDanger);
+  // 赤脚有伤时，所有移动动作只改参数（run:false），绝不换动作。
+  const pace = (action) => (soreFeet ? slowDownAction(action) : action);
+
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
   //    这是粘性窗口与 nav 保护线的唯一例外——此时处理伤口已经没有意义了。
   if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
@@ -730,7 +892,7 @@ export function step(view, raw, mem) {
     return {
       interrupt: true,
       reason: "critical_melee_escape",
-      action: rejected ? peelAction() : fleeAction(raw)
+      action: pace(rejected ? peelAction() : fleeAction(raw))
     };
   }
 
@@ -792,7 +954,7 @@ export function step(view, raw, mem) {
       if (dispatchedNow === null) {
         return { interrupt: false, action: null, reason: "treat_hold_search_cooling" };
       }
-      return dispatchedNow;
+      return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
     }
   }
 
@@ -801,7 +963,7 @@ export function step(view, raw, mem) {
     return {
       interrupt: true,
       reason: pinned ? "zombie_at_arm" : "zombie_closing",
-      action: rejected ? peelAction() : fleeAction(raw)
+      action: pace(rejected ? peelAction() : fleeAction(raw))
     };
   }
 
@@ -810,8 +972,33 @@ export function step(view, raw, mem) {
     return {
       interrupt: true,
       reason: "low_health_escape",
-      action: rejected ? peelAction() : fleeAction(raw)
+      action: pace(rejected ? peelAction() : fleeAction(raw))
     };
+  }
+
+  // ── 2.5) 赤脚磨伤：优先级仅次于濒死（上面 0 / 1 / 2 之后，处理伤口与吃喝之前）──
+  // 第 7 代：shoesCondition 全程 null，Foot_L / Foot_R 一路 scratched + woundInfected，
+  // Foot_R 疼痛 20.36、局部 health 0，人还在 run:true —— 每跑一步都在加深伤口和感染。
+  // 一、赤脚有伤时，任何 nav_* / run_skill 的 run 都被 pace() 强制成 false（慢走）；
+  // 二、连续赤脚移动累计超过 BAREFOOT_REST_DIST 格，就站定歇 BAREFOOT_REST_MS，
+  //     里程清零再继续；
+  // 三、绝不顶掉正在跑的 nav_* 意图（上面 0.5 已经让过路），否则又是第 4/6 代的原地打转。
+  if (soreFeet) {
+    if (barefootResting(mem, clock)) {
+      // 歇脚期间不走任何路；顺手包扎是唯一例外——反正站着不动，正好处理伤口。
+      if (bleeding.length > 0 && dressingAvailable(view, raw) && !busy && nearest > TREAT_RANGE) {
+        return {
+          interrupt: false,
+          reason: "barefoot_rest_bandage",
+          action: { name: "bandage", params: { emergency: true } }
+        };
+      }
+      return { interrupt: false, action: null, reason: "barefoot_feet_resting" };
+    }
+    if (barefootTravel >= BAREFOOT_REST_DIST) {
+      startBarefootRest(mem, clock);
+      return { interrupt: true, reason: "barefoot_feet_rest", action: null };
+    }
   }
 
   const supply = supplyOf(raw);
@@ -825,7 +1012,7 @@ export function step(view, raw, mem) {
     return {
       interrupt: true,
       reason: "dressing_search_abort",
-      action: fleeAction(raw)
+      action: pace(fleeAction(raw))
     };
   }
 
@@ -855,7 +1042,7 @@ export function step(view, raw, mem) {
       if (dispatchedNow === null) {
         return { interrupt: false, action: null, reason: "dressing_search_cooling" };
       }
-      return dispatchedNow;
+      return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
     }
   } else {
     // 敷料到手、或伤口已经包上不再流血：把这几条记忆清干净。
@@ -925,5 +1112,7 @@ export const CONSTANTS = {
   SEARCH_COOLDOWN_MS: SEARCH_COOLDOWN_MS,
   LOOT_RETRY_MS: LOOT_RETRY_MS,
   CONTAINER_RADIUS: CONTAINER_RADIUS,
-  CLOTH_SOURCE_RADIUS: CLOTH_SOURCE_RADIUS
+  CLOTH_SOURCE_RADIUS: CLOTH_SOURCE_RADIUS,
+  BAREFOOT_REST_DIST: BAREFOOT_REST_DIST,
+  BAREFOOT_REST_MS: BAREFOOT_REST_MS
 };

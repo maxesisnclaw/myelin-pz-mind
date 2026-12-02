@@ -12,9 +12,9 @@
       "summary": "第 7 代真正的死因是赤脚跑步把双脚磨烂（shoesCondition 一直 null，Foot_L/Foot_R 全程 scratched + woundInfected，Foot_R 疼痛 20.36、局部 health 0）。反射层需要一眼看出「赤脚」和「脚上有伤」，所以 signals.vitals 里补 b…"
     },
     "reflex/guard.js": {
-      "version": 15,
+      "version": 16,
       "revertCount": 2,
-      "summary": "第 6 代真正的死因是 guard 每 4 秒把自己派的 find_dressing 与长途 nav 互相顶掉，而现场物理上撕不出布（背包只有身份证钥匙圈、货架上只有木板钉子、半径 4 格零容器）。给粘性窗口加派发计数与 45 秒冷却，冷却期内只返回空动作；任何分支不得顶掉正在执行的 nav_* 意图（pinned …"
+      "summary": "第 7 代真正的死因是赤脚跑步：shoesCondition 全程 null，Foot_L/Foot_R 一路 scratched+woundInfected，Foot_R 疼痛 20.36、局部 health 0，血量 100%→60%。guard 加一条仅次于濒死的规则：barefoot && feetWound…"
     },
     "reflex/tactics.js": {
       "version": 5,
