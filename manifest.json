@@ -145,6 +145,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "空手开局只有身份证和钥匙圈，街上零散搜刮永远搜不完一栋楼。补一条从「找入口」到「室内翻容器」的完整协程技能：门优先、可翻的窗兜底，进屋后按 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 逐件搬运并回读确认，空容器跳过，任何 targetsPlayer 或 meleeReachable 的僵尸立刻中止。"
+    },
+    "skills/enter_and_loot.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "nav_enter 只收数字 buildingDefId，而 doors 给的是字符串 id（如 \"6473958824083494\"），现场连续两次被拒、nav_approach 到门又报 nav_failed，导致这一代始终没能进过一栋楼、最终食 0 水 0 空手被咬死。新增 skills/enter_and_l…"
     }
   }
 }
