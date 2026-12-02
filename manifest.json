@@ -185,6 +185,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "现场两趟 trek 都在 (3255,5700) 一带收工报「被墙挡住」，而同一帧 sectors 里 E/S/W 三向 clearDist=20 全空、只有七向 1 格 solid；手动 nav_head 带 allowHop:true 就能跨矮栅栏走出去。四件事一起改：① 所有 nav_head 带 allowH…"
+    },
+    "skills/wall_follow.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场实测：doors 快照只在贴身 5 格内才列门，直线走过整片区域 300 多格全是 0 个门；sectors 每帧给出的八向 firstWallDist / blockedBy 是唯一能定位「墙在哪」的信号，indoorOutdoorToggleDist 是唯一 20 格外就能发现入口的信号。已有 entranc…"
     }
   }
 }
