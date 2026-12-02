@@ -37,9 +37,9 @@
       "summary": "上一版把桥的 accepted 当作搬运完成，被取消的搬运也计入负重，导致它报 9.8 公斤而实际只有 5.9 公斤并提前停止；改为每次搬运后核对背包与真实负重。"
     },
     "skills/treat_wounds.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "coroutine template: bandage every untreated wound"
+      "summary": "现场：左脚被抓伤且已感染（woundInfected、疼痛 4.88），但技能只认 bleeding/deepWound/cut，抓伤被一律跳过并回报「没有需要处理的伤」。改为把抓伤、感染、骨折、带疼痛的未包扎伤口都纳入判定；缺绷带时如实报告并在附近容器找敷料/可撕布料，包扎后回读确认是否真的生效。"
     },
     "skills/arm_up.js": {
       "version": 3,
