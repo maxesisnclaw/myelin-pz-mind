@@ -150,6 +150,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "nav_enter 只收数字 buildingDefId，而 doors 给的是字符串 id（如 \"6473958824083494\"），现场连续两次被拒、nav_approach 到门又报 nav_failed，导致这一代始终没能进过一栋楼、最终食 0 水 0 空手被咬死。新增 skills/enter_and_l…"
+    },
+    "lib/dressing.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 6 代背包只有身份证和钥匙圈、附近容器里只有木板钉子，找敷料和撕布条在物理上不可能成功却被反复派出空转；需要一份 guard 与技能共用的敷料来源清点（clothSourceCount / canObtainDressing），把「撕不出布」变成可计算的判据。"
     }
   }
 }
