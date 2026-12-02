@@ -22,9 +22,9 @@
       "summary": "local fight or open the distance"
     },
     "reflex/motion.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "walk around what blocks the way"
+      "summary": "motion 反射每帧无视在场意图强推 nav_head，导致技能里的 approach/transfer 被反复取消（recentActions 全是 cancelled）。改为意图存在时让路，且只在僵尸逼近时干预。"
     },
     "reflex/idle.js": {
       "version": 1,
