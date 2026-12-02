@@ -22,6 +22,9 @@
  * 15) 手上正在搬东西 / 握武器（ISInventoryTransferAction / ISEquipWeaponAction）时，
  *     除了「濒死 + 僵尸真的够得到」，任何分支都不许 interrupt —— 空手站在武器旁边
  *     是最没有意义的死法（第 7 代实测：桥 accepted:true，背包却永远只有身份证和钥匙圈）。
+ * 16) **引擎自己正在挥砍时，这一帧绝不许开口**：currentActions / recentActions 最近 2 条里
+ *     出现 zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome
+ *     未结束 → 只返回 { interrupt:false, action:null }，绝不发 nav_* 或 combat_stance。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -84,7 +87,7 @@
  *      4/6 代那种「每 4 秒换一道令、原地打转」绝不重演；
  *   四、逃跑不算磨脚里程：保命那几步回头再算，不能因为护脚就不跑。
  *
- * ── 第 15 代（本次改的）：一条恒真的规则把整具身体抢成了废人 ──────────
+ * ── 第 15 代：一条恒真的规则把整具身体抢成了废人 ──────────
  * 现场遥测：Larry Colburn 生命 49.7%，Hand_L 一处流血（bleedingTime 1.05），
  * 赤脚 + Foot_L / Foot_R 磨伤，背包只有 IDcard / KeyRing / 房屋钥匙三件，
  * equippedWeapon = null，state.currentActions 为空，最近僵尸 24.87 米，室内 garagestorage。
@@ -106,6 +109,26 @@
  *      ISEquipWeaponAction 时，除了「濒死 + 僵尸 meleeReachable」，任何分支都不许 interrupt。
  *      带 LANDING_GRACE_MS 卡死保护：一条动作挂过 12 秒还没完，说明它自己卡死了，
  *      不能再为它把整个 guard 静音（否则一次卡死的搬运就能让人永远不敢逃）。
+ *
+ * ── 第 16 代（本次改的）：斧头挥到一半就被自己人拉走 ──────────────
+ * 第 7 代铁证：单手斧 10/10 在手上整整 60 分钟，zombieKills = 0，一次都没挥出去。
+ * 现场签名：僵尸距离在 0.54m 到 6.85m 之间反复摆动 15 分钟却始终不死 ——
+ * 那就是「挥到一半被拉走」的签名：引擎自己已经发起了 zombie_at_arm /
+ * critical_melee_escape，而 guard 每 2-3 秒下发一次 nav_head 把它顶掉。
+ * 落地保护名单（第 15 代）只覆盖 ISInventoryTransferAction / ISEquipWeaponAction /
+ * ISOpenCloseDoor，唯独没认近战——可近战恰恰是最需要「这一帧别插嘴」的动作：
+ * 一次挥砍约半秒，被顶掉一次就等于白挨一次咬。
+ * → 一、新增独立闸门 meleeGate()，排在濒死逃生（0）之后、落地保护（0.2）之前：
+ *      state.currentActions 或 state.recentActions 最近 2 条里出现
+ *      zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape
+ *      且 outcome 未结束（records 里没有 outcome 的，按「还在跑」处理）时，
+ *      本帧一律只返回 { interrupt:false, action:null }，绝不发任何 nav_* 或 combat_stance。
+ *   二、唯一例外：血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住 —— 那时逃跑仍然优先。
+ *      健康值只认真正的 number（Number(null) === 0 的老债不许再犯）。
+ *   三、带 MELEE_GRACE_MS = 12 秒卡死保护：同一条挥砍记录挂过 12 秒还没变，
+ *      说明它自己卡住了，不能再为它把整个 guard 静音。
+ *   四、只屏蔽「动作」，不屏蔽状态：不把「僵尸在靠近」这类描述算进来，
+ *      否则整段交战都会被静音，那是另一种死法。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -137,6 +160,20 @@ const ESCAPE_OVERRIDE_HEALTH = 15;
  * 就说明这条动作自己卡死了，不能再为它把整个 guard 静音。
  */
 const LANDING_GRACE_MS = 12000;
+
+/**
+ * 近战保护（第 16 代）的四个数字。
+ * 挥砍约半秒，MELEE_GRACE_MS 只是「同一条记录挂了多久就认为它自己卡死」的上限；
+ * 围攻例外只在「血 ≤ 15 且 2.5 格内 ≥ 2 只」时成立——那时这一刀已经救不了命了。
+ */
+const MELEE_GRACE_MS = 12000;
+const MELEE_ESCAPE_HEALTH = 15;
+const SURROUND_RANGE = 2.5;
+const SURROUND_MIN = 2;
+/** 只回看最近两条历史记录：更早的跟此刻手上的活无关。 */
+const MELEE_RECENT_WINDOW = 2;
+/** 4Hz 一帧约 250ms：拿不到毫秒时钟时，用桥的 frame 折算一个。 */
+const FRAME_MS = 250;
 
 /** 血量观测窗口：这么久之内血量有下降，才算伤口真的还在掉血。 */
 const HEALTH_DROP_WINDOW_MS = 10000;
@@ -199,6 +236,17 @@ const SUPPLY_SKILL_HINT = /find_dressing|make_bandage|house_raid|swap_bandage|tr
 const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|InventoryTransfer|EquipWeapon/i;
 
 /**
+ * 「正在挥砍」的动作名特征（第 16 代）。
+ * 只认引擎真的在执行的攻击动作，不认「有僵尸靠近」这类描述性状态 ——
+ * 后者会让人在整段交战里都被静音，那是另一种死法。
+ * 注意它同时覆盖本文件 0) 那条濒死逃生自己的 reason（critical_melee_escape）：
+ * 那条意图若被桥记进 recentActions 且 outcome 还没结束，也说明这一刀 / 这一步还在跑。
+ */
+const MELEE_ACTION_HINT = /zombie_at_arm|ISMeleeAction|ISAttackAction|ISMeleeAttack/i;
+/** 已经结束的 outcome：这些不是「正在做」，不该再为它让路。 */
+const SETTLED_MELEE_OUTCOME = /done|complet|cancel|abort|fail|interrupt|reject|releas|preempt|supersed|replac/i;
+
+/**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
  * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
  */
@@ -232,6 +280,12 @@ const healthSamples = [];
  * 而 mem 里空值会被 Number(null) = 0 读成「站在原点」，那会算出一次假位移。
  */
 const footTrace = { x: null, y: null, z: null };
+
+/**
+ * 「这一刀在飞多久了」的观测记忆（第 16 代）。
+ * 热加载会清空它，代价只是重新起算 12 秒，不会退化成永久静音。
+ */
+const meleeTrace = { sig: null, at: 0 };
 
 /** 进冷却的原因，只用来写 reason（mem 只存数字）。 */
 let cooldownReason = "";
@@ -409,6 +463,136 @@ function bodyActionLanding(mem, clock, raw) {
     return true;
   }
   if (clock - since > LANDING_GRACE_MS) return false;
+  return true;
+}
+
+/* ── 近战保护（第 16 代）──────────────────────────────────────── */
+
+/** 只认「真的是个数字」的字段：Number(null) === 0 的老债不许再犯一次。 */
+function strictNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** 毫秒时钟：优先 raw.tick，取不到时用桥的 frame 折算（4Hz ≈ 250ms 一帧）。 */
+function meleeClockOf(raw) {
+  const tick = Number((raw || {}).tick);
+  if (Number.isFinite(tick) && tick > 0) return tick;
+  const frame = Number(((raw || {}).control || {}).frame);
+  if (Number.isFinite(frame) && frame > 0) return frame * FRAME_MS;
+  return 0;
+}
+
+/** 当前动作列表里有没有一条挥砍。 */
+function meleeCurrent(raw) {
+  const state = (raw || {}).state || {};
+  for (const entry of lib.asList(state.currentActions)) {
+    if (!entry) continue;
+    if (MELEE_ACTION_HINT.test(actionLabel(entry))) return true;
+  }
+  return false;
+}
+
+/**
+ * 最近两条历史记录里，有没有一条挥砍还没结束。
+ * cancelled / aborted / preempted 这类 outcome 说明它已经被人顶掉了，不是「正在挥」；
+ * 没有 outcome 字段的记录（或字符串记录）一律当作还在跑 —— 宁可多让一帧，也别把刀拉走。
+ */
+function meleeRecent(raw) {
+  const state = (raw || {}).state || {};
+  const recent = lib.asList(state.recentActions);
+  const from = recent.length > MELEE_RECENT_WINDOW ? recent.length - MELEE_RECENT_WINDOW : 0;
+  for (let index = from; index < recent.length; index += 1) {
+    const entry = recent[index];
+    if (!entry) continue;
+    if (!MELEE_ACTION_HINT.test(actionLabel(entry))) continue;
+    if (typeof entry !== "object") return true;
+    const outcome = String(entry.outcome || entry.status || "").toLowerCase();
+    if (outcome === "" || !SETTLED_MELEE_OUTCOME.test(outcome)) return true;
+  }
+  return false;
+}
+
+function meleeInFlight(raw) {
+  return meleeCurrent(raw) || meleeRecent(raw);
+}
+
+/** 这一刀的指纹：同一条记录只要没换过，就不该无限期静音。 */
+function meleeSignature(raw) {
+  const state = (raw || {}).state || {};
+  let text = "";
+  for (const entry of lib.asList(state.currentActions)) {
+    if (!entry) continue;
+    text += "|c:" + actionLabel(entry);
+  }
+  const recent = lib.asList(state.recentActions);
+  const from = recent.length > MELEE_RECENT_WINDOW ? recent.length - MELEE_RECENT_WINDOW : 0;
+  for (let index = from; index < recent.length; index += 1) {
+    const entry = recent[index];
+    if (!entry) continue;
+    if (typeof entry === "object") {
+      text += "|r:" + String(entry.seq || "") + ":" + String(entry.outcome || entry.status || "")
+        + ":" + actionLabel(entry);
+    } else {
+      text += "|r:" + String(entry);
+    }
+  }
+  return text;
+}
+
+/** 2.5 格内被几只真实威胁围着。只认 hostile 标记，隔墙的不算。 */
+function surroundedCount(raw) {
+  const state = (raw || {}).state || {};
+  let count = 0;
+  for (const zombie of lib.asList(state.nearestZombies)) {
+    if (!zombie) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    if (!hostile) continue;
+    const distance = strictNumber(zombie.distance);
+    if (distance !== null && distance <= SURROUND_RANGE) count += 1;
+  }
+  return count;
+}
+
+/** 血量：感知层投影优先，取不到退回原始 state；只认真正的 number。 */
+function healthStrict(view, raw) {
+  const fromView = strictNumber(vitalsOf(view).health);
+  if (fromView !== null) return fromView;
+  const state = (raw || {}).state || {};
+  const body = strictNumber(state.bodyHealth);
+  if (body !== null) return body;
+  return strictNumber(state.health);
+}
+
+/**
+ * 这一帧要不要为「正在挥的那一刀」闭嘴。
+ * 返回 true 就是「本帧绝不发 nav_* / combat_stance」。唯一例外：
+ * 血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住 —— 那时这一刀已经救不了命，逃跑仍然优先。
+ * 卡死保护：同一条挥砍记录挂过 MELEE_GRACE_MS 还没变，就不再为它静音整个 guard。
+ */
+function meleeGate(view, raw) {
+  if (!meleeInFlight(raw)) {
+    meleeTrace.sig = null;
+    meleeTrace.at = 0;
+    return false;
+  }
+
+  const sig = meleeSignature(raw);
+  const clock = meleeClockOf(raw);
+
+  if (meleeTrace.sig !== sig || !(clock > 0) || !(meleeTrace.at > 0) || clock < meleeTrace.at) {
+    meleeTrace.sig = sig;
+    meleeTrace.at = clock > 0 ? clock : 0;
+  }
+
+  // 唯一例外：濒死 + 被围住。此时逃跑比这一刀重要。
+  const health = healthStrict(view, raw);
+  if (health !== null && health <= MELEE_ESCAPE_HEALTH && surroundedCount(raw) >= SURROUND_MIN) {
+    return false;
+  }
+
+  if (clock > 0 && meleeTrace.at > 0 && clock - meleeTrace.at > MELEE_GRACE_MS) return false;
   return true;
 }
 
@@ -1040,6 +1224,17 @@ export function step(view, raw, mem) {
     };
   }
 
+  // 0.1) 近战保护（第 16 代）：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
+  //      第 7 代铁证：满耐久单手斧在手上 60 分钟、击杀 0；僵尸在 0.54~6.85 米之间
+  //      反复摆动 15 分钟却始终不死 —— 那就是「挥到一半被拉走」的签名。
+  //      落地保护名单只认搬运 / 握武器 / 开门，唯独没认近战；这里补上：
+  //      currentActions 或 recentActions 最近 2 条里出现 zombie_at_arm / ISMeleeAction /
+  //      ISAttackAction / critical_melee_escape 且 outcome 未结束 → 本帧只返回空动作，
+  //      绝不发任何 nav_* 或 combat_stance。唯一例外：血 ≤ 15 且被 ≥2 只僵尸围在 2.5 格内。
+  if (meleeGate(view, raw)) {
+    return { interrupt: false, action: null, reason: "melee_action_in_flight" };
+  }
+
   // 0.2) 手上正有一条「搬东西 / 握武器」在落地：除了上面那条濒死贴身逃生，
   //      任何分支都不许 interrupt。第 15 代的现场就是这里丢的：
   //      两次 transfer_item 桥都回 accepted:true、queued ISInventoryTransferAction，
@@ -1270,6 +1465,11 @@ export const CONSTANTS = {
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
   LANDING_GRACE_MS: LANDING_GRACE_MS,
+  MELEE_GRACE_MS: MELEE_GRACE_MS,
+  MELEE_ESCAPE_HEALTH: MELEE_ESCAPE_HEALTH,
+  SURROUND_RANGE: SURROUND_RANGE,
+  SURROUND_MIN: SURROUND_MIN,
+  MELEE_RECENT_WINDOW: MELEE_RECENT_WINDOW,
   HEALTH_DROP_WINDOW_MS: HEALTH_DROP_WINDOW_MS,
   HEALTH_DROP_EPS: HEALTH_DROP_EPS,
   MIN_ENDURANCE: MIN_ENDURANCE,
