@@ -24,7 +24,7 @@
  * ── 选谁（顺序钉死）──────────────────────────────────────────
  *   ① 档位：已确认「箱里真有能用的近战武器」的容器在前；items 数组为空但 itemCount > 0
  *      的容器（清单还没下放）算未知，保守留在候选里，但排在所有确认过的候选**之后**；
- *   ② 档位内：maxDamage 大的先 → 距离近的先 → 重量轻的先 → containerKey 字典序（保证同帧稳定）。
+ *   ② 档位内：maxDamage 大的先 → 距离近的先 → 重量轻的先 → containerKey 字典序（同帧稳定）。
  *   只拿排序后的第一件；第一件装不下就换下一件（见下面 ④）。
  *
  * ── ④ 装不下就换，全都装不下要说得清 ──────────────────────────
@@ -135,13 +135,7 @@ function fmt(value) {
   return String(Math.round(number * 100) / 100);
 }
 
-/** lib.value 的唯一入口（加载顺序会踩空，所以调用时取）。 */
-function valueOf() {
-  const shared = lib.value;
-  return shared && typeof shared === "object" ? shared : null;
-}
-
-/** lib.loot 的唯一入口。 */
+/** lib.loot 的唯一入口（加载顺序会踩空，所以调用时取）。 */
 function lootOf() {
   const shared = lib.loot;
   return shared && typeof shared === "object" ? shared : null;
@@ -246,6 +240,14 @@ function damageOf(item) {
   return stats ? num(stats.maxDamage, 0) : 0;
 }
 
+/** 耐久怎么报：有上限就报 9/10，没上限就报单值。 */
+function wearText(item) {
+  const stats = statsOf(item) || {};
+  const condition = num(stats.condition, 0);
+  const conditionMax = num(stats.conditionMax, 0);
+  return conditionMax > 0 ? fmt(condition) + "/" + fmt(conditionMax) : fmt(condition);
+}
+
 function weightOf(item) {
   return typeof lib.weightOf === "function" ? lib.weightOf(item) : num(item && item.weight, 0);
 }
@@ -304,13 +306,6 @@ function boxItems(box) {
   return lib.asList(box && box.items);
 }
 
-/** 消费：危险液体不吃也不搬 —— 这里只是在报告里用不到，但保留 valueOf 的唯一入口。 */
-function liquidLabel(item) {
-  const value = valueOf();
-  if (value && typeof value.isDrinkItem === "function" && value.isDrinkItem(item)) return "饮品";
-  return "";
-}
-
 /** 箱子是不是一个真的能翻的容器：有 key、不是床、不是地面/尸体/车厢。 */
 function isRealBox(box) {
   if (!box) return false;
@@ -338,9 +333,21 @@ function boxLabel(box) {
   return String((box && box.containerKey) || "容器");
 }
 
+/** 同一箱里比好坏：maxDamage 大者优先，同级比重量轻，再同级比 id 小（稳定）。 */
+function betterItem(item, best) {
+  if (best === null) return true;
+  const gap = damageOf(item) - damageOf(best);
+  if (gap > 1e-9) return true;
+  if (gap < -1e-9) return false;
+  const lightGap = weightOf(best) - weightOf(item);
+  if (lightGap > 1e-9) return true;
+  if (lightGap < -1e-9) return false;
+  return Number(item.id) < Number(best.id);
+}
+
 /**
- * 一个箱子里最该拿的那件：已经确认是能用的近战武器、且现在装得下的里面，
- * 按 maxDamage 大 → 重量轻 → id 小挑一件；一件都没有就返回 null。
+ * 一个箱子里最该拿的那件：已经确认是能用的近战武器、且现在装得下的里面挑一件；
+ * 一件都没有就返回 null。
  */
 function chooseInBox(items, carried, maxWeight) {
   let best = null;
@@ -348,24 +355,12 @@ function chooseInBox(items, carried, maxWeight) {
     if (!item) continue;
     if (!usableWeapon(item)) continue;
     if (!fits(item, carried, maxWeight)) continue;
-    if (best === null) {
-      best = item;
-      continue;
-    }
-    const gap = damageOf(item) - damageOf(best);
-    if (gap > 1e-9) {
-      best = item;
-      continue;
-    }
-    if (Math.abs(gap) <= 1e-9) {
-      const lightGap = weightOf(best) - weightOf(item);
-      if (lightGap > 1e-9 || (Math.abs(lightGap) <= 1e-9 && Number(item.id) < Number(best.id))) best = item;
-    }
+    if (betterItem(item, best)) best = item;
   }
   return best;
 }
 
-/** 箱子里「能用的近战武器」里第一件装不下的（用来把「装不下」这件事说具体）。 */
+/** 箱子里「能用的近战武器」中第一件装不下的（用来把「装不下」说具体）。 */
 function firstUnfitWeapon(items, carried, maxWeight) {
   for (const item of items) {
     if (!item) continue;
@@ -393,7 +388,7 @@ function compareCandidates(a, b) {
  *   · items 空但 itemCount > 0 的容器当未知候选（档位 1），排在确认过的之后。
  * 装不装得下不在这里筛 —— 装不下要能在报告里说出来（"找到武器但背包装不下"）。
  */
-function scan(raw, z, radius, carried, maxWeight) {
+function scan(raw, z, radius) {
   const state = (raw || {}).state || {};
   const candidates = [];
   for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
@@ -405,26 +400,32 @@ function scan(raw, z, radius, carried, maxWeight) {
     const key = String(box.containerKey || "");
     if (items.length === 0) {
       if (num(box.itemCount, 0) <= 0) continue; // 真空箱连候选都不是
-      candidates.push({ box: box, key: key, item: null, rank: RANK_UNKNOWN, damage: -1, distance: distance, weight: Infinity });
+      candidates.push({
+        box: box,
+        key: key,
+        item: null,
+        rank: RANK_UNKNOWN,
+        damage: -1,
+        distance: distance,
+        weight: Infinity
+      });
       continue;
     }
     let best = null;
-    let bestDamage = -1;
-    let bestWeight = Infinity;
     for (const item of items) {
       if (!usableWeapon(item)) continue;
-      const damage = damageOf(item);
-      const weight = weightOf(item);
-      const better = damage > bestDamage + 1e-9
-        || (Math.abs(damage - bestDamage) <= 1e-9 && weight < bestWeight - 1e-9);
-      if (better) {
-        best = item;
-        bestDamage = damage;
-        bestWeight = weight;
-      }
+      if (betterItem(item, best)) best = item;
     }
     if (best === null) continue; // 确认过：这个箱子里没有能用的近战武器
-    candidates.push({ box: box, key: key, item: best, rank: RANK_CONFIRMED, damage: bestDamage, distance: distance, weight: bestWeight });
+    candidates.push({
+      box: box,
+      key: key,
+      item: best,
+      rank: RANK_CONFIRMED,
+      damage: damageOf(best),
+      distance: distance,
+      weight: weightOf(best)
+    });
   }
   candidates.sort(compareCandidates);
   return candidates;
@@ -438,16 +439,7 @@ function liveBox(raw, key) {
   return null;
 }
 
-/** 「伤害 0.75，耐久 9/10」这种描述，报告里用。 */
-function describe(item) {
-  const stats = statsOf(item) || {};
-  const condition = num(stats.condition, num(item && item.weapon && item.weapon.condition, 0));
-  const conditionMax = num(stats.conditionMax, num(item && item.weapon && item.weapon.conditionMax, 0));
-  const wear = conditionMax > 0 ? fmt(condition) + "/" + fmt(conditionMax) : fmt(condition);
-  return nameOf(item) + "（伤害 " + fmt(num(stats.maxDamage, 0)) + "，耐久 " + wear + "）";
-}
-
-/** 一件候选都没有时的实况：扫过的每个容器名字 + 件数。 */
+/** 一件候选都没有时的实况：同层、半径内每个容器的名字 + 件数。 */
 function containerCensus(raw, z, radius) {
   const state = (raw || {}).state || {};
   const parts = [];
@@ -487,11 +479,12 @@ export function* run(params, ctx) {
   // 出发前先看桥：身体不归桥开的话，一个意图都不必发，直接如实说。
   if (bridgeDown(first)) return yield* stopLost(ctx, first, null);
 
-  const candidates = scan(first, z, radius, carried, maxWeight);
+  const candidates = scan(first, z, radius);
   if (candidates.length === 0) {
     const census = containerCensus(first, z, radius);
     return ctx.done(
-      "视野内 " + radius + " 格没有能用的近战武器" + (census !== "" ? "（扫过 " + census + "）" : "（附近没有可翻的容器）")
+      "视野内 " + radius + " 格没有能用的近战武器" +
+        (census !== "" ? "（扫过 " + census + "）" : "（附近没有可翻的容器）")
     );
   }
 
@@ -506,7 +499,7 @@ export function* run(params, ctx) {
 
     // 已知装不下：不必白跑一趟，记下来换下一件。
     if (candidate.item !== null && !fits(candidate.item, carried, maxWeight)) {
-      tooHeavy.push(describe(candidate.item));
+      tooHeavy.push(nameOf(candidate.item) + "（伤害 " + fmt(damageOf(candidate.item)) + "，" + fmt(weightOf(candidate.item)) + " 公斤）");
       yield ctx.emit("背包装不下 " + nameOf(candidate.item), "warn");
       continue;
     }
@@ -540,7 +533,7 @@ export function* run(params, ctx) {
     if (pick === null) {
       const heavy = firstUnfitWeapon(items, carried, maxWeight);
       if (heavy !== null) {
-        tooHeavy.push(describe(heavy));
+        tooHeavy.push(nameOf(heavy) + "（伤害 " + fmt(damageOf(heavy)) + "，" + fmt(weightOf(heavy)) + " 公斤）");
         yield ctx.emit("背包装不下 " + nameOf(heavy), "warn");
       } else {
         missed.push(label + "（没有能用的近战武器）");
@@ -560,7 +553,8 @@ export function* run(params, ctx) {
     if (!result || result.ok !== true) {
       // 桥没接管：不重试、不换容器、更不许把这箱子记成没有武器，立刻收队。
       if (isBridgeRefusal(result, ctx.raw() || {})) return yield* stopLost(ctx, ctx.raw() || {}, result);
-      missed.push(nameOf(pick) + "（没搬起来" + (resultText(result) !== "" ? "：" + resultText(result) : "") + "）");
+      const why = resultText(result);
+      missed.push(nameOf(pick) + "（没搬起来" + (why !== "" ? "：" + why : "") + "）");
       continue;
     }
 
@@ -576,16 +570,17 @@ export function* run(params, ctx) {
     carried = num((after.state || {}).inventoryWeight, carried + weightOf(pick));
     yield ctx.emit("拿到 " + nameOf(pick), "gain");
     return ctx.done(
-      "拿到 " + nameOf(pick) + "（伤害 " + fmt(damageOf(pick)) + "，耐久 " +
-        describe(pick).replace(/^.*（伤害 [^，]+，耐久 /, "").replace(/）$/, "") +
-        "），距离 " + fmt(distance) + " 米"
+      "拿到 " + nameOf(pick) + "（伤害 " + fmt(damageOf(pick)) + "，耐久 " + wearText(pick) + "），距离 " +
+        fmt(distance) + " 米"
     );
   }
 
   // 收尾：说清是「没有武器」还是「有武器但装不下」，两件事不能混成一句。
   const parts = [];
   if (tooHeavy.length > 0) {
-    parts.push("找到武器但背包装不下（" + tooHeavy.join("、") + "，负重 " + fmt(carried) + "/" + fmt(maxWeight) + "）");
+    parts.push(
+      "找到武器但背包装不下（" + tooHeavy.join("、") + "，负重 " + fmt(carried) + "/" + fmt(maxWeight) + "）"
+    );
   } else {
     parts.push("视野内 " + radius + " 格没有能用的近战武器");
   }

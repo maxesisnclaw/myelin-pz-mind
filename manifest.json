@@ -217,9 +217,9 @@
       "summary": "现场 livingroom 里 3.61 米的书架（杂志、胶卷、录像带）压过 4 米的冰箱（火腿、橘子酱、桃子、牛奶、巧克力奶），旧 nearestBox 只看 itemCount>0 与距离，白跑一趟搬 0 件。改为：先用文件内既有的 edible() + fits() 逐件判「箱里至少有一件能吃能喝且现在装得下」…"
     },
     "skills/find_weapon.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "摘要长期挂「无可用武器」，但分不清是真没有还是从没认真找。这条最小技能只回答一个问题：视野 12 格内有没有一件能用的近战武器能搬进包。武器判据复用 lib.loot.tierOf + lib.weapon.statsOf（maxDamage>=0.5、condition>0、非枪），负重复用 lib.loot.fi…"
+      "summary": "上一版收队话里的耐久是靠 describe() 再去掉前缀后缀拼出来的，脆弱；同时留了一个从未使用的辅助函数。改为独立的 wearText() 直接读 statsOf 的 condition/conditionMax，删除死代码，并把扫描函数的无用参数去掉。逻辑与判据不变。"
     }
   }
 }
