@@ -112,9 +112,9 @@
       "summary": "贴身逃跑的方位与距离都写在 guard 里，且只认直线距离：两只僵尸挤在东侧时平均向量指西，而西面 3 格是矮栏，于是每帧退 6 格、被反复抓住。把逃生策略收进 threats：escapePlan 按多数投票选方位、核对扇区净空（投票方向被墙或栅栏顶住就改走 clearDist 最大的扇区）、默认要跑 16 格；e…"
     },
     "lib/flee.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第 3 代死于意图互相取消：guard 逃 6 格、tactics 逃 16 格、motion 逃 4 格，方向算法还各不相同，4Hz 下每 250ms 就有一个新意图顶掉前一个，位移永远被打断，一只僵尸贴了 8 分钟把血啃到 0。新增 lib/flee.js 作为唯一的撤离方案：真实威胁判据 + 扇区打分（净空 -…"
+      "summary": "第 4 代死亡的真因在 control.events：navigate/head 每次刚开始就被 nav_interrupted_threat 取消，nav_failed reason=blocked_by_zombies，2.8 格内有站立僵尸时导航层直接拒绝起步，navGuard.interrupts 累计 10…"
     }
   }
 }
