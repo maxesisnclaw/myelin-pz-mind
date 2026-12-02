@@ -71,12 +71,17 @@
  *     ③ **打断冷却**：同一条 reason 打断过一次就记 raw.tick，3000ms 内不再重复打断；
  *     ④ zombie_at_arm / critical_melee_escape / 贴身濒死撤离 / 流血优先这四条老硬闸门
  *        **一个字都没动**，仍然最高优先，连冷却都不受约束。
+ * 27) **僵尸伸手可及（lib.meleeContact）或被贴身（pinned）时，赤脚也不许降速**：
+ *     这一帧由 guard 下发的**一切**移动都必须保留 run:true ——
+ *     pace() / slowDownAction 跳过降级，出口闸门 barefootGate / capTravelLeg 也不许抹 run
+ *     （只保留「一趟 ≤ 20 格」的分段，run 原样留着）。脚磨伤是慢死，牙齿是快死。
  *
  * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
  *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
  *         60 秒一次的 find_shoes（interrupt:false，只排队绝不顶人）；
  *         **真实威胁 14 格内时全力跑**，包括每次撤离（flee 标记的动作用 run:true 原样放行）；
  *         僵尸贴到身上的撤离与血 ≤ 25 时的逃命（逃跑硬闸门优先）；
+ *         **僵尸伸手可及 / 贴身时一切移动都带 run:true**；
  *         吃喝、换绷带、感染伤口处理。
  *   禁止：14 格内没有任何真威胁时还带 run:true；一次下发超过 20 格的
  *         nav_head / nav_goto / nav_approach / trek；4Hz 连派找鞋；
@@ -116,13 +121,26 @@
  *           ② 带 threatGuard:false 且 bleedGuard:false 的撤离动作，pace() / slowDownAction
  *              一律原样放行，绝不 slowDownAction；
  *           ③ barefootGate 对撤离动作的放行、以及第 23 代其余闸门，一个字都没动。
- * 第 26 代（本次）：**一只僵尸在 4–7 米外「跟着」就把所有自救动作掐死**。
+ * 第 26 代：**一只僵尸在 4–7 米外「跟着」就把所有自救动作掐死**。
  *         bandage 原语连续三次 accepted 后都在执行中被 zombie_closing 打断，伤口 bandaged
  *         一直是 false；make_bandage 两次被打断；而那只僵尸从未进入 1 米，血从 86% 磨到 0%。
  *         → ① 「靠近」要有门槛：必须 < 2.5 格，而且最近两帧距离差为负（真的在逼近）；
  *           ② 救命动作（包扎 / 撕布 / 找敷料）自带豁免，只有贴脸 1.5 格且 targetsPlayer 才算；
  *           ③ 同一条 reason 3 秒内只许打断一次，别用同一句话把身体抽成风箱；
  *           ④ 四条老硬闸门一个字都没动，仍然最高优先。
+ * 第 13 代（本次补记）：**赤脚撤离被自己降成慢走，僵尸速度相同，贴着 0.49m 连咬三分钟致死**。
+ *         遥测：14:31 僵尸 4.34m → 14:39 1.4m → 14:40 0.51m 起连续咬伤，此后 3 分钟距离
+ *         一直钉在 0.47~0.53m，血 66% → 0，五处流血（ForeArm_R / UpperArm_L /
+ *         Torso_Upper / Torso_Lower / Neck）。姿势全程「赤脚磨伤(只能慢走)」，
+ *         可走方向每帧都在换（E/SE→SW/W→W/N）—— 身体在走，但速度等于僵尸，永远拉不开。
+ *         根因是顺序：赤脚时 runBlocked 恒真，pace() 先把手里的撤离动作 run 抹成 false，
+ *         之后 barefootGate 的「撤离豁免」才去读 params.threatGuard/bleedGuard，豁免形同虚设。
+ *         → ① pace() 见到撤离标记（params 里 threatGuard:false 且 bleedGuard:false）直接跳过，
+ *              不再调 slowDownAction；
+ *           ② lib.meleeContact(raw) 为真或 pinned 为真时，即便赤脚，
+ *              pace() 与出口 barefootGate / capTravelLeg 都必须保留 run:true
+ *              （只保留 ≤ 20 格的分段，run 一个字不改）。
+ *              脚磨伤是慢死，牙齿是快死。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -1294,8 +1312,11 @@ function clampTarget(here, targetX, targetY, cap) {
  *   · run_skill(trek / march / wall_follow) → targetX/targetY 缩到 20 格以内、run:false；
  *   · 其余 run_skill → 内层 run:false。
  * 没动过的动作原样返回（同一个引用），省得每帧白造对象。
+ *
+ * keepRun（第 13 代补记）：僵尸伸手可及 / 已经贴身时，赤脚也不许抹 run ——
+ * 脚磨伤是慢死，牙齿是快死。此时仍然分段（≤ 20 格），但 run 一个字都不改。
  */
-function capTravelLeg(action, raw) {
+function capTravelLeg(action, raw, keepRun) {
   if (!action || typeof action !== "object") return action;
   const name = String(action.name || "");
   if (name !== "nav_head" && name !== "nav_goto" && name !== "nav_approach" && name !== "run_skill") {
@@ -1310,7 +1331,7 @@ function capTravelLeg(action, raw) {
 
   let next = params;
   let changed = false;
-  if (params.run === true) {
+  if (!keepRun && params.run === true) {
     next = Object.assign({}, next, { run: false });
     changed = true;
   }
@@ -1332,7 +1353,7 @@ function capTravelLeg(action, raw) {
     if (inner && typeof inner === "object") {
       let wrapped = inner;
       let innerChanged = false;
-      if (inner.run === true) {
+      if (!keepRun && inner.run === true) {
         wrapped = Object.assign({}, wrapped, { run: false });
         innerChanged = true;
       }
@@ -1344,9 +1365,9 @@ function capTravelLeg(action, raw) {
         if (shortened !== null) {
           wrapped = Object.assign({}, wrapped, {
             targetX: shortened.x,
-            targetY: shortened.y,
-            run: false
+            targetY: shortened.y
           });
+          if (!keepRun) wrapped = Object.assign({}, wrapped, { run: false });
           innerChanged = true;
         }
       }
@@ -1365,16 +1386,17 @@ function capTravelLeg(action, raw) {
  *   · 有鞋 → 原样放行，什么都不改；
  *   · flee（threatGuard:false 且 bleedGuard:false 的撤离）→ 原样放行：
  *     贴身逃跑是最高优先的硬闸门，第 23 / 24 代一个字都没动它；
+ *   · 僵尸伸手可及 / 贴身（keepRun）→ 只压 20 格分段，**绝不抹 run**（第 13 代补记）；
  *   · 其余 → 禁掉 run:true，并把 nav_head / nav_goto / nav_approach / trek 压进 20 格。
  * 只改参数（落点 / 步长 / run），不改动作名 —— 第 4/6 代的原地打转就是换令换出来的。
  */
-function barefootGate(action, raw) {
+function barefootGate(action, raw, keepRun) {
   if (!action || typeof action !== "object") return action;
   if (!barefootFlag(raw)) return action;
   const params = action.params;
   if (params && typeof params === "object"
     && params.threatGuard === false && params.bleedGuard === false) return action;
-  return capTravelLeg(action, raw);
+  return capTravelLeg(action, raw, keepRun === true);
 }
 
 /**
@@ -1938,6 +1960,8 @@ function stepInner(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
   const melee = meleeNow(raw);
+  // 第 13 代补记：僵尸伸手可及 / 已经贴身时，赤脚也不许被降速 —— 牙齿比磨脚快得多。
+  const contact = melee || pinned;
   const bleeding = bleedingWounds(view);
   const vitals = vitalsOf(view);
   const health = Number(vitals.health);
@@ -1991,7 +2015,16 @@ function stepInner(view, raw, mem) {
   const runBlocked = barefoot && !threatClose
     && !(Number.isFinite(health) && health <= PANIC_HEALTH);
   // 第 25 条：撤离动作永不降速 —— 不论 runBlocked 是什么，pace 都原样放行。
-  const pace = (action) => (runBlocked && !isFleeAction(action) ? slowDownAction(action) : action);
+  // 第 13 代补记（本次）：顺序 bug —— 以前 pace() 先把赤脚时的撤离动作 run 抹成 false，
+  //   之后 barefootGate 才去读 params.threatGuard/bleedGuard 判豁免，豁免形同虚设，
+  //   赤脚下所有逃跑都变成慢走（速度等于僵尸 = 永远拉不开 = 0.49m 被咬三分钟致死）。
+  //   现在两件事同时成立：
+  //     ① 撤离标记（params 里 threatGuard:false 且 bleedGuard:false）→ 直接跳过，不调 slowDownAction；
+  //     ② 僵尸伸手可及（lib.meleeContact）/ 贴身（pinned）时，pace 一律不降速，
+  //        **任何**移动都保留 run:true —— 脚磨伤是慢死，牙齿是快死。
+  const pace = (action) => ((runBlocked && !contact && !isFleeAction(action))
+    ? slowDownAction(action)
+    : action);
   /** 有账必留：赤脚时任何静默返回都带上这一行，但绝不据此打断谁。 */
   const footNote = () => (barefoot ? footNoteText(mem, clock) : "");
   /** 赤脚就说一次「去找鞋」：60 秒一次、interrupt:false、绝不顶掉正在跑的 nav。 */
@@ -2000,7 +2033,7 @@ function stepInner(view, raw, mem) {
     : null);
   /**
    * 唯一的出口（第 26 代）。所有返回都必须过这里：
-   *   ① 先 pace()（赤脚慢走 + 第 25 条的撤离放行，一个字没动）；
+   *   ① 先 pace()（赤脚慢走 + 第 25 条的撤离放行 + 贴身不降速，一个字没动）；
    *   ② 再 guardInterrupts() 过三道新闸门（距离趋势 / 救命动作 / 打断冷却）。
    * 四条老硬闸门在 guardInterrupts 里第一顺位原样放行。
    */
@@ -2233,6 +2266,8 @@ function stepInner(view, raw, mem) {
  * 这一层是「不管哪个分支派了什么，赤脚下都别想带 run:true、别想一趟走超 20 格」的保证。
  * interrupt / reason / log 一个字都不改。
  * 撤离动作（threatGuard:false 且 bleedGuard:false）在 barefootGate 里原样放行 —— 第 24 代未动。
+ * 第 13 代补记：僵尸伸手可及 / 贴身时把 keepRun 交给闸门 ——
+ * 分段照旧（≤ 20 格），但 run:true 绝不被抹掉（脚磨伤是慢死，牙齿是快死）。
  * 第 26 代只补一件事：这一帧静默、而真实威胁就在 8 格以内时，reason 写 zombie_near_no_interrupt，
  * 让日志一眼看出「是它站在旁边，而不是 guard 瞎了」；interrupt 一个字都不改。
  */
@@ -2249,7 +2284,9 @@ export function step(view, raw, mem) {
   }
   if (!out.action) return out;
 
-  const gated = barefootGate(out.action, raw);
+  // 僵尸伸手可及 / 已经贴身：赤脚下也不许把 run 抹掉（第 13 代补记）。
+  const keepRun = meleeNow(raw) || pinnedNow(view, raw);
+  const gated = barefootGate(out.action, raw, keepRun);
   if (gated === out.action) return out;
   return Object.assign({}, out, { action: gated });
 }
