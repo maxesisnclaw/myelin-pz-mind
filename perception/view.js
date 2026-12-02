@@ -16,6 +16,9 @@ const WALKABLE_CLEAR = 5;
 /** landmarks 每帧只看最近的几条，够导航挑目标就行。 */
 const LANDMARK_LIMIT = 5;
 
+/** 数「现场还能不能弄到布」时，容器只算这个半径以内的（格）。 */
+const CLOTH_SOURCE_RADIUS = 8;
+
 const FOOD_CATEGORY = /^(food|drink)$/i;
 const WEAPON_CATEGORY = /^weapon$/i;
 
@@ -319,11 +322,45 @@ function isRippableCloth(item) {
 }
 
 /**
- * 包扎用品的清点。只数「现在能不能用」：dressing 是能直接包的件数，
- * cloth 是要先撕的衣服件数。两件都是 0，才叫真的没有敷料 ——
- * 现场的判断就是从这里分岔的：有就包扎，没有就去找，而不是站着流血。
+ * 现场到底还撕不撕得出布 —— 这是第 6 代最贵的一行数字。
+ * 现场：背包只有 IDcard / KeyRing，两件 Wound 衣物 equipped=true 且撕不动，
+ * 半径 4 格零容器，货架上只有木板钉子，barbecue 是空的。
+ * 也就是说「找敷料 / 撕布条」注定空转，可 guard 每 4 秒派一次，把长途 nav 一路顶掉，
+ * 血从 100% 流到 0，一步没走出去。
+ * → clothSource = 包里可撕衣物 + 附近容器里的可撕衣物 / 绷带 / 纱布；
+ *   0 就是「这人根本撕不出布」，任何找布的派发都该被拒。
+ * 统一口径在 lib.dressing（guard 与技能共用），取不到时用同规则的本地副本。
  */
-function readSupply(items) {
+function clothSourceOf(items, boxes) {
+  const shared = lib.dressing;
+  if (shared && typeof shared.clothSourceCount === "function") {
+    const value = Number(shared.clothSourceCount({
+      inventory: { items: items },
+      containers: { containers: boxes }
+    }, { radius: CLOTH_SOURCE_RADIUS }));
+    if (Number.isFinite(value)) return Math.max(0, Math.round(value));
+  }
+  let count = 0;
+  for (const item of items) {
+    if (isDressingItem(item) || isRippableCloth(item)) count += 1;
+  }
+  for (const box of boxes) {
+    const distance = Number(box.distance);
+    if (Number.isFinite(distance) && distance > CLOTH_SOURCE_RADIUS) continue;
+    for (const item of lib.asList(box.items)) {
+      if (isDressingItem(item) || isRippableCloth(item)) count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * 包扎用品的清点。只数「现在能不能用」：dressing 是能直接包的件数，
+ * cloth 是要先撕的衣服件数，clothSource 是连附近容器一起算的「现场还有几份布」。
+ * 三个都是 0，才叫真的没有敷料 ——
+ * 现场的判断就是从这里分岔的：有就包扎，没有就去找，找不到就别派人空转。
+ */
+function readSupply(items, boxes) {
   let dressing = 0;
   let cloth = 0;
   for (const item of items) {
@@ -334,7 +371,7 @@ function readSupply(items) {
     }
     if (isRippableCloth(item)) cloth += 1;
   }
-  return { dressing: dressing, cloth: cloth };
+  return { dressing: dressing, cloth: cloth, clothSource: clothSourceOf(items, boxes) };
 }
 
 /** 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。 */
@@ -375,12 +412,16 @@ function gearText(gear) {
   return parts.join(" ");
 }
 
-/** 伤口敞着的时候，把「手上到底有没有能包的东西」明说出来（没有就写没有）。 */
+/**
+ * 伤口敞着的时候，把「手上到底有没有能包的东西」明说出来（没有就写没有）。
+ * 连附近容器都撕不出布时写「撕不出布」——这一句就是第 6 代一直缺的那句话。
+ */
 function supplyText(supply) {
   if (!supply) return "";
   if (supply.dressing > 0) return " 有敷料";
   if (supply.cloth > 0) return " 只有可撕布料";
-  return " 无敷料";
+  if (Number(supply.clothSource) > 0) return " 无敷料(附近有布)";
+  return " 无敷料(撕不出布)";
 }
 
 export function project(raw) {
@@ -461,8 +502,8 @@ export function project(raw) {
     landmarks: readLandmarks(root),
     sectors: readSectors(root),
     gear: readGear(items, state.equippedWeapon || null),
-    // 敷料清点是 guard 分岔的唯一依据：有就包，没有就去找，绝不能因为「没有」而什么都不做。
-    supply: readSupply(items)
+    // 敷料清点是 guard 分岔的唯一依据：有就包，没有就去找，撕不出布就别派人空转。
+    supply: readSupply(items, boxes)
   };
 
   const weapon = signals.weapon;
