@@ -62,9 +62,9 @@
       "summary": "现场里角色站在洗衣房空等，而南门敞开、僵尸从 23m 推进到 18m；需要一个「安静时把周围还开着的门关上」的协程，替身真正做点防御工作。关门前后都核对真实状态，避免把桥的 accepted 当成结果。"
     },
     "skills/eat_drink.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场：吃掉整块 1560 卡火腿、饥饿已归零，技能却回报「什么都没吃」——因为进食是异步的，4Hz 快照还没轮到，只比前后 hunger 就判失败。改为以「食物是否从背包消失」或「数值真的下降」两个独立证据确认，并在进食后追加一次复核；同时按当前饥饿挑刚好够的那件，避免一块大火腿砸在 0.13 的饥饿上。"
+      "summary": "edible() 只看 rotten/burnt，把 food.dangerousUncooked===true 的生鲑鱼肉判成可吃，上一轮靠调用方传 minCalories=275 才侥幸躲开。改为 dangerousUncooked 且未烹饪一律排除，pickFood 按「熟食/罐头 → 不明 → 生食」分档排序…"
     },
     "skills/sweep_area.js": {
       "version": 1,

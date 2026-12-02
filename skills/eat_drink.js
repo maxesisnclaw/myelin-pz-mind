@@ -7,11 +7,17 @@
  *     意义就变了 —— 曾经在牛奶上按 [1] 结果把牛奶当武器握手里。
  *  2) expectFn 要写完整函数名（ISInventoryPaneContextMenu.onDrinkFluid）；
  *     传一个永远匹配不上的名字可以当「探针」，409 会报出真实的 fn 和 label 而不触发动作。
- *  3) 【本版修的】判定「吃到了没」不能只比前后两次快照的 hunger。
+ *  3) 判定「吃到了没」不能只比前后两次快照的 hunger。
  *     刚才吃掉一整块 1560 卡火腿、饥饿已经归零，却回报「什么都没吃」——
  *     因为进食是异步动作，4Hz 快照还没轮到，两次读数一样就被判成失败。
  *     现在以两个独立证据为准：食物是否从背包消失，或饥饿/口渴是否真的下降。
  *  4) 吃到饱就该停：只吃「溢出一小部分」的那件，不要一块 1560 卡的火腿砸在 0.13 的饥饿上。
+ *  5) 【本版修的】安全过滤不能只看 rotten / burnt。
+ *     一块「鲑鱼肉 (新鲜, 未烹饪)」rotten=false、burnt=false、270 卡，于是被判成可吃 ——
+ *     上一轮只是运气好：调用方传了 minCalories=275 才把它挡在门外。
+ *     现在 food.dangerousUncooked === true 且没煮过（cooked !== true）的一律排除；
+ *     并且挑食时按「熟食/罐头/即食 → 不明 → 生食」分档，生食永远排最后。
+ *     「全都超 cap 就吃最小那件」这条退路也先过同一道安全门，绝不会退到生肉上。
  */
 
 export const SKILL_META = {
@@ -32,6 +38,11 @@ const DRINK_PATHS = [[3, 1], [2, 1], [3, 0], [1, 1], [0]];
 const EAT_FN = "ISInventoryPaneContextMenu.onEatItems";
 const DRINK_FN = "ISInventoryPaneContextMenu.onDrinkFluid";
 
+// 即食程度分档：数字越小越先吃。
+const READY = 0; // 熟食、罐头（sealed）、本来就即食的东西
+const UNKNOWN = 1; // 没写 cooked 字段的零食之类，默认当作能吃
+const RAW = 2; // 需要烹饪 / 危险生食，只有没别的选择时才轮到它
+
 function vitalsOf(raw) {
   const state = (raw || {}).state || {};
   return {
@@ -48,37 +59,84 @@ function stillCarried(raw, id) {
   return carried(raw).some((item) => Number(item.id) === Number(id));
 }
 
+function caloriesOf(item) {
+  return Number((item.food || {}).calories) || 0;
+}
+
+/** 危险的生食：标注了 dangerousUncooked，而且没有被烹饪过。 */
+function isDangerousRaw(food) {
+  if (!food) return false;
+  return food.dangerousUncooked === true && food.cooked !== true;
+}
+
+/**
+ * 这件的食物属性是否「不安全」——不看热量，只看吃了会不会出事。
+ * 排除：腐烂、烧焦、有毒、被污染、未烹饪的危险生食。
+ */
+function unsafeFood(item) {
+  const food = item && item.food;
+  if (!food) return true;
+  if (food.rotten === true || food.burnt === true) return true;
+  if (food.poison === true || food.tainted === true) return true;
+  if (isDangerousRaw(food)) return true;
+  return false;
+}
+
 function edible(item, minCalories) {
   if (!item || !item.food) return false;
   if (item.equipped === true) return false;
-  const food = item.food;
-  if (food.rotten === true || food.burnt === true) return false;
-  const calories = Number(food.calories) || 0;
-  return calories >= minCalories;
+  if (unsafeFood(item)) return false;
+  return caloriesOf(item) >= minCalories;
 }
 
 function drinkable(item) {
   if (!item || item.equipped === true) return false;
   const fluid = item.fluid;
   if (!fluid) return false;
+  if (fluid.poisonous === true) return false;
   return (Number(fluid.amount) || 0) > 0;
 }
 
-function caloriesOf(item) {
-  return Number((item.food || {}).calories) || 0;
+/** 即食程度：熟食/罐头 0，不明 1，需要烹饪或危险生食 2。 */
+function readyRank(item) {
+  const food = (item && item.food) || {};
+  if (food.cooked === true || food.sealed === true) return READY;
+  if (isDangerousRaw(food) || food.cooked === false) return RAW;
+  return UNKNOWN;
+}
+
+/** 先按即食程度分档，同档里热量小的在前（方便挑「刚好够」的那件）。 */
+function byPreference(a, b) {
+  const rankDelta = readyRank(a) - readyRank(b);
+  if (rankDelta !== 0) return rankDelta;
+  return caloriesOf(a) - caloriesOf(b);
 }
 
 /**
- * 挑一件「刚好够」的：优先选热量不超过 cap 的最大一件，避免浪费。
+ * 挑一件「刚好够」的：在最好的那一档里，选热量不超过 cap 的最大一件，避免浪费。
  * cap 为 0 表示不设上限。
+ * 全都超 cap 时退而吃最小的那件 —— 但退路同样先过安全门，且优先非生食。
  */
-function pickFood(foods, cap) {
-  if (foods.length === 0) return null;
-  if (!cap || cap <= 0) return foods[0];
-  const under = foods.filter((item) => caloriesOf(item) <= cap);
-  if (under.length > 0) return under[0];
-  // 全都比 cap 大，就退而求其次吃最小的那件。
-  return foods[foods.length - 1];
+function pickFood(candidates, cap) {
+  const safe = (candidates || []).filter((item) => !unsafeFood(item));
+  if (safe.length === 0) return null;
+
+  const ranked = safe.slice().sort(byPreference);
+  const capNum = Number(cap) || 0;
+  const under = capNum > 0 ? ranked.filter((item) => caloriesOf(item) <= capNum) : [];
+
+  if (under.length > 0) {
+    const bestRank = readyRank(under[0]);
+    const group = under.filter((item) => readyRank(item) === bestRank);
+    return group[group.length - 1];
+  }
+
+  // 全都超 cap：吃最小的那件，但绝不退到生食上。
+  const notRaw = ranked.filter((item) => readyRank(item) < RAW);
+  const pool = (notRaw.length > 0 ? notRaw : ranked)
+    .slice()
+    .sort((a, b) => caloriesOf(a) - caloriesOf(b));
+  return pool[0];
 }
 
 export function* run(params, ctx) {
@@ -135,9 +193,14 @@ export function* run(params, ctx) {
     const startHunger = vitalsOf(ctx.raw() || {}).hunger;
     if (startHunger >= hungerThreshold) {
       const cap = hungerThreshold > 0 ? (startHunger / hungerThreshold) * 900 : maxCalories;
-      const foods = carried(ctx.raw() || {})
-        .filter((item) => edible(item, minCalories))
-        .sort((a, b) => caloriesOf(a) - caloriesOf(b));
+
+      // 背包里有危险生食就先说明白：别指望它，得先有火。
+      const blocked = carried(ctx.raw() || {})
+        .filter((item) => item && item.food && isDangerousRaw(item.food))
+        .map((item) => String(item.name || item.fullType || "生食"));
+      if (blocked.length > 0) {
+        yield ctx.emit("生的 " + blocked.join("、") + " 不能直接吃", "warn");
+      }
 
       while (attempts < maxItems) {
         const raw = ctx.raw() || {};
@@ -145,8 +208,7 @@ export function* run(params, ctx) {
         if (hunger < hungerThreshold) break;
 
         const available = carried(raw).filter((item) => edible(item, minCalories));
-        const sorted = available.slice().sort((a, b) => caloriesOf(a) - caloriesOf(b));
-        const pick = pickFood(sorted, cap > 0 ? Math.max(300, cap) : maxCalories);
+        const pick = pickFood(available, cap > 0 ? Math.max(300, cap) : maxCalories);
         if (!pick) break;
 
         attempts += 1;
