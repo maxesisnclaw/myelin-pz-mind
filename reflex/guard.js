@@ -18,19 +18,24 @@
  * 12) 绝不顶掉一条正在跑的 nav_* 意图（除非 pinned / meleeReachable）——
  *     第 6 代就是每 4 秒把自己派的 find_dressing 和长途 nav 互相顶掉，一步没走出去。
  * 13) 物理上撕不出布时不许派人去找布：直接进冷却，别再空转。
- * 14) 赤脚 + 脚上有伤 → **只记录、只慢走，绝不打断**：
- *     reason 里留一行 foot_worn_note，其余一律让正在跑的技能/导航走完；
- *     真的没活干时才安静地派一次 find_shoes（16 格内），20 秒只许一次。
- *     （旧版「走满 40 格站定歇 5 秒」的闸门已删除，见第 19 代。）
+ * 14) 赤脚 + 脚上有伤 → **只记录、只慢走，绝不打断**。
  * 15) 手上正在搬东西 / 握武器（ISInventoryTransferAction / ISEquipWeaponAction）时，
- *     除了「濒死 + 僵尸真的够得到」，任何分支都不许 interrupt —— 空手站在武器旁边
- *     是最没有意义的死法（第 7 代实测：桥 accepted:true，背包却永远只有身份证和钥匙圈）。
- * 16) **引擎自己正在挥砍时，这一帧绝不许开口**：currentActions / recentActions 最近 2 条里
- *     出现 zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome
- *     未结束 → 只返回 { interrupt:false, action:null }，绝不发 nav_* 或 combat_stance。
- * 17) 派补给动作之前必须先问「现场真的还有布可拿」：lib.clothSourceCount(raw, {radius: 12})
- *     与 lib.carriedDressingCount(raw) 都是 0 时，一帧都不许派、不许打断，
- *     只把带数字的原因写进 reason / log（第 17 代）。手里已有现成敷料时，第一个动作就是 bandage。
+ *     除了「濒死 + 僵尸真的够得到」，任何分支都不许 interrupt。
+ * 16) **引擎自己正在挥砍时，这一帧绝不许开口**。
+ * 17) 派补给动作之前必须先问「现场真的还有布可拿」：lib.clothSourceCount 与
+ *     lib.carriedDressingCount 都是 0 时，一帧都不许派、不许打断。
+ * 18) 缺血但**不流血**的伤口也要管：见第 20 条。
+ * 19) 赤脚护脚只记账、只慢走，唯一允许的动作是安静地派一次 find_shoes。
+ * 20) **「光脚磨伤 → 感染掉血」这条链的闸门（第 21 代）**：
+ *     state.injuries 里任何部位只要 bandaged === false 且满足
+ *     （bleeding / bleedingTime > 0 / woundInfected / infected / health ≤ 10）之一，
+ *     而背包或身上真的有可撕的衣物（lib.tearCandidateCount）或现成敷料，
+ *     就主动派一次 make_bandage（手上已有敷料时派 bandage），
+ *     **30 秒最多一次**，并且**永远用 interrupt:false 排队** ——
+ *     绝不打断正在跑的 trek / wall_follow 这类赶路技能，只安静地排在它后面。
+ *     现场依据：Foot_L / Foot_R 双双 scratched + woundInfected + health:0 + bandaged:false，
+ *     血 57% → 42.6%，而旧版整条处理链的门是「bleeding.length > 0」——
+ *     不流血的烂脚永远走不进来，人就那么慢慢掉血掉死。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -42,117 +47,19 @@
  *         → 判据统一交给 lib.navFailure。
  * 第 8 代：Jared Huey 双伤流血、零敷料，guard 只在有敷料时才下令，人一直流到差点死。
  *         → 新增「零敷料 → 主动去找」。
- *
- * ── 第 10 代：撤离死锁 ────────────────────────────────────────
- * 「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在街区里恒真，于是每帧下一个新撤离令，
- * 每下一个就顶掉身体上正在跑的一切，位移永远走不出第一步。
- * → 撤离前先问「撤离还走得成吗」（lib.escapeStalled），走不成就放弃撤离，
- *   改做真正能救命的处理伤口，并给 18 秒粘性窗口，窗口内不许撤离令顶掉它。
- *
- * ── 第 11 代：粘性窗口把自己也锁死了 ──────────────────────────
- * 窗口只认 bleeding 布尔、且不看耐力，导致血量在回升、endurance = 0 时仍每 4 秒
- * 重发 hold_find_dressing，把人工下的 nav_goto 一路顶掉。
- * → 窗口只在「存在 bleedingTime > 0 的伤口或最近 10 秒血量下降」时成立；
- *   endurance < 0.15 时不下发任何要走路的技能。
- *
- * ── 第 12 代：流血时的「沉默」和「空转」一起治 ──────────────────
- * 现场：Stanford Kirk 两处前臂咬伤、零敷料，血 100% → 39% → 22% → 6.5% → 0，
- * 最后 16 分钟一步没动，四周都堵(最空 0 格)。
- * → 一、按现场决定走哪条路（身边有装着东西的容器才翻箱，没容器就撕衣物）；
- *   二、连续失败进冷却；三、宽限收到 RETRY_MIN_MS。
- *
- * ── 第 13 代：把「真正的死因」写进判据 ──────────────────────
- * 现场遥测：health 100 → 39 → 22 → 7 → 0，两处前臂咬伤 bleedingTime 一直 > 0；
- * containers 半径 4 长期 count = 0；进楼后 garagestorage 的 metal_shelves 只有
- * Nails / Plank / Hat_DustMask，barbecue 为空；背包 items 只有 IDcard、KeyRing
- * 和两件 equipped=true 且 rippable=false 的 Wound 衣物；endurance 全程 ≥ 0.5。
- * 也就是说：**make_bandage 与 find_dressing 在物理上不可能成功**，
- * 可它们每 4 秒被派一次，每派一次就顶掉自己刚下发的长途 nav ——
- * 人从 100% 流到 0，一步没走出去。这不是体力问题，也不是方向问题，是「派活」的问题。
- * → 一、粘性窗口带冷却：窗口内每次下发都计数，已下发 ≥ 2 次且
- *      （a）最近 10 秒血量仍在下降，或（b）现场没有任何可撕布料与绷带，
- *      就进入 SEARCH_COOLDOWN_MS = 45 秒冷却；冷却期内这条线只返回
- *      { interrupt:false, action:null }，绝不抢身体、绝不发 run_skill。
- *   二、任何分支都不得顶掉一条正在执行的 nav_* 意图，除非 pinned 或 meleeReachable：
- *      身体在走路就先让它走完，不许 4Hz 重下一道令把它顶掉。
- *   三、敷料来源清点统一走 lib.clothSourceCount / canObtainDressing：
- *      数出来是 0 就不许派「找敷料 / 撕布条 / 进屋搜刮」，直接进冷却。
- *      ——空转不是努力，空转是把人钉在原地流血。
- *
- * ── 第 14 代：赤脚跑步把脚磨烂了 ───────────────────────────────
- * 现场遥测：第 7 代血量 100% → 60%，全程 state.shoesCondition = null，
- * Foot_L 与 Foot_R 一路 scratched = true、woundInfected = true，
- * Foot_R 疼痛 20.36、局部 health 0；背包只有 IDcard / KeyRing / 一把房屋钥匙，一双鞋都没有。
- * 结论：这不是被咬死的，是赤脚跑步磨出来的——跑一步就加深一次伤口和感染。
- * → 赤脚 && feetWound 时，任何 nav_* / run_skill 移动动作的 run 一律强制为 false（慢走）。
- *   （同代还加过「累计 40 格站定歇 5 秒」，第 19 代证明那条是错的，已删除。）
- *
- * ── 第 15 代：一条恒真的规则把整具身体抢成了废人 ──────────
- * 现场遥测：Larry Colburn 生命 49.7%，Hand_L 一处流血（bleedingTime 1.05），
- * 赤脚 + Foot_L / Foot_R 磨伤，背包只有 IDcard / KeyRing / 房屋钥匙三件，
- * equippedWeapon = null，state.currentActions 为空，最近僵尸 24.87 米，室内 garagestorage。
- * 实测证据链：containers 里 obj:2257,6017,0:2:0 有耐久 10/10 的单手斧，
- * obj:2257,6016,0:2:0 有管钳；对两件各下发过一次 transfer_item，
- * 桥都回 accepted:true、queued ISInventoryTransferAction，
- * 可随后 inventory.items 始终只有 3 件，人空手站在货架 2 米处被咬到 50%。
- * interrupt 日志里反复出现 dressing_search_abort。
- * 病因：第 3 条注释写着「正在找敷料时」，实现却只判
- * `bleeding.length > 0 && nearest <= ABORT_RANGE` —— 完全没检查是否真有搜索在跑。
- * → 一、dressing_search_abort 现在四条同时成立才许触发：
- *      (a) 存在流血伤口；(b) dressingSearchAt 距今 ≤ SEARCH_ESCALATE_MS；
- *      (c) 身体此刻跑的确实是 find_dressing / make_bandage / house_raid 这类补给技能；
- *      (d) 真实威胁 ≤ ABORT_RANGE。任一条不成立就跳过，继续往下走正常逻辑。
- *   二、新增禁令：state.currentActions 里有 ISInventoryTransferAction /
- *      ISEquipWeaponAction 时，除了「濒死 + 僵尸 meleeReachable」，任何分支都不许 interrupt。
- *
- * ── 第 16 代：斧头挥到一半就被自己人拉走 ──────────────
- * 第 7 代铁证：单手斧 10/10 在手上整整 60 分钟，zombieKills = 0，一次都没挥出去。
- * 现场签名：僵尸距离在 0.54m 到 6.85m 之间反复摆动 15 分钟却始终不死 ——
- * 那就是「挥到一半被拉走」的签名。
- * → 一、新增独立闸门 meleeGate()：currentActions 或 recentActions 最近 2 条里出现
- *      zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome 未结束
- *      时，本帧一律只返回 { interrupt:false, action:null }。
- *   二、唯一例外：血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住。
- *   三、带 MELEE_GRACE_MS = 12 秒卡死保护。
- *
- * ── 第 17 代：身边的人被「自救」追着跑了 75 格 ──────────
- * 现场遥测：Elbert Daugherty，健康 100% → 65.8%，右臂 UpperArm_R 流血、已感染，
- * 打断记录里连续多次 bleed_self_rescue_make_bandage，而 make_bandage 每次都只回
- * 「附近没有能撕成布条的衣服」——因为真正的布在 75 格外的洗衣房。
- * → 一、新增唯一闸门 dressingCounts()：两个口径都是 0 → 本帧不派动作、不打断，
- *      只把 bleeding_no_cloth_source(...) 写进 reason 并留一份 log 明细。
- *   二、只有「存在布源」或「手里已有现成敷料」时才真正下发。
- *   三、重派间隔从 4 秒改成 12 秒，15 秒卡死保护原样保留。
- *   四、没有布可拿时，粘性处理窗口立即作废：它不许再挡着逃跑。
- *   五、绝不为了找布去顶掉一条正在打的战斗意图（combat_stance 这类）。
- *
- * ── 第 18 代：清点判据挂错了地方，手上有布也判成「零布源」──
- * 病因：软仓的 lib 是**扁平命名空间** —— lib.clothSourceCount / carriedDressingCount /
- *       carriedClothCount / containerSources / isDressingItem / isRippableCloth。
- *       旧代码写 lib.dressing.clothSourceCount，取用恒为 undefined → 全部退回本地兜底。
- * → 所有取用改扁平调用，每个都带 typeof 保护；函数缺失时退回只认引擎字段的本地判据，
- *   并且「零布源」这个结论必须两个独立口径都同意。
- *
- * ── 第 19 代（本次改的）：赤脚护脚闸门把人钉在街上 ──────────────
- * 现场证据：赤脚走满约 40 格之后，「赤脚磨伤就站定歇 5 秒」那条闸门返回
- *           interrupt:true + action:null，把正在跑的 scavenge_run / 找楼动作
- *           反复当场掐断多次 —— 人站在街上原地不动，僵尸反而一点点靠近。
- * 病因：一、站着歇 5 秒**完全不治磨伤**（磨伤要靠鞋，靠包扎，不靠站着）；
- *       二、它拿 interrupt 当实现手段，于是每 40 格就把最高优先级的赶路技能顶掉一次，
- *           而这条路走下去永远到不了下一栋楼，也永远找不到鞋。
- * → 一、删除 barefoot_feet_rest 闸门（连 barefootResting / startBarefootRest /
- *      BAREFOOT_REST_DIST / BAREFOOT_REST_MS 一起删）：**绝不**再为磨脚返回 interrupt:true。
- *   二、赤脚 + 脚有伤时，这一条线只做两件事：
- *      (a) 只记录不打断：reason 里写一行 foot_worn_note(travel=…,shoeSearch=…)，
- *          action 为 null、interrupt 恒为 false —— 有账可查，但一步都不许拦；
- *      (b) 唯一允许的动作是「安静地派一次 find_shoes（SHOE_SEARCH_RADIUS = 16 格内）」，
- *          且必须同时满足：身体真的空着（没有意图、没有手上的活、没有在跑的 nav）、
- *          耐力够（≥ MIN_ENDURANCE）、最近威胁 > SHOE_QUIET_RANGE、
- *          距上次派发 ≥ SHOE_RETRY_MS = 20 秒。派出去也带 interrupt:false，
- *          绝不顶掉任何正在跑的技能与导航意图。
- *   三、赤脚慢走（run:false）保留：只改参数、不换动作，这是第 14 代唯一站得住的结论。
- *   四、硬闸门一个字都不许动：贴身僵尸（meleeReachable / nearest < 2.5 → 立刻逃）
- *      与濒死撤离（血 ≤ 15 且真的够得到 → 抢回身体逃）照旧优先于一切。
+ * 第 10 代：撤离死锁 —— 先问「撤离还走得成吗」（lib.escapeStalled）。
+ * 第 11 代：粘性窗口把自己锁死 —— 窗口只认 bleeding 布尔、且不看耐力。
+ * 第 12 / 13 代：流血时的「沉默」和「空转」一起治；物理上不可能成功时直接进冷却。
+ * 第 14 代：赤脚跑步把脚磨烂了 → 赤脚 + 脚伤时所有移动一律慢走。
+ * 第 15 / 16 代：恒真规则把身体抢成废人；斧头挥到一半被自己人拉走。
+ * 第 17 代：身边的人被「自救」追着跑了 75 格 → 零布源时闭嘴。
+ * 第 18 代：清点判据挂错地方（lib.dressing.xxx 是 undefined）→ 全改扁平取用。
+ * 第 19 代：赤脚护脚闸门把人钉在街上 → 删除「走 40 格站定歇 5 秒」。
+ * 第 21 代（本次）：整条处理链的门只认 bleeding，**不流血的感染伤口永远进不来**。
+ *         Foot_L / Foot_R scratched + woundInfected + bandaged:false + health:0，
+ *         血 57% → 42.6%，bandage 原语回 untreatedForLackOfBandages，而 guard 一声不吭。
+ *         → 新增第 20 条：感染 / 局部见底也算「伤口敞着」，主动派一次 make_bandage，
+ *           30 秒一次、interrupt:false 排队，绝不打断赶路。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -166,20 +73,14 @@ const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
 
-/**
- * 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。
- * 第 17 代：4 秒 → 12 秒。4 秒的重派就是在「连续顶掉正在进行的动作」。
- */
+/** 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。 */
 const RETRY_MIN_MS = 12000;
-/** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来（15 秒卡死保护，保留）。 */
+/** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来（15 秒卡死保护）。 */
 const SEARCH_ESCALATE_MS = 15000;
 
 /** 粘性处理窗口：一旦判定撤离走不通，这么久之内不许任何撤离令把处理令顶掉。 */
 const STICKY_TREAT_MS = 18000;
-/**
- * 窗口内重新下发处理令的最小间隔（身体必须是空的，否则不动）。
- * 第 17 代：4 秒 → 12 秒，和 RETRY_MIN_MS 同口径。
- */
+/** 窗口内重新下发处理令的最小间隔。 */
 const TREAT_RETRY_MS = 12000;
 /** 只有血量掉到这个值以下、并且僵尸真的够得到，才允许抢回身体逃跑。 */
 const ESCAPE_OVERRIDE_HEALTH = 15;
@@ -191,11 +92,7 @@ const ESCAPE_OVERRIDE_HEALTH = 15;
  */
 const LANDING_GRACE_MS = 12000;
 
-/**
- * 近战保护（第 16 代）的四个数字。
- * 挥砍约半秒，MELEE_GRACE_MS 只是「同一条记录挂了多久就认为它自己卡死」的上限；
- * 围攻例外只在「血 ≤ 15 且 2.5 格内 ≥ 2 只」时成立——那时这一刀已经救不了命了。
- */
+/** 近战保护的四个数字。 */
 const MELEE_GRACE_MS = 12000;
 const MELEE_ESCAPE_HEALTH = 15;
 const SURROUND_RANGE = 2.5;
@@ -214,37 +111,36 @@ const HEALTH_HISTORY_MS = 12000;
 /** 样本条数上限：4Hz × 12 秒 ≈ 48，留一倍余量。 */
 const MAX_HEALTH_SAMPLES = 96;
 
-/** 耐力下限：低于这个值不许派任何「找布料 / 撕衣服 / 找鞋」这类要走路的活。 */
+/** 耐力下限：低于这个值不许派「找布料 / 撕衣服 / 找鞋」这类要走路的活。 */
 const MIN_ENDURANCE = 0.15;
 
 /** 窗口内连续几次补给派发之后还没止血，就换一条完全不同的路。 */
 const SEARCH_FAIL_LIMIT = 2;
-/** 派发这条路走不通之后的冷却：这么久之内不再重派同一类搜索，也不许抢身体。 */
+/** 派发这条路走不通之后的冷却。 */
 const SEARCH_COOLDOWN_MS = 45000;
-/**
- * 现场明明还有布、只是这一轮没奏效时的短冷却（第 17 代）。
- * 45 秒的静默是给「物理上不可能」准备的；手里真有布的时候静默 45 秒等于放任流血。
- */
+/** 现场明明还有布、只是这一轮没奏效时的短冷却。 */
 const MATERIAL_RETRY_COOLDOWN_MS = 12000;
 /** 主动进屋搜刮的最小间隔：最后的补给路线，绝不能被 4Hz 重启。 */
 const LOOT_RETRY_MS = 25000;
 /** 判定「身边有没有可翻的容器」用的半径（格）。 */
 const CONTAINER_RADIUS = 8;
-/**
- * 数「现场还能不能弄到布」时容器只算这个半径以内的（格），与 lib 的清点同口径。
- * 第 17 代：8 → 12。
- */
+/** 数「现场还能不能弄到布」时容器只算这个半径以内的（格）。 */
 const CLOTH_SOURCE_RADIUS = 12;
 
 /**
- * 赤脚 + 脚伤（第 19 代）的三个数字。
- * 第 14 代那条「走满 40 格站定歇 5 秒」的闸门已经删除：站着歇一点都不治磨伤，
- * 却会 interrupt:true 把正在跑的赶路 / 找鞋技能顶掉，人永远走不到下一栋楼。
- * 现在唯一允许的动作是安静地派一次 find_shoes：
- *   · SHOE_SEARCH_RADIUS = 16 —— 技能自己会走向装着鞋的容器；
- *   · SHOE_RETRY_MS = 20000 —— 20 秒只许派一次，绝不 4Hz 连派；
- *   · SHOE_QUIET_RANGE = 6 —— 旁边有僵尸时不许低头翻鞋架。
+ * 感染 / 局部见底伤口（第 21 代）的两个数字。
+ * 现场：Foot_L / Foot_R 的 health 已经是 0，bandaged:false，woundInfected:true，
+ *      可它们既不流血、也没有 bleedingTime，于是旧链路的门（bleeding.length > 0）
+ *      永远为假，自我保护一次都没启动。
+ *   · PUTROID_LOW_HEALTH = 10 —— 部位局部 health 掉到这里就当作「必须包」；
+ *   · PUTROID_RETRY_MS = 30000 —— 30 秒最多派一次，绝不 4Hz 重派；
+ *   · 一律 interrupt:false 排队 —— 赶路（trek / wall_follow）比撕布重要，
+ *     撕布只许安静地排在它后面，绝不许把正在走的技能顶掉。
  */
+const PUTROID_LOW_HEALTH = 10;
+const PUTROID_RETRY_MS = 30000;
+
+/** 赤脚 + 脚伤（第 19 代）的三个数字。 */
 const SHOE_SEARCH_RADIUS = 16;
 const SHOE_RETRY_MS = 20000;
 const SHOE_QUIET_RANGE = 6;
@@ -254,7 +150,8 @@ const BAREFOOT_MOVE_STEP_MIN = 0.5;
 const BAREFOOT_MAX_STEP = 8;
 
 /** 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib 的清点同口径）。 */
-const CLOTH_DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布/i;
+const CLOTH_DRESSING_HINT =
+  /bandage|bandaid|band-aid|adhesive|gauze|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布/i;
 
 /** 脚部伤口的部位名：Foot_L / Foot_R，也兼容 foot / Foot 之类写法。 */
 const FOOT_PART_HINT = /^foot(_|$)/i;
@@ -264,17 +161,18 @@ const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInf
 /** nav_* 意图的识别：kind / stance / 锚点任一像导航，就算身体正在走路。 */
 const NAV_INTENT_HINT = /nav|goto|head|approach|enter|room|walk|move|flee|escape|travel|patrol/i;
 
-/**
- * 「战斗意图」的识别（第 17 代）：身体正在打的仗，不许为「去找布」让路。
- * 注意它刻意不覆盖 nav_*（那是另一条让路规则），只认姿态 / 攻击类。
- */
+/** 「战斗意图」的识别：身体正在打的仗，不许为「去找布」让路。 */
 const COMBAT_INTENT_HINT = /combat|melee|attack|stance|fight|swing|defend|peel|aim/i;
 
+/** 「补给类技能」的名字特征。dressing_search_abort 只有在真的跑着这类技能时才有意义。 */
+const SUPPLY_SKILL_HINT =
+  /find_dressing|make_bandage|house_raid|swap_bandage|treat_wounds|loot_matching|enter_and_loot|scavenge/i;
+
 /**
- * 「补给类技能」的名字特征。第 15 代：dressing_search_abort 只有在
- * 身体真的跑着这类技能时才有意义。
+ * 「赶路类技能」的名字特征（第 21 代）。
+ * 这些技能正在跑的时候，感染闸门只许排队（interrupt:false），绝不许打断。
  */
-const SUPPLY_SKILL_HINT = /find_dressing|make_bandage|house_raid|swap_bandage|treat_wounds|loot_matching|enter_and_loot|scavenge/i;
+const TRAVEL_SKILL_HINT = /trek|wall_follow|march|scavenge_run|sweep_area|grid_survey|entrance_hunt/i;
 
 /**
  * 「落地型」动作：搬一件东西进背包、把武器握到手上。
@@ -282,13 +180,11 @@ const SUPPLY_SKILL_HINT = /find_dressing|make_bandage|house_raid|swap_bandage|tr
  */
 const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|InventoryTransfer|EquipWeapon/i;
 
-/**
- * 「正在挥砍」的动作名特征（第 16 代）。
- * 只认引擎真的在执行的攻击动作，不认「有僵尸靠近」这类描述性状态。
- */
+/** 「正在挥砍」的动作名特征：只认引擎真的在执行的攻击动作。 */
 const MELEE_ACTION_HINT = /zombie_at_arm|ISMeleeAction|ISAttackAction|ISMeleeAttack/i;
 /** 已经结束的 outcome：这些不是「正在做」，不该再为它让路。 */
-const SETTLED_MELEE_OUTCOME = /done|complet|cancel|abort|fail|interrupt|reject|releas|preempt|supersed|replac/i;
+const SETTLED_MELEE_OUTCOME =
+  /done|complet|cancel|abort|fail|interrupt|reject|releas|preempt|supersed|replac/i;
 
 /**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
@@ -311,7 +207,8 @@ const fallbackMemory = {
   bodyActionSince: null,
   dressingIdleAt: null,
   dressingIdleCloth: null,
-  dressingIdleDressing: null
+  dressingIdleDressing: null,
+  putridBandageAt: null
 };
 
 /**
@@ -321,27 +218,24 @@ const healthSamples = [];
 
 /**
  * 上一帧的格子坐标，只用来算赤脚走了多少格（只为记账，绝不据此停脚）。
- * 放模块级而不是 mem：坐标是「这一秒和上一秒」的关系，热加载丢一次只是少记一步，
- * 而 mem 里空值会被 Number(null) = 0 读成「站在原点」，那会算出一次假位移。
  */
 const footTrace = { x: null, y: null, z: null };
 
 /**
- * 「这一刀在飞多久了」的观测记忆（第 16 代）。
+ * 「这一刀在飞多久了」的观测记忆。
  */
 const meleeTrace = { sig: null, at: 0 };
 
-/**
- * 拿不到任何时钟时的兜底（第 19 代）：赤脚找鞋在这一段里最多只派一次，
- * 绝不因为「量不出 20 秒」就 4Hz 连派。
- */
+/** 拿不到任何时钟时的兜底：赤脚找鞋在这一段里最多只派一次。 */
 let shoeBlindSent = false;
+/** 同上：感染闸门在没有时钟时也最多只派一次，绝不 4Hz 连派（第 21 代）。 */
+let putridBlindSent = false;
 
 /** 进冷却的原因，只用来写 reason（mem 只存数字）。 */
 let cooldownReason = "";
 
 /**
- * 最近一次「因为现场没有布而什么都没做」的账（第 17 代）。
+ * 最近一次「因为现场没有布而什么都没做」的账。
  */
 let dressingIdle = {
   gate: "dressing_self_rescue",
@@ -355,7 +249,7 @@ let dressingIdle = {
 };
 
 /**
- * 列表兜底（第 18 代）：lib 是扁平命名空间，lib.asList 由 lib/geo.js 直接导出。
+ * 列表兜底：lib 是扁平命名空间，lib.asList 由 lib/geo.js 直接导出。
  */
 function listOf(value) {
   if (Array.isArray(value)) return value;
@@ -379,7 +273,7 @@ function remember(mem, key, value) {
   return next;
 }
 
-/* ── 撤离（第 18 代：扁平取用 lib/flee 的导出）───────────────────── */
+/* ── 撤离（扁平取用 lib/flee 的导出）──────────────────────────── */
 
 /**
  * 撤离动作。唯一来源是扁平导出的 lib.action（lib/flee.js）。
@@ -463,7 +357,7 @@ function paced(result, pace) {
 
 /**
  * 真实威胁距离：只认感知层投影与本地 hostile 判据，隔墙的不参与。
- * 第 18 代：**不许**调 lib.nearestOf —— 扁平命名空间里这个名字归 lib/geo.js。
+ * **不许**调 lib.nearestOf —— 扁平命名空间里这个名字归 lib/geo.js。
  */
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
@@ -494,7 +388,6 @@ function meleeNow(raw) {
 
 /**
  * 身体现在是不是正在跑一条 nav_* 意图。
- * 第 6 代最贵的一课：身体在走路，就先让它走完。
  */
 function navIntentRunning(raw) {
   const control = (raw || {}).control || {};
@@ -552,7 +445,6 @@ function actionLabel(entry) {
 
 /**
  * 身体此刻跑的到底是不是补给类技能（find_dressing / make_bandage / house_raid …）。
- * 第 15 代：dressing_search_abort 必须先过这一关。
  */
 function supplySkillRunning(raw) {
   const control = (raw || {}).control || {};
@@ -566,6 +458,26 @@ function supplySkillRunning(raw) {
   const state = (raw || {}).state || {};
   for (const entry of listOf(state.currentActions)) {
     if (SUPPLY_SKILL_HINT.test(actionLabel(entry))) return true;
+  }
+  return false;
+}
+
+/**
+ * 身体此刻跑的到底是不是赶路技能（trek / wall_follow / march …）。
+ * 第 21 代：感染闸门见到它在跑，就只排队、绝不打断。
+ */
+function travelSkillRunning(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  if (intent && typeof intent === "object") {
+    const params = intent.params || {};
+    const text = String(intent.kind || "") + " " + String(intent.stance || "")
+      + " " + String(params.skill || "") + " " + String(params.name || "");
+    if (TRAVEL_SKILL_HINT.test(text)) return true;
+  }
+  const state = (raw || {}).state || {};
+  for (const entry of listOf(state.currentActions)) {
+    if (TRAVEL_SKILL_HINT.test(actionLabel(entry))) return true;
   }
   return false;
 }
@@ -604,7 +516,7 @@ function bodyActionLanding(mem, clock, raw) {
   return true;
 }
 
-/* ── 近战保护（第 16 代）──────────────────────────────────────── */
+/* ── 近战保护 ─────────────────────────────────────────────────── */
 
 /** 只认「真的是个数字」的字段：Number(null) === 0 的老债不许再犯一次。 */
 function strictNumber(value) {
@@ -747,7 +659,14 @@ function stalledNow(raw) {
   const hot = reason !== "" && !/arriv|reach|ok|done|complet/.test(reason)
     && /nav|block|fail|stuck|unreach|timeout|interrupt|preempt|reject/.test(reason);
   const chronic = Number.isFinite(total) && total >= 60;
-  return { stalled: chronic || hot, gain: 0, worst: 0, chronic: chronic, hot: hot, interrupts: Number.isFinite(total) ? total : null };
+  return {
+    stalled: chronic || hot,
+    gain: 0,
+    worst: 0,
+    chronic: chronic,
+    hot: hot,
+    interrupts: Number.isFinite(total) ? total : null
+  };
 }
 
 function pinnedNow(view, raw) {
@@ -864,10 +783,8 @@ function feetNow(view, raw) {
 }
 
 /**
- * 赤脚走过的格数（累计）。count 为 false 时只更新坐标、不加里程：
- * 逃跑那几步不算磨脚。换楼层（z 变了）不算走路。
- *
- * 第 19 代：这个数字现在**只用来记账**（写进 foot_worn_note），
+ * 赤脚走过的格数（累计）。count 为 false 时只更新坐标、不加里程：逃跑那几步不算磨脚。
+ * 换楼层（z 变了）不算走路。这个数字**只用来记账**（写进 foot_worn_note），
  * 绝不再拿来触发任何「停下来歇」的动作。
  */
 function footTravelNow(mem, raw, count) {
@@ -899,7 +816,7 @@ function footTravelNow(mem, raw, count) {
   return travel;
 }
 
-/* ── 赤脚 + 脚伤（第 19 代：只记账 + 安静派一次 find_shoes）────────── */
+/* ── 赤脚 + 脚伤：只记账 + 安静派一次 find_shoes ────────────────── */
 
 /**
  * 一行账：赤脚 + 脚上有伤时，reason 里留一句现在到哪一步了。
@@ -945,13 +862,8 @@ function shoeSearchReady(mem, clock) {
 }
 
 /**
- * 赤脚 + 脚伤的唯一下发点（第 19 代）。
- * 返回 null 表示「这一帧不派鞋，也绝不打断任何东西」。
- * 四条同时成立才派，且**永远** interrupt:false：
- *   · 身体真的空着（没有意图、没有手上的活、没有在跑的 nav —— 早就在 0.5 让过路了）；
- *   · 耐力够（走不动的人派出去只会趴在半路）；
- *   · 最近真实威胁 > SHOE_QUIET_RANGE（一边被追一边低头翻鞋架是送死）；
- *   · 距上次派发 ≥ SHOE_RETRY_MS。
+ * 赤脚 + 脚伤的唯一下发点。返回 null 表示「这一帧不派鞋，也绝不打断任何东西」。
+ * 四条同时成立才派，且**永远** interrupt:false。
  */
 function shoeSearchStep(mem, clock, nearest, bodyFree, exhausted) {
   if (!bodyFree) return null;
@@ -1057,7 +969,7 @@ function supplyOf(raw) {
   return { food: food, drink: drink, dressing: dressing };
 }
 
-/* ── 敷料清点（第 17 代：唯一闸门；第 18 代：改成扁平取用）──────── */
+/* ── 敷料清点（唯一闸门；改成扁平取用）────────────────────────── */
 
 /**
  * 这件东西能不能直接包伤口（绷带 / 创可贴 / 纱布 / 碎布条）。
@@ -1072,14 +984,23 @@ function itemIsDressing(item) {
 
 /**
  * 这件东西能不能撕成布条。
- * 引擎显式标记（rippable === true / "RipClothing"）是权威，直接认。
+ * 第 21 代：引擎显式标记是权威，但**有穿戴槽位的衣物同样是候选** ——
+ * 袜带 / 防汗带 / 皮带 / 四角裤都没有 rippable 字段，却都能撕。
+ * 撕没撕成由 skills/make_bandage.js 回读背包验收，这里只负责「值不值得派人去撕」。
  */
 function itemIsRippable(item) {
   if (!item) return false;
+  if (typeof lib.isTearCandidate === "function") return lib.isTearCandidate(item) === true;
   if (typeof lib.isRippableCloth === "function") return lib.isRippableCloth(item) === true;
   if (item.rippable === true) return true;
   if (String(item.rippable || "") === "RipClothing") return true;
-  return false;
+  if (item.rippableWorn === true) return true;
+  if (String(item.rippableWorn || "") === "RipClothing") return true;
+  const clothing = item.clothing;
+  if (!clothing || typeof clothing !== "object") return false;
+  const slot = String(clothing.bodyLocation || "");
+  if (slot === "" || /bandage/i.test(slot)) return false;
+  return /^clothing$/i.test(String(item.category || ""));
 }
 
 /** 本地兜底：背包里几件现成敷料。 */
@@ -1175,7 +1096,7 @@ function dressingCounts(raw) {
   }
   if (clothSource < 0) clothSource = carriedCloth + containerCloth + containerDressing;
 
-  // 第二道复核（第 18 代）：权威口径说 0，本地也要同意才许报零。
+  // 第二道复核：权威口径说 0，本地也要同意才许报零。
   if (carriedCloth === 0 && clothSource === 0) {
     const localCloth = localCarriedClothCount(raw);
     if (localCloth > 0) {
@@ -1207,8 +1128,7 @@ function hasRescueMaterial(counts) {
 }
 
 /**
- * 「这一帧什么都没做」的账（第 17 代）。
- * 静默是允许的，无声无息不允许。
+ * 「这一帧什么都没做」的账。静默是允许的，无声无息不允许。
  */
 function noteDressingIdle(mem, clock, counts, why) {
   const reason = String(why || "no_cloth_source");
@@ -1279,13 +1199,16 @@ function searchDressingAction() {
   };
 }
 
-/** 撕衣服做布条：唯一不依赖容器的补给路线（身上必须真有可撕衣物才配得上它）。 */
+/**
+ * 撕衣服做布条：唯一不依赖容器的补给路线。
+ * 第 21 代：技能自己会遍历背包挑候选、先脱再撕、撕完回读，所以这里只需要派它。
+ */
 function makeBandageAction() {
   return {
     name: "run_skill",
     params: {
       skill: "make_bandage",
-      params: { maxDist: 6, maxTakes: 3, tries: 5 }
+      params: { maxDist: 6, maxTakes: 4, tries: 5 }
     }
   };
 }
@@ -1415,7 +1338,12 @@ function treatDispatch(mem, clock, counts, bodyFree, losingByHealth) {
   const action = nextTreatAction(null, info, round);
   if (action === null) {
     startCooldown(mem, clock, "no_cloth_source", SEARCH_COOLDOWN_MS);
-    return { interrupt: false, action: null, reason: noteDressingIdle(mem, clock, info, "no_route"), silent: true };
+    return {
+      interrupt: false,
+      action: null,
+      reason: noteDressingIdle(mem, clock, info, "no_route"),
+      silent: true
+    };
   }
 
   remember(mem, "dressingSearchAt", clock);
@@ -1453,6 +1381,92 @@ function dressingSearchFresh(searchAt, clock) {
   return age <= SEARCH_ESCALATE_MS;
 }
 
+/* ── 感染 / 局部见底伤口（第 21 代）──────────────────────────── */
+
+/**
+ * 这处伤口算不算「敞着而且危险」：
+ *   bandaged !== true，且满足 bleeding / bleedingTime > 0 / woundInfected / infected /
+ *   局部 health ≤ PUTROID_LOW_HEALTH 之一。
+ * 这是不流血也能触发自救的唯一入口 —— 旧链路只认 bleeding，
+ * 于是「光脚磨伤 → 感染 → 局部 health 0 → 全身掉血」这一整条链一条闸门都没有。
+ */
+function isPutridWound(wound) {
+  if (!wound) return false;
+  if (wound.bandaged === true) return false;
+  if (wound.bleeding === true) return true;
+  const bleedTime = Number(wound.bleedingTime);
+  if (Number.isFinite(bleedTime) && bleedTime > 0) return true;
+  if (wound.woundInfected === true || wound.infected === true) return true;
+  const health = strictNumber(wound.health);
+  if (health !== null && health <= PUTROID_LOW_HEALTH) return true;
+  return false;
+}
+
+/** 现在有哪些部位敞着而且危险（只读 state.injuries，读不到就给空数组）。 */
+function putridParts(raw) {
+  const parts = [];
+  for (const wound of listOf(((raw || {}).state || {}).injuries)) {
+    if (!isPutridWound(wound)) continue;
+    const part = String(wound.part || "");
+    if (part === "") continue;
+    if (parts.indexOf(part) >= 0) continue;
+    parts.push(part);
+  }
+  return parts;
+}
+
+/**
+ * 30 秒一次的限流。量不出时钟时宁可放行一次，但同一段无时钟期间只用
+ * putridBlindSent 挡一次，绝不 4Hz 连派。
+ */
+function putridReady(mem, clock) {
+  const until = recall(mem, "putridBandageAt");
+  if (clock > 0) putridBlindSent = false;
+  if (until === null) return true;
+  if (!(clock > 0)) return putridBlindSent !== true;
+  return clock >= until;
+}
+
+/**
+ * 感染 / 局部见底伤口的闸门（第 21 代）。
+ * 返回 null 表示这一帧不派；否则返回 { interrupt:false, action, reason }。
+ *
+ * 五条同时成立才派：
+ *   · 有那种敞着的危险伤口；
+ *   · 没有补给技能已经在跑（别派第二份）；
+ *   · 手上真有布：现成敷料 → bandage，可撕衣物 → make_bandage；
+ *     两样都没有就不派 —— 派出去只会空转，然后把正在赶路的人钉在半路；
+ *   · 距上次派发 ≥ PUTROID_RETRY_MS（30 秒）；
+ *   · 永远 interrupt:false：正在跑的 trek / wall_follow 一步都不许被顶掉。
+ */
+function putridGate(mem, clock, raw, counts) {
+  const parts = putridParts(raw);
+  if (parts.length === 0) return null;
+  if (supplySkillRunning(raw)) return null;
+  const info = counts || dressingCounts(raw);
+  const hasDressing = info.carriedDressing > 0;
+  const hasCloth = info.carriedCloth > 0 || info.containerCloth > 0;
+  if (!hasDressing && !hasCloth) return null;
+  if (!putridReady(mem, clock)) return null;
+
+  remember(mem, "putridBandageAt", clock > 0 ? clock + PUTROID_RETRY_MS : null);
+  if (!(clock > 0)) putridBlindSent = true;
+
+  const action = hasDressing ? bandageAction() : makeBandageAction();
+  const head = hasDressing ? "putrid_wound_bandage" : "putrid_wound_make_bandage";
+  const queued = travelSkillRunning(raw) ? "_queued_behind_travel" : "";
+  return {
+    interrupt: false,
+    action: pacedFor(action),
+    reason: head + queued + "(" + parts.join("、") + ")"
+  };
+}
+
+/** 感染闸门用不到 pace（赤脚慢走只管 nav），这里显式返回原动作，语义更清楚。 */
+function pacedFor(action) {
+  return action;
+}
+
 export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
@@ -1470,7 +1484,7 @@ export function step(view, raw, mem) {
   const endurance = enduranceOf(view, raw);
   const exhausted = endurance !== null && endurance < MIN_ENDURANCE;
 
-  // 第 17 代：这一帧的敷料家底只清点一次，后面所有分岔都读同一份数字。
+  // 这一帧的敷料家底只清点一次，后面所有分岔都读同一份数字。
   const counts = dressingCounts(raw);
   const dressed = counts.carriedDressing > 0;
   const rescueMaterial = hasRescueMaterial(counts);
@@ -1479,7 +1493,7 @@ export function step(view, raw, mem) {
   const losingByHealth = healthDropping(mem, clock, health);
   noteHealth(mem, clock, health);
 
-  // 赤脚磨伤：只判状态、只记里程。**绝不**因为磨脚停下来歇（第 19 代）：
+  // 赤脚磨伤：只判状态、只记里程。**绝不**因为磨脚停下来歇：
   // 站着歇 5 秒治不了磨伤，却会把正在跑的赶路 / 找鞋技能当场掐断。
   const feet = feetNow(view, raw);
   const soreFeet = feet.barefoot === true && feet.feetWound === true;
@@ -1491,13 +1505,12 @@ export function step(view, raw, mem) {
   const footNote = () => (soreFeet ? footNoteText(mem, clock) : "");
 
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
-  //    （硬闸门，第 19 代一个字都没动。）
   if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
     return paced(fleeResult(raw, rejected, "critical_melee_escape"), pace);
   }
 
-  // 0.1) 近战保护（第 16 代）：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
+  // 0.1) 近战保护：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
   if (meleeGate(view, raw)) {
     return { interrupt: false, action: null, reason: "melee_action_in_flight" };
   }
@@ -1564,7 +1577,7 @@ export function step(view, raw, mem) {
     }
   }
 
-  // 1) 贴身就是最高优先级。（硬闸门，第 19 代一个字都没动。）
+  // 1) 贴身就是最高优先级。（硬闸门，一个字都没动。）
   if (pinned || nearest < 2.5) {
     return paced(fleeResult(raw, rejected, pinned ? "zombie_at_arm" : "zombie_closing"), pace);
   }
@@ -1578,7 +1591,7 @@ export function step(view, raw, mem) {
   const searchAt = recall(mem, "dressingSearchAt");
 
   // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
-  //    四条同时成立才许触发（第 15 代）。
+  //    四条同时成立才许触发。
   const searchLive = dressingSearchFresh(searchAt, clock);
   if (bleeding.length > 0 && searchLive && supplySkillRunning(raw) && nearest <= ABORT_RANGE) {
     return paced(fleeResult(raw, false, "dressing_search_abort"), pace);
@@ -1635,12 +1648,18 @@ export function step(view, raw, mem) {
     };
   }
 
-  // ── 6.5) 赤脚 + 脚上有伤（第 19 代）──────────────────────────
-  // 旧版的「累计走满 40 格就站定歇 5 秒」闸门在这里返回 interrupt:true + action:null，
-  // 把正在跑的 scavenge_run / 找楼动作反复当场掐断：人站在街上不动，僵尸反而一点点靠近。
-  // 现在这条线只有两种行为，**永远 interrupt:false**：
-  //   一、真的有活干、或现场不安静 → 只写一行 foot_worn_note，绝不打断任何人；
-  //   二、身体真空着、附近也安静 → 安静地派一次 find_shoes（16 格内），20 秒只许一次。
+  // ── 6.4) 感染 / 局部见底的伤口（第 21 代，第 20 条）──────────────
+  // 现场：Foot_L / Foot_R scratched + woundInfected + bandaged:false + health:0，
+  // 不流血、也没有 bleedingTime，于是上面所有以 bleeding 为门的规则全都不成立，
+  // 人就那么从 57% 掉到 42.6%。这一条把「不流血的烂伤口」也当成必须处理的伤口：
+  // 手上真有布（现成敷料或可撕衣物）时，30 秒派一次 make_bandage，
+  // **永远 interrupt:false**，正在跑的 trek / wall_follow 一步都不许被顶掉。
+  // 换层的脚伤不涉及跑路（候选优先背包里的），所以这里不拿耐力挡它。
+  const putrid = putridGate(mem, clock, raw, counts);
+  if (putrid) return putrid;
+
+  // ── 6.5) 赤脚 + 脚上有伤──
+  // 只记账 + 唯一允许的动作是「安静地派一次 find_shoes（16 格内）」，永远 interrupt:false。
   const shoeStep = soreFeet ? shoeSearchStep(mem, clock, nearest, bodyFree, exhausted) : null;
   if (shoeStep) return shoeStep;
 
@@ -1704,6 +1723,8 @@ export const CONSTANTS = {
   LOOT_RETRY_MS: LOOT_RETRY_MS,
   CONTAINER_RADIUS: CONTAINER_RADIUS,
   CLOTH_SOURCE_RADIUS: CLOTH_SOURCE_RADIUS,
+  PUTROID_LOW_HEALTH: PUTROID_LOW_HEALTH,
+  PUTROID_RETRY_MS: PUTROID_RETRY_MS,
   SHOE_SEARCH_RADIUS: SHOE_SEARCH_RADIUS,
   SHOE_RETRY_MS: SHOE_RETRY_MS,
   SHOE_QUIET_RANGE: SHOE_QUIET_RANGE
