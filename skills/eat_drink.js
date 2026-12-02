@@ -7,29 +7,35 @@
  *     意义就变了 —— 曾经在牛奶上按 [1] 结果把牛奶当武器握手里。
  *  2) expectFn 要写完整函数名（ISInventoryPaneContextMenu.onDrinkFluid）；
  *     传一个永远匹配不上的名字可以当「探针」，409 会报出真实的 fn 和 label 而不触发动作。
- *  3) 判定「吃到了没」不能只比前后两次快照的 hunger。
- *     刚才吃掉一整块 1560 卡火腿、饥饿已经归零，却回报「什么都没吃」——
- *     因为进食是异步动作，4Hz 快照还没轮到，两次读数一样就被判成失败。
- *     现在以两个独立证据为准：食物是否从背包消失，或饥饿/口渴是否真的下降。
- *  4) 吃到饱就该停：只吃「溢出一小部分」的那件，不要一块 1560 卡的火腿砸在 0.13 的饥饿上。
- *  5) 【本版修的】安全过滤不能只看 rotten / burnt。
- *     一块「鲑鱼肉 (新鲜, 未烹饪)」rotten=false、burnt=false、270 卡，于是被判成可吃 ——
- *     上一轮只是运气好：调用方传了 minCalories=275 才把它挡在门外。
- *     现在 food.dangerousUncooked === true 且没煮过（cooked !== true）的一律排除；
- *     并且挑食时按「熟食/罐头/即食 → 不明 → 生食」分档，生食永远排最后。
- *     「全都超 cap 就吃最小那件」这条退路也先过同一道安全门，绝不会退到生肉上。
+ *  3) 判定「吃到了没」不能只比前后两次快照的 hunger —— 进食是异步动作，4Hz 快照还没轮到，
+ *     两次读数一样就被判成失败。要同时看「物品还在不在背包里」。
+ *  4) 吃到饱就该停：只吃「溢出一小部分」的那件，不要一大份砸在很低的饥饿上。
+ *  5) 安全过滤不能只看 rotten / burnt：dangerousUncooked === true 且没煮过的一律排除
+ *     （生鲑鱼肉就是这样被判成可吃的，别再靠调用方传 minCalories 侥幸躲开）。
+ *  6) 【本版修的 · 一】热量 ≠ 能填饱。豌豆罐头 calories=280，但 food.hungerChange = 0，
+ *     吃下去饥饿一点不掉 —— 上一版把它当正餐吃掉，白费一轮还占着胃。
+ *     现在只有 food.hungerChange < 0 的东西才算正餐；hungerChange >= 0（含没有该字段的）
+ *     一律跳过，并在开吃前把这几件点名说明为什么不吃。
+ *     挑选改成按「能降多少饥饿」算：在最好的即食档里，先找刚好够压住当前饥饿的那件，
+ *     找不到就吃能降最多的一件，最多吃 maxItems 件。
+ *  7) 【本版修的 · 二】「吃成了却报失败」。吃完后罐头变成空罐（Base.TinCanEmpty）、
+ *     饥饿因为 hungerChange = 0 没动，上一版据此判失败并中断 —— 其实动作是成功的。
+ *     现在生效证据是「目标物品消失」或「背包里多出一个空容器（名字里带 empty / 空）」，
+ *     饥饿、口渴下降只当加分项，没下降也不影响判定。
+ *  8) minCalories / maxCalories 两个参数只为兼容旧调用方保留，不再参与挑选。
  */
 
 export const SKILL_META = {
   name: "eat_drink",
-  description: "Eat carried food and drink carried fluids via the context menu, confirming by inventory and vitals.",
+  description:
+    "Eat carried food and drink carried fluids via the context menu; only foods with hungerChange < 0 count as a meal, and success is confirmed by the item vanishing or turning into an empty container.",
   params: {
     mode: "eat, drink, or both (default both)",
     hungerThreshold: "only eat when hunger is at least this high (default 0.15)",
     thirstThreshold: "only drink when thirst is at least this high (default 0.15)",
     maxItems: "attempt at most this many items (default 4)",
-    minCalories: "skip foods below this many calories (default 0)",
-    maxCalories: "prefer foods at or below this many calories; 0 means no cap (default 900)"
+    minCalories: "legacy, kept for old callers, no longer used for picking food",
+    maxCalories: "legacy, kept for old callers, no longer used for picking food"
   }
 };
 
@@ -55,12 +61,54 @@ function carried(raw) {
   return lib.asList((raw || {}).inventory && raw.inventory.items);
 }
 
+function idSet(raw) {
+  const set = {};
+  for (const item of carried(raw)) {
+    const id = Number(item && item.id);
+    if (isFinite(id)) set[id] = true;
+  }
+  return set;
+}
+
 function stillCarried(raw, id) {
-  return carried(raw).some((item) => Number(item.id) === Number(id));
+  const wanted = Number(id);
+  return carried(raw).some((item) => Number(item && item.id) === wanted);
+}
+
+/** 背包里新出现的东西（上一帧没有的 id）。 */
+function freshItems(beforeIds, raw) {
+  return carried(raw).filter((item) => {
+    if (!item) return false;
+    const id = Number(item.id);
+    return isFinite(id) && beforeIds[id] !== true;
+  });
+}
+
+/**
+ * 空容器残留：吃掉/喝完之后的空罐、空罐头皮、空瓶之类。
+ * 判定只看名字，别拿热量或数量去猜。
+ */
+function isEmptyLeftover(item) {
+  if (!item) return false;
+  const blob = String(item.fullType || "") + " " + String(item.name || "");
+  if (/empty/i.test(blob)) return true; // Base.TinCanEmpty / EmptyJar / EmptyBottle...
+  if (String(item.name || "").indexOf("空") >= 0) return true;
+  return false;
+}
+
+/** 食物能降多少饥饿（负数才有意义）。没有该字段的当 0：不明热量，不算正餐。 */
+function hungerDelta(item) {
+  const value = Number(((item || {}).food || {}).hungerChange);
+  return isFinite(value) ? value : 0;
 }
 
 function caloriesOf(item) {
-  return Number((item.food || {}).calories) || 0;
+  return Number(((item || {}).food || {}).calories) || 0;
+}
+
+/** 能降饥饿 = 真正的正餐。hungerChange >= 0 只是垃圾热量。 */
+function fillsHunger(item) {
+  return !!item && !!item.food && hungerDelta(item) < 0;
 }
 
 /** 危险的生食：标注了 dangerousUncooked，而且没有被烹饪过。 */
@@ -82,11 +130,10 @@ function unsafeFood(item) {
   return false;
 }
 
-function edible(item, minCalories) {
+function eatCandidate(item) {
   if (!item || !item.food) return false;
   if (item.equipped === true) return false;
-  if (unsafeFood(item)) return false;
-  return caloriesOf(item) >= minCalories;
+  return !unsafeFood(item);
 }
 
 function drinkable(item) {
@@ -105,38 +152,34 @@ function readyRank(item) {
   return UNKNOWN;
 }
 
-/** 先按即食程度分档，同档里热量小的在前（方便挑「刚好够」的那件）。 */
-function byPreference(a, b) {
-  const rankDelta = readyRank(a) - readyRank(b);
-  if (rankDelta !== 0) return rankDelta;
-  return caloriesOf(a) - caloriesOf(b);
+/** 能降的饥饿量（正数）。 */
+function fillPower(item) {
+  const delta = hungerDelta(item);
+  return delta < 0 ? -delta : 0;
 }
 
 /**
- * 挑一件「刚好够」的：在最好的那一档里，选热量不超过 cap 的最大一件，避免浪费。
- * cap 为 0 表示不设上限。
- * 全都超 cap 时退而吃最小的那件 —— 但退路同样先过安全门，且优先非生食。
+ * 挑一件正餐：先按即食档分，档内先找「刚好够压住当前饥饿」的最小份，
+ * 找不到就吃能降最多的一件（最多还会吃 maxItems 件）。
  */
-function pickFood(candidates, cap) {
-  const safe = (candidates || []).filter((item) => !unsafeFood(item));
-  if (safe.length === 0) return null;
-
-  const ranked = safe.slice().sort(byPreference);
-  const capNum = Number(cap) || 0;
-  const under = capNum > 0 ? ranked.filter((item) => caloriesOf(item) <= capNum) : [];
-
-  if (under.length > 0) {
-    const bestRank = readyRank(under[0]);
-    const group = under.filter((item) => readyRank(item) === bestRank);
-    return group[group.length - 1];
+function pickFilling(filling, hunger) {
+  if (!filling || filling.length === 0) return null;
+  const sorted = filling.slice().sort((a, b) => {
+    const rankDelta = readyRank(a) - readyRank(b);
+    if (rankDelta !== 0) return rankDelta;
+    return fillPower(a) - fillPower(b);
+  });
+  const bestRank = readyRank(sorted[0]);
+  const group = sorted.filter((item) => readyRank(item) === bestRank);
+  const want = hunger > 0 ? hunger : 0;
+  for (const item of group) {
+    if (fillPower(item) >= want) return item;
   }
+  return group[group.length - 1];
+}
 
-  // 全都超 cap：吃最小的那件，但绝不退到生食上。
-  const notRaw = ranked.filter((item) => readyRank(item) < RAW);
-  const pool = (notRaw.length > 0 ? notRaw : ranked)
-    .slice()
-    .sort((a, b) => caloriesOf(a) - caloriesOf(b));
-  return pool[0];
+function nameOf(item, fallback) {
+  return String((item && (item.name || item.fullType)) || fallback || "东西");
 }
 
 export function* run(params, ctx) {
@@ -145,8 +188,6 @@ export function* run(params, ctx) {
   const hungerThreshold = options.hungerThreshold === undefined ? 0.15 : Number(options.hungerThreshold);
   const thirstThreshold = options.thirstThreshold === undefined ? 0.15 : Number(options.thirstThreshold);
   const maxItems = Number(options.maxItems) || 4;
-  const minCalories = Number(options.minCalories) || 0;
-  const maxCalories = options.maxCalories === undefined ? 900 : Number(options.maxCalories);
 
   const wantEat = mode === "both" || mode === "eat";
   const wantDrink = mode === "both" || mode === "drink";
@@ -156,13 +197,15 @@ export function* run(params, ctx) {
 
   // ---- 喝 ----
   if (wantDrink) {
-    const before = vitalsOf(ctx.raw() || {});
+    const beforeRaw = ctx.raw() || {};
+    const before = vitalsOf(beforeRaw);
     if (before.thirst >= thirstThreshold) {
-      const fluids = carried(ctx.raw() || {}).filter(drinkable);
+      const beforeIds = idSet(beforeRaw);
+      const fluids = carried(beforeRaw).filter(drinkable);
       for (const item of fluids) {
         if (attempts >= maxItems) break;
         attempts += 1;
-        const name = String(item.name || item.fullType || "液体");
+        const name = nameOf(item, "液体");
         let confirmed = false;
         for (const path of DRINK_PATHS) {
           const result = yield ctx.call("interact_invoke", {
@@ -171,11 +214,17 @@ export function* run(params, ctx) {
             expectFn: DRINK_FN
           });
           if (!result || result.ok !== true) continue;
-          const after = ctx.raw() || {};
-          const now = vitalsOf(after);
-          // 两个证据任一成立即可：口渴下降，或容器空了/消失。
-          if (now.thirst < before.thirst - 1e-6 || !stillCarried(after, item.id)) {
-            confirmed = true;
+          // 生效证据：口渴下降、容器消失、或多出一个空容器。
+          for (let i = 0; i < 3; i += 1) {
+            const after = ctx.raw() || {};
+            if (vitalsOf(after).thirst < before.thirst - 1e-6) {
+              confirmed = true;
+            } else if (!stillCarried(after, item.id)) {
+              confirmed = true;
+            } else if (freshItems(beforeIds, after).some(isEmptyLeftover)) {
+              confirmed = true;
+            }
+            if (confirmed) break;
           }
           break;
         }
@@ -190,30 +239,53 @@ export function* run(params, ctx) {
 
   // ---- 吃 ----
   if (wantEat) {
-    const startHunger = vitalsOf(ctx.raw() || {}).hunger;
+    const startRaw = ctx.raw() || {};
+    const startHunger = vitalsOf(startRaw).hunger;
     if (startHunger >= hungerThreshold) {
-      const cap = hungerThreshold > 0 ? (startHunger / hungerThreshold) * 900 : maxCalories;
-
       // 背包里有危险生食就先说明白：别指望它，得先有火。
-      const blocked = carried(ctx.raw() || {})
+      const blocked = carried(startRaw)
         .filter((item) => item && item.food && isDangerousRaw(item.food))
-        .map((item) => String(item.name || item.fullType || "生食"));
+        .map((item) => nameOf(item, "生食"));
       if (blocked.length > 0) {
         yield ctx.emit("生的 " + blocked.join("、") + " 不能直接吃", "warn");
       }
 
+      // 只加热量、不降饥饿的东西，点名说出来，然后一次都不碰。
+      const junkSeen = {};
       while (attempts < maxItems) {
         const raw = ctx.raw() || {};
+        const beforeIds = idSet(raw);
         const hunger = vitalsOf(raw).hunger;
         if (hunger < hungerThreshold) break;
 
-        const available = carried(raw).filter((item) => edible(item, minCalories));
-        const pick = pickFood(available, cap > 0 ? Math.max(300, cap) : maxCalories);
+        const foods = carried(raw).filter(eatCandidate);
+        for (const item of foods) {
+          if (fillsHunger(item)) continue;
+          const name = nameOf(item, "食物");
+          if (junkSeen[name] === true) continue;
+          junkSeen[name] = true;
+          const cal = caloriesOf(item);
+          yield ctx.emit(
+            name + " 降不了饥饿（饥饿变化 " + hungerDelta(item).toFixed(2) + "，只有 " + cal + " 卡），跳过",
+            "warn"
+          );
+        }
+
+        const filling = foods.filter(fillsHunger);
+        if (filling.length === 0) {
+          if (Object.keys(junkSeen).length > 0) {
+            yield ctx.emit("背包里没有真能压饿的食物", "warn");
+          }
+          break;
+        }
+
+        const pick = pickFilling(filling, hunger);
         if (!pick) break;
 
         attempts += 1;
-        const name = String(pick.name || pick.fullType || "食物");
+        const name = nameOf(pick, "食物");
         let confirmed = false;
+        let evidence = "";
 
         for (const path of EAT_PATHS) {
           const result = yield ctx.call("interact_invoke", {
@@ -222,26 +294,39 @@ export function* run(params, ctx) {
             expectFn: EAT_FN
           });
           if (!result || result.ok !== true) continue;
-          const after = ctx.raw() || {};
-          const now = vitalsOf(after);
-          // 【关键】食物从背包消失也是成功证据，别只看数值。
-          if (now.hunger < hunger - 1e-6 || !stillCarried(after, pick.id)) {
-            confirmed = true;
-          } else {
-            // 动作可能还在走，再等一次机会复核。
-            const later = ctx.raw() || {};
-            if (!stillCarried(later, pick.id) || vitalsOf(later).hunger < hunger - 1e-6) {
+          // 生效证据：目标消失、或被替换成空容器；饥饿下降只是加分项。
+          for (let i = 0; i < 3; i += 1) {
+            const after = ctx.raw() || {};
+            if (!stillCarried(after, pick.id)) {
               confirmed = true;
+              evidence = "gone";
+              break;
+            }
+            if (freshItems(beforeIds, after).some(isEmptyLeftover)) {
+              confirmed = true;
+              evidence = "empty";
+              break;
+            }
+            if (vitalsOf(after).hunger < hunger - 1e-6) {
+              confirmed = true;
+              evidence = "hunger";
+              break;
             }
           }
           break;
         }
 
         if (confirmed) {
-          yield ctx.emit("吃了 " + name, "gain");
+          const nowHunger = vitalsOf(ctx.raw() || {}).hunger;
+          const dropped = nowHunger < hunger - 1e-6;
+          let line = "吃了 " + name;
+          if (dropped) line += "，饥饿 " + hunger.toFixed(2) + "→" + nowHunger.toFixed(2);
+          else if (evidence === "empty") line += "（剩个空容器，饥饿没动）";
+          else if (evidence === "gone") line += "（饥饿没动）";
+          yield ctx.emit(line, "gain");
           spoken.push("吃了" + name);
         } else {
-          yield ctx.emit("咬了 " + name + " 但没生效", "warn");
+          yield ctx.emit("咬了 " + name + " 但没看到生效", "warn");
           break;
         }
       }

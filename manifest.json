@@ -62,9 +62,9 @@
       "summary": "现场里角色站在洗衣房空等，而南门敞开、僵尸从 23m 推进到 18m；需要一个「安静时把周围还开着的门关上」的协程，替身真正做点防御工作。关门前后都核对真实状态，避免把桥的 accepted 当成结果。"
     },
     "skills/eat_drink.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "edible() 只看 rotten/burnt，把 food.dangerousUncooked===true 的生鲑鱼肉判成可吃，上一轮靠调用方传 minCalories=275 才侥幸躲开。改为 dangerousUncooked 且未烹饪一律排除，pickFood 按「熟食/罐头 → 不明 → 生食」分档排序…"
+      "summary": "现场证据：豌豆罐头 calories=280 但 food.hungerChange=0，被当正餐吃掉后饥饿 0.30→0.31 没降，技能还判失败中断（罐头已变成 Base.TinCanEmpty）。改为以 hungerChange<0 为唯一正餐标准，hungerChange>=0 跳过并说明；成功判定接受「目标…"
     },
     "skills/sweep_area.js": {
       "version": 1,
