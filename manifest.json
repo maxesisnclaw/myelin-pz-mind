@@ -67,9 +67,9 @@
       "summary": "现场证据：豌豆罐头 calories=280 但 food.hungerChange=0，被当正餐吃掉后饥饿 0.30→0.31 没降，技能还判失败中断（罐头已变成 Base.TinCanEmpty）。改为以 hungerChange<0 为唯一正餐标准，hungerChange>=0 跳过并说明；成功判定接受「目标…"
     },
     "skills/sweep_area.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "上一轮已把 flee/guard/tactics 改好但 sweep_area 没提交。本轮补完：safeDist 默认 5→4，并把「有僵尸靠近」从立刻 return 收队改为跳过当前航点继续搜刮，只有最近僵尸 < 3 米（ABORT_DIST）才真正收队；同时出发前的检查也改为只在 <3 米时放弃，3~4 米只提…"
+      "summary": "sweep_area 里也复制了一份 isWater（只判 fluidOf>0），导致 poisonous 的漂白剂/染发剂被报成水。改为 tierOf / subScore / isWater 一律在调用时先问 lib.loot（唯一判据，毒液返回 null、空容器进水档但排后），本地只留同规则兜底；并在文件头记下…"
     },
     "skills/find_dressing.js": {
       "version": 1,

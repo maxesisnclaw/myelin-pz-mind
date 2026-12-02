@@ -9,7 +9,7 @@
  * 每到一个点就回读快照里的容器，按「类别优先级 → 类别内价值」拿货。
  * 路被挡住（nav_goto 不 ok）就跳过这个航点，继续下一个，不整趟作废。
  *
- * ── 这一版修掉的五笔账 ────────────────────────────────────────
+ * ── 这一版修的六笔账 ──────────────────────────────────────────
  * 一、航点的 z 被写死成 0。角色明明在 z=1 的居民楼里，扫街时导航被带到地面层，
  *    整趟跑在另一栋建筑上，还反复撞「实心外墙」。现在 z 取起始快照 state.z 的真实楼层，
  *    每一站再顺手刷新一次（万一走过楼梯），**任何情况下都不再出现写死的 0**。
@@ -32,6 +32,13 @@
  *    现在分两档：safeDist（默认 4 米）以内**只跳过当前航点**，绕开这一片继续搜下一处；
  *    只有贴到 ABORT_DIST（3 米）以内才真正收队。出发点也一样：3 米以外只是提醒一句，
  *    不再一动身就放弃整趟。
+ * 六、【本版修的】毒药被当成水搬回家。现场一趟报「水 3 件」，其中两件是
+ *    漂白剂（Base.Bleach）和染发剂（Base.HairDyeCommon），都标着 fluid.poisonous = true。
+ *    原来这份文件里的 isWater 只看「液体量 > 0」，凡是装着液体的都算水。
+ *    现在**判据不再复制在这里**：类别判定与档内排序一律先问 lib/loot.js（唯一的一份），
+ *    那一份的规矩是「amount > 0 且不 poisonous、不 tainted 才算水；
+ *    空容器仍算水档但排在有水的后面；poisonous / tainted 的液体直接不进候选」。
+ *    本地只留同规则的兜底副本，防止加载顺序把整趟扫街拖垮。
  */
 
 export const SKILL_META = {
@@ -74,6 +81,12 @@ const MEDICAL_WORDS =
   /bandage|rag|disinfect|antiseptic|alcohol|pills|painkiller|antibiotic|suture|stitch|splint|tourniquet|vitamin|firstaid|medkit|needle|绷带|布条|碎布|创可贴|消毒|药|酒精|缝|止痛|抗生素|夹板/i;
 const TOOL_WORDS =
   /knife|axe|machete|hammer|crowbar|screwdriver|saw|wrench|tinopener|canopener|bottleopener|scissors|shovel|spear|cleaver|club|bat\b|刀|斧|锤|撬棍|螺丝刀|锯|扳手|管钳|开罐器|剪刀|铲|撬/i;
+
+/** lib.loot 的唯一入口：只在调用时取，绝不在模块顶层读它的表（加载顺序会踩空）。 */
+function lootOf() {
+  const shared = lib.loot;
+  return shared && typeof shared === "object" ? shared : null;
+}
 
 function nearestZombie(raw) {
   const state = (raw || {}).state || {};
@@ -120,6 +133,18 @@ function floorOf(raw, fallback) {
   return Number.isFinite(fallback) ? fallback : 0;
 }
 
+/**
+ * 有毒 / 被污染的液体（漂白剂、染发剂、脏水）。
+ * 唯一定义在 lib/value.js 的 isToxicFluid；这里同样只在调用时取，取不到用同规则的副本。
+ */
+function isToxicFluid(item) {
+  const value = lib.value;
+  if (value && typeof value.isToxicFluid === "function") return value.isToxicFluid(item);
+  const fluid = item && item.fluid;
+  if (!fluid) return false;
+  return fluid.poisonous === true || fluid.tainted === true;
+}
+
 function isMedical(item) {
   if (!item) return false;
   const medical = item.medical;
@@ -128,8 +153,12 @@ function isMedical(item) {
   return MEDICAL_WORDS.test(text);
 }
 
+/** water 档：真装着能喝的水，或者空着但能装水。毒液永远不算水。 */
 function isWater(item) {
   if (!item) return false;
+  const shared = lootOf();
+  if (shared && typeof shared.isWater === "function") return shared.isWater(item);
+  if (isToxicFluid(item)) return false;
   if (lib.fluidOf(item) > 0) return true;
   return lib.holdsFluid(item);
 }
@@ -149,10 +178,17 @@ function isCarrier(item) {
   return Number(bag.capacity) > 0 || Number(bag.weightReduction) > 0;
 }
 
-/** 类别判定；返回 null 表示这件东西不值得专门搬一次。 */
+/**
+ * 类别判定；返回 null 表示这件东西不值得专门搬一次。
+ * 先问 lib.loot.tierOf（唯一的一份）：它已经把 poisonous / tainted 的液体判成 null。
+ */
 function tierOf(item) {
   if (!item) return null;
+  const shared = lootOf();
+  if (shared && typeof shared.tierOf === "function") return shared.tierOf(item);
+  // 兜底：和 lib/loot.js 完全同一套规矩。
   if (isMedical(item)) return "medical";
+  if (isToxicFluid(item) && lib.fluidOf(item) > 0) return null;
   if (isWater(item)) return "water";
   if (isTool(item)) {
     const weapon = item.weapon;
@@ -167,14 +203,18 @@ function tierOf(item) {
 
 /** 同一类别内部的排序分：永远小于 1e6，保证跨类别时优先级说了算。 */
 function subScore(tier, item) {
+  const shared = lootOf();
+  if (shared && typeof shared.subScore === "function") return shared.subScore(tier, item);
   const weight = Math.max(0.01, lib.weightOf(item));
   if (tier === "medical") {
     const pad = item.medical && item.medical.canBandage === true ? 4000 : 0;
     return pad + 200 / weight; // 同一档里先拿轻的、能直接包伤口的
   }
   if (tier === "water") {
-    const litres = lib.fluidOf(item);
-    return litres * 400 + (lib.holdsFluid(item) ? 50 : 0) + 100 / weight;
+    // 真装着水的永远排在空容器前面；毒液早就进不了这一档。
+    const litres = isToxicFluid(item) ? 0 : lib.fluidOf(item);
+    if (litres > 0) return 3000 + litres * 400 + 100 / weight;
+    return 300 + 100 / weight;
   }
   if (tier === "tool") {
     const weapon = item.weapon || {};
