@@ -27,9 +27,9 @@
       "summary": "motion 的光脚护栏自带一份赤脚判据，必须与 guard 口径完全一致。第 20 代那条「赤脚撤离降成慢走」在本世代（出生自带鞋、shoesCondition=24/24）一次都不该触发：barefootNow() 收敛为鞋槽有有限数值即由它决定（>0 有鞋、<=0 磨穿），null 才算没鞋，缺数据一律按有鞋处…"
     },
     "reflex/idle.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "第 18 代搜刮分支收尾：把「该出门搜刮」拆成两段式。老闸门 lootNearby（12 格 / 同层 / 非床 / itemCount>0）原样保留作「有没有值得跑一趟的容器」的判门；新增 supplyBoxNearby，在同一批闸门之上再要求「items 里已确认至少一件能吃能喝」（判据全部复用 lib.valu…"
+      "summary": "skills/find_weapon.js 此前没有任何反射会派，是一件孤儿技能（idle 只派 eat_drink / fridge_grab / scavenge_run / sleep_bed / make_bandage）。新增 weaponStep，与 scroungeStep 同构：hasIntent/b…"
     },
     "skills/loot_matching.js": {
       "version": 6,

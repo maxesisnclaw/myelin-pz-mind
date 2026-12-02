@@ -1,6 +1,7 @@
 /**
  * Nothing to do. 这个反射的职责是「待着不动」：不搬东西、不开门、更不关门。
- * 它主动做的事只有四类：一口吃喝、一趟搜刮、（本版新增之外的）一觉，以及受伤之前先把布备好。
+ * 它主动做的事只有四类：一口吃喝、一趟搜刮、一觉、受伤之前先把布备好，
+ * 以及本版新增的第五类：手空着的时候，出门找一把能打的家伙。
  *
  * ── 第 8 代死因铁证（本文件最重要的一条规则）───────────────────────
  * 现场：站在建筑 26 的北墙外 1 米（室外、四周都堵），连续 3 次 door_toggle open
@@ -110,6 +111,39 @@
  *     · 60 秒冷却（DRESING_PREP_MS），并且只要求备到 PREP_MIN 份就闭嘴。
  *   派的是 skills/make_bandage（撕衣物 / 窗帘），备够就不再来烦。
  *
+ * ── 本版：find_weapon 终于有了调用方（此前是一件没人派的孤儿技能）──────
+ * 现状：skills/find_weapon.js 早就写好、也提交了，可全仓没有任何一个槽位会派它
+ *   （idle 只派 eat_drink / fridge_grab / scavenge_run / sleep_bed / make_bandage）。
+ *   于是摘要里长期挂着「无可用武器」，而「楼里真没有」和「从来没去找过」是两件不同的事。
+ * → 本文件新增第四块主动行为 weaponStep()，与 scroungeStep 同构（同一套闸门、同一个
+ *   冷却推进函数、同样把容器扫描放在最后）。放行条件全部满足才派 find_weapon({})：
+ *     ① 没有意图、手上没有活（hasIntent / busyDoing，**和补给同一把闸门**，绝不顶掉 guard）；
+ *     ② 过了 step 开头那条 6 格威胁闸门（函数内部不再重复判威胁）；
+ *     ③ bridgeReady(raw) —— armed === true 且 paused !== true。桥没接管一律静音，
+ *        而且这一条排在最前：现场就是 armed=false / paused=true / humanGuard=true，
+ *        派出去的每个意图都只会回 intent_lost，一帧一个把 recentActions 刷满；
+ *     ④ 手里**没有**能打的家伙：用 lib/weapon.usableForCombat 判 raw.state.equippedWeapon。
+ *        已经有一把能打的东西在手上，这一块整块静音 —— 绝不去换手里的家伙（换装不是这里的事）；
+ *     ⑤ 快照容器里**已确认**至少一件能打的近战武器：worthWalk 那四条闸门（12 格 / 同层 /
+ *        itemCount > 0 / 非床）原样复用，再逐件用 lib/weapon.usableForCombat 判；
+ *        items 为空而 itemCount > 0 的容器（清单还没下放）**不算确认** —— 宁可漏，也不白跑。
+ *        一个确认的都没有就返回 null，一条意图都不派；
+ *     ⑥ 60 秒冷却，键名 idleWeaponAt（**不复用** supplyEatAt / supplySleepAt /
+ *        supplyScavengeAt / dressingPrepAt，免得找武器把「等会儿再吃一口」或一趟搜刮顶掉）；
+ *        等待逻辑仍然是 readyToSend / recallAt / rememberAt 这一套，supplyTrace 里补同名键。
+ *   两条额外的让路（都只是「更紧要的事先做」，不是新判据）：
+ *     · 有需要处理的伤口 → 归 guard（包扎 / 找敷料），空手带伤出门跑腿是错的；
+ *     · 疲劳已过 FATIGUE_TRIGGER → 先补给 / 休息（supplyStep 自己会处理），也不出门。
+ *   位置：排在 prepStep 之后、isHurt 的「让路」之前 —— 三块主动行为（补给 / 备布 / 找武器）
+ *   连排，找武器排最后，因为它代价最大（要走很多格、要翻具体容器），
+ *   只在前面两件都没事可做时才出门；同时它仍在 guard / tactics / motion 之后求值，
+ *   一丝一毫都不抢 guard 的活。
+ *   性能：容器扫描排在全部闸门之后，正常帧（手里有武器 / 桥没接管 / 冷却未到）
+ *   连一个容器都不碰，开销为零。
+ *   现场验收（本版第一条线）：equippedWeapon 为空、四周 5 个容器里是杂志、漫画、胶卷、
+ *   录像带、七件吃喝、空冷冻柜、缝纫图纸、针、两件衬衫、线 —— 一件武器都没有，
+ *   所以这一块必须完全不发声、一条意图都不派。
+ *
  * ── 威胁判据（与 tactics v8 对齐，绝不读 threats.nearest）────────────
  *   1) signals.threats.hostileNearest —— 只认 typeof === "number"（null 不是 0）；
  *   2) lib.flee.nearestOf(raw)        —— 同一套真实威胁判据；
@@ -134,12 +168,13 @@ const FRAME_MS = 250;
 /** 床类家具的线索词（lib.menuBedTargets 不可用时的本地副本）。 */
 const BED_HINT = /bed|bedding|床/i;
 
-/* ── 搜刮（第 18 代死因 + 本版两段式）──────────────────────────── */
+/* ── 搜刮（第 18 代死因 + 上一版两段式）────────────────────────── */
 
 /**
  * 快照里多远以内的容器才值得为它跑一趟（格）。
  * 12 格是「走一趟还能回来」的尺度；再远就是另一次出门，不该由待机反射决定。
  * 两段共用同一个半径 —— 一段只是在这道闸门之上再要求「确认里面有能吃能喝」。
+ * 本版找武器那一段用的也是同一个半径（worthWalk 是唯一的闸门实现）。
  */
 const SCROUNGE_RADIUS = 12;
 /**
@@ -161,6 +196,16 @@ const PREP_HEALTH_MIN = 70;
 const PREP_MIN = 2;
 /** 备布的重试间隔：撕衣服是慢活，60 秒一次足够，别把身体钉在这上面。 */
 const DRESSING_PREP_MS = 60000;
+
+/* ── 找武器（本版新增）──────────────────────────────────────────── */
+
+/**
+ * 找武器的重试间隔：一趟要走好几格、还要翻具体的容器，60 秒一次足够。
+ * 键名单独一个（idleWeaponAt），**刻意不复用** supplyEatAt / supplySleepAt /
+ * supplyScavengeAt / dressingPrepAt —— 共用一个键会让找武器把「等会儿再吃一口」
+ * 或一趟搜刮的窗口顶掉，也会让一次搜刮把找武器静音一分钟。
+ */
+const WEAPON_RETRY_MS = 60000;
 
 /* ── 门的红线（第 8 代死因）──────────────────────────────────────── */
 
@@ -256,7 +301,7 @@ function hasIntent(raw) {
  * 这种局面下派出去的每一个意图都只会回 intent_lost，一帧一个，
  * 把 recentActions 刷满、把 guard 的真活顶掉。
  * armed 缺失 / 不是 true 一律按「没接管」处理（严格口径，宁可静音）。
- * 这是搜刮分支（两段都一样）的第一道闸门，排在最前。
+ * 这是搜刮分支（两段都一样）和本版找武器分支的第一道闸门，排在最前。
  */
 function bridgeReady(raw) {
   const control = (raw || {}).control;
@@ -347,16 +392,17 @@ function noteDoors(view, raw, mem, now) {
 /**
  * mem 不保证持久（见文件头），所以模块级再留一份兜底：
  * 热加载丢一次最多多发一次，绝不会退化成每帧重下。
- * supplyScavengeAt 是第 18 代搜刮自己的键，绝不和吃喝 / 睡觉共用 ——
- * 共用会让搜刮把「等 5 秒再吃一口」的窗口顶掉，也会让一次搜刮把睡觉静音 60 秒。
- * 反过来，**近段与远段必须共用这一个键**：两段都是一趟出门的活，
- * 分两个键就会在 fridge_grab 提前收队后出现「下一帧立刻改派 scavenge_run」的双发。
+ * supplyScavengeAt 是搜刮自己的键（近段与远段**共用**这一个，见 scroungeStep），
+ * 绝不和吃喝 / 睡觉共用 —— 共用会让搜刮把「等 5 秒再吃一口」的窗口顶掉，
+ * 也会让一次搜刮把睡觉静音 60 秒。
+ * idleWeaponAt 是本版找武器自己的键，四个老键一个都不借：找武器与补给、备布各算各的账。
  */
 const supplyTrace = {
   supplyEatAt: null,
   supplySleepAt: null,
   supplyScavengeAt: null,
-  dressingPrepAt: null
+  dressingPrepAt: null,
+  idleWeaponAt: null
 };
 
 /** 毫秒时钟：优先 raw.tick，取不到时用桥的 frame 折算。 */
@@ -462,7 +508,7 @@ function floorOf(raw) {
   return Number.isFinite(z) ? z : null;
 }
 
-/* ── 搜刮的两段（第 18 代 + 本版两段式）────────────────────────── */
+/* ── 搜刮的两段（第 18 代 + 上一版两段式）────────────────────────── */
 
 /**
  * lib.value 的唯一入口：食物 / 饮料 / 毒液的判据都在那边。
@@ -514,7 +560,8 @@ function edibleOrDrinkable(item) {
  *   · itemCount > 0 —— 空柜子搜了也是白跑；
  *   · 同一层（z 两边都拿得到时才比）—— 隔一层楼的柜子直线只有 4 格也走不过去；
  *   · 不是床 —— 床归 sleep_bed，搜刮别往床上跑。
- * 两段共用这一份闸门，一段只是在这之上再多要一条「确认里面有能吃能喝」。
+ * 三个调用方（lootNearby / supplyBoxNearby / weaponBoxNearby）共用这一份闸门，
+ * 各自只是在这之上再多要一条自己的确认条件。
  */
 function worthWalk(box, floor) {
   const distance = Number(box.distance);
@@ -547,7 +594,7 @@ function lootNearby(raw) {
 }
 
 /**
- * 快照里有没有一个**已经确认**装着能吃能喝东西的近处容器（本版一段的闸门）。
+ * 快照里有没有一个**已经确认**装着能吃能喝东西的近处容器（一段的闸门）。
  * 在 lootNearby 那四条闸门之上，再加最后一条：
  *   · items 里至少有一件 edibleOrDrinkable —— 即"现在就能吃能喝"；
  *     培根、肉饼这种 dangerousUncooked 的生食不算，火腿、橘子酱、桃子、牛奶、巧克力奶算。
@@ -631,7 +678,7 @@ function sleepAction() {
 }
 
 /**
- * 搜刮补给（第 18 代），本版改成两段式。返回 { action, reason } 或 null。
+ * 搜刮补给（第 18 代），两段式。返回 { action, reason } 或 null。
  *
  * 一句话：**包里一口都没有的时候，先去最近那个确认有吃喝的柜子把它搬空，
  * 够不着 / 没有这样的柜子，才升级成扫整栋楼。**
@@ -639,7 +686,7 @@ function sleepAction() {
  * 而背包食 0 水 0 —— 第 7 代的「没有就一件都不派」堵住了乱派，却没堵住反面：
  * 包里的东西吃完以后，整仓再没有任何槽位会去搜刮，于是守着冰箱饿死。
  *
- * 为什么先近后远（这一段是本版的核心）：
+ * 为什么先近后远（上一版的核心）：
  *   · 近的那一趟只有两步：nav_approach → transfer_item，冰箱就在 4 格外，
  *     最坏情况也就是走不过去，损失几秒；
  *   · 远的那一趟（scavenge_run）是走门 → 进屋 → 翻柜 → 离屋 → 再找楼的长链，
@@ -674,7 +721,7 @@ function scroungeStep(raw, mem, now) {
     return { action: fridgeGrabAction(), reason: "supply_scrounge_near" };
   }
 
-  // 二段：没有确认过的近处容器 → 才回到上一版那条扫楼长链。
+  // 二段：没有确认过的近处容器 → 才回到那条扫楼长链。
   return { action: scroungeAction(), reason: "supply_scavenge" };
 }
 
@@ -729,7 +776,7 @@ function supplyStep(view, raw, mem) {
       };
     }
 
-    // 一·补、搜刮（第 18 代，本版两段式）：包里的东西对「这次过线的那一半」一口都没有时，
+    // 一·补、搜刮（第 18 代，两段式）：包里的东西对「这次过线的那一半」一口都没有时，
     //     主动去找吃的 —— 先就近搬空一个确认有吃喝的容器，拿不到再扫整栋楼。
     //     上面的 stockOf 结论直接复用到这里的判据上（饿了没干粮、渴了没液体），绝不另写一套。
     //     注意：包里**有**东西、只是吃喝那条的冷却还没到时，这里一律不动 —— 让位给「等会儿再吃」。
@@ -825,6 +872,172 @@ function prepStep(view, raw, mem) {
   return { action: prepAction(), reason: "prep_dressings" };
 }
 
+/* ── 找武器（本版：find_weapon 的调用方）────────────────────────── */
+
+/**
+ * lib.weapon 的唯一入口（加载顺序会踩空，所以每次调用时取，不在模块顶层抓）。
+ */
+function weaponLib() {
+  const shared = lib.weapon;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+/**
+ * 这件东西现在能不能拿来打。口径**唯一来自 lib/weapon.usableForCombat**：
+ * 枪、磨到两成以下的废铁、伤害不够的木棍、没有伤害数据的杂物，全都不算。
+ *
+ * 取不到 usableForCombat 时按同一份口径自己算一遍（statsOf + COMBAT_RULE），
+ * 阈值绝不在本文件里另写一遍 —— weapon.js 的文件头记过这笔账：
+ * 开罐器 0.1 伤害，一处说「有武器」、另一处说「空手」，人站在原地被咬。
+ * 连 statsOf 都取不到时返回 false：宁可漏掉一件武器，也不凭猜判「能打」。
+ */
+function combatUsable(item) {
+  if (!item || typeof item !== "object") return false;
+  const weapon = weaponLib();
+  if (!weapon) return false;
+
+  if (typeof weapon.usableForCombat === "function") {
+    return weapon.usableForCombat(item) === true;
+  }
+
+  // 兜底：usableForCombat 缺席时，用 statsOf + COMBAT_RULE 自己拼同一份判据。
+  if (typeof weapon.statsOf !== "function") return false;
+  const stats = weapon.statsOf(item);
+  if (!stats) return false;
+  if (stats.ranged === true) return false;
+  if (stats.isWeapon !== true) return false;
+
+  const rule = (weapon.COMBAT_RULE && typeof weapon.COMBAT_RULE === "object") ? weapon.COMBAT_RULE : {};
+  const minDamage = Number.isFinite(Number(rule.minDamage)) ? Number(rule.minDamage) : 0.9;
+  const minRatio = Number.isFinite(Number(rule.minConditionRatio)) ? Number(rule.minConditionRatio) : 0.2;
+
+  if (typeof weapon.conditionRatio === "function") {
+    if (weapon.conditionRatio(item) < minRatio) return false;
+  } else if (Number(stats.conditionMax) > 0) {
+    if (Number(stats.condition) / Number(stats.conditionMax) < minRatio) return false;
+  } else if (stats.hasCondition === true && !(Number(stats.condition) > 0)) {
+    return false;
+  }
+
+  const power = typeof weapon.killPowerOf === "function"
+    ? Number(weapon.killPowerOf(item))
+    : Number(stats.minDamage);
+  return Number.isFinite(power) && power >= minDamage;
+}
+
+/**
+ * 手里（state.equippedWeapon）是不是已经有一把能打的东西（④）。
+ * 有 → 返回躲；没有 / 空手 / 拿着一根木棍 → null。
+ * 这是「绝不去换手里的家伙」那条红线的唯一判据：只要手上能打，这一块整块静音。
+ */
+function heldCombatWeapon(raw) {
+  const equipped = ((raw || {}).state || {}).equippedWeapon;
+  if (!equipped || typeof equipped !== "object") return null;
+  return combatUsable(equipped) ? equipped : null;
+}
+
+/**
+ * 快照容器里有没有一个**已经确认**装着能打的近战武器（⑤）。
+ *
+ * 闸门顺序：
+ *   一、worthWalk —— 12 格 / 同层 / itemCount > 0 / 非床，和 lootNearby、supplyBoxNearby
+ *       用的是同一份实现，绝不在这里放宽；
+ *   二、items 必须真的下放过（items.length > 0）。items 为空而 itemCount > 0
+ *       就是「清单还没下放」，**不算确认** —— 派这一趟是为了「确认了才为它起身」，
+ *       宁可漏掉一个没展开的柜子，也不去白走一趟；
+ *   三、逐件用 combatUsable 判：至少一件能打的近战武器才算命中。
+ *
+ * 命中就返回那个容器（给调用方一个真值），一件都没有就返回 null。
+ * 现场那 5 个容器（两架杂志漫画胶卷录像带、一台七件吃喝的冰箱、一个空冷冻柜、
+ * 一架缝纫图纸针线衬衫）在这里全部落空 —— 所以本版在当前视野下一条意图都不派。
+ */
+function weaponBoxNearby(raw) {
+  const floor = floorOf(raw);
+  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+    if (!box) continue;
+    if (!worthWalk(box, floor)) continue;
+    const items = lib.asList(box.items);
+    if (items.length === 0) continue; // 清单没下放 = 未确认，不算
+    let confirmed = false;
+    for (const item of items) {
+      if (!item) continue;
+      if (!combatUsable(item)) continue;
+      confirmed = true;
+      break;
+    }
+    if (!confirmed) continue;
+    return box;
+  }
+  return null;
+}
+
+/**
+ * 派 skills/find_weapon。**参数用 {}**：搜索半径、搬哪一件、装不下怎么办
+ * 全部由技能自己判（它自己也在 12 格里扫、自己用 lib/loot 的负重硬线），
+ * 反射这一层绝不放宽任何一条安全线，也绝不替技能挑武器。
+ */
+function findWeaponAction() {
+  return {
+    name: "run_skill",
+    params: { skill: "find_weapon", params: {} }
+  };
+}
+
+/**
+ * 找武器（本版）：给 skills/find_weapon.js 一个「该出手时才出手」的调用方。
+ *
+ * 一句话：**手空着、附近真的有一把能打的家伙、而且眼下没有更紧要的事（不饿不累不伤、
+ * 桥接管着身体、刚出门不超过一分钟）时，才出门把它搬回来；其余时间一声不吭。**
+ * 这条技能此前是一件没人派的孤儿技能，摘要里长期挂着「无可用武器」，
+ * 于是「楼里真没有」和「从来没去找过」永远分不清。
+ *
+ * 闸门顺序（全部满足才派，一条不满足就让位；顺序是按「最便宜的先判」排的，
+ * 因为四条都是 AND，先后不改变结论，只影响每帧开销）：
+ *   ① hasIntent / busyDoing —— 和补给同一把闸门，绝不顶掉 guard 正在跑的活；
+ *   ② 死亡 / 睡着 —— 身体闸门，和 supplyStep / prepStep 一个口径；
+ *   ③ bridgeReady —— armed === true 且 paused !== true；桥没接管时一个意图都不发
+ *      （现场常态就是 armed=false / paused=true / humanGuard=true，派出去只会 intent_lost）；
+ *   ④ 手里已经有一把能打的（heldCombatWeapon）→ 整块静音，绝不去换手里的家伙；
+ *   ⑤ 疲劳已过 FATIGUE_TRIGGER → 先补给 / 休息，不出门跑腿；
+ *   ⑥ 60 秒冷却（idleWeaponAt）—— 冷却没到时连一个容器都不碰；
+ *   ⑦ 有需要处理的伤口 → 归 guard（包扎 / 找敷料），本反射不插嘴；
+ *   ⑧ weaponBoxNearby —— 容器扫描排在最末，正常帧根本走不到这里。
+ * 最后才 rememberAt 上锁、派 find_weapon({})。
+ *
+ * 威胁不在这里判：step 开头的 6 格闸门已经保证调用到这里时身边是干净的（②那条）。
+ */
+function weaponStep(view, raw, mem) {
+  if (hasIntent(raw) || busyDoing(raw)) return null;
+
+  const identity = identityOf(view);
+  if (identity.dead === true || identity.asleep === true) return null;
+
+  // 桥没接管：一个意图都不发（排在最前的实质闸门，现场就是卡在这一条）。
+  if (!bridgeReady(raw)) return null;
+
+  // 手里已经有一把能打的东西：整块静音，绝不去换手里的家伙。
+  if (heldCombatWeapon(raw) !== null) return null;
+
+  // 累到补给线就先让给休息 / 补给，空手又累还出门跑腿是三重的错。
+  const vitals = vitalsOf(view);
+  const fatigue = Number(vitals.fatigue);
+  if (Number.isFinite(fatigue) && fatigue > FATIGUE_TRIGGER) return null;
+
+  const now = clockOf(raw);
+  // 冷却没到：连一个容器都不扫，每帧开销为零。
+  if (!readyToSend(mem, "idleWeaponAt", now, WEAPON_RETRY_MS)) return null;
+
+  // 有伤要处理：这件事整体归 guard，本反射不插嘴（空手带伤出门找武器是错的）。
+  if (anyWoundNeedingCare(view)) return null;
+
+  // 容器扫描排在所有闸门之后：一个已确认有能打武器的容器都没有就一件都不派。
+  const box = weaponBoxNearby(raw);
+  if (box === null) return null;
+
+  rememberAt(mem, "idleWeaponAt", now);
+  return { action: findWeaponAction(), reason: "idle_find_weapon" };
+}
+
 export function step(view, raw, mem) {
   const nearest = nearestThreat(view, raw);
 
@@ -840,10 +1053,16 @@ export function step(view, raw, mem) {
   if (supply) return supply;
 
   // 备布（第 17 代）：血还满、身上没伤、包里零敷料时，先把布备够。
-  // 排在补给之后、isHurt 之前 —— 所有条件都在函数内部，一条不满足就返回 null，
+  // 排在补给之后 —— 所有条件都在函数内部，一条不满足就返回 null，
   // 于是有伤的那一帧一定落到下面的 isHurt 分支，不会和 guard 抢活。
   const prep = prepStep(view, raw, mem);
   if (prep) return prep;
+
+  // 找武器（本版）：前三块主动行为连排，它排最后 —— 代价最大（要走好几格、要翻具体容器），
+  // 只在补给与备布都无事可做时出门。所有闸门（含威胁之外的身体闸门与「附近真有一把能打的」）
+  // 都在函数内部，正常帧一次容器扫描都不做。
+  const weapon = weaponStep(view, raw, mem);
+  if (weapon) return weapon;
 
   if (isHurt(view)) {
     return { action: null, reason: "hurt_no_chores" };
@@ -894,6 +1113,7 @@ export const CONSTANTS = {
   PREP_HEALTH_MIN: PREP_HEALTH_MIN,
   PREP_MIN: PREP_MIN,
   DRESSING_PREP_MS: DRESSING_PREP_MS,
+  WEAPON_RETRY_MS: WEAPON_RETRY_MS,
   DOOR_MEMORY_MS: DOOR_MEMORY_MS,
   DOOR_BLOCK_ZOMBIE: DOOR_BLOCK_ZOMBIE
 };
