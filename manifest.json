@@ -122,9 +122,9 @@
       "summary": "tactics 判能不能接战、arm_up/scavenge 判值不值得捡、guard 判手里是不是等于空手，三处各有一套武器阈值，手上握着伤害 0.1 的开罐器时会出现「一个模块认为有武器、另一个认为空手」的撕裂。新增 lib/weapon.js 作为唯一判据：statsOf 同时认 item.weapon 子对象…"
     },
     "lib/loot.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "sweep_area 报「水 3 件」里两件是 poisonous 的漂白剂与染发剂。isWater 只判 fluid.amount>0，且 tierOf 让毒液继续落到 food 档。改为：water 档要求 amount>0 且 poisonous/tainted 都不是；空容器仍按 holdsFluid 进水档…"
+      "summary": "house_raid 在洗衣房报「没找到能拿的东西」，屋里两块 Base.DishCloth 抹布（可撕成绷带）与 Base.Socks 因为 tierOf 返回 null 被整队跳过；第 7 代死因之一就是缺敷料撕不出布。新增 fabric 档（布料/可撕衣物）：TIER_RANK 排在 medical 之后、wa…"
     },
     "skills/march.js": {
       "version": 2,
