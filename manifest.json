@@ -12,9 +12,9 @@
       "summary": "现场沿 y≈5800 往东走 300 多格，doors/containers 全程 0，观众无法从摘要分辨「这一带真没入口」和「有入口但我没走过去」。把门窗与容器清点合并成一次遍历（readOpenings），summaryText 追加「门 N 个(最近 Xm) 容器 K 个」；只读已有字段、不加 IO，遍历次数比…"
     },
     "reflex/guard.js": {
-      "version": 29,
+      "version": 30,
       "revertCount": 3,
-      "summary": "第 13 代遥测：撤离动作在下发前被 pace() 当成普通移动降成 run:false，barefootGate 的撤离豁免因此读到已降级动作、豁免形同虚设；赤脚速度等于僵尸，0.49m 被连咬三分钟致死。修法：(1) pace() 对带 threatGuard:false 且 bleedGuard:false 的…"
+      "summary": "guard 的本地敷料兜底正则与 lib 口径对齐：补上 dishcloth / dishtowel / 抹布 / 洗碗布 / 擦碗布 / 破布，并排除 drainable.usesLeft<=0 的用光布料；putridGate 的 hasCloth 也认附近容器里的现成敷料。这样双脚 woundInfected、…"
     },
     "reflex/tactics.js": {
       "version": 9,

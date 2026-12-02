@@ -75,6 +75,14 @@
  *     这一帧由 guard 下发的**一切**移动都必须保留 run:true ——
  *     pace() / slowDownAction 跳过降级，出口闸门 barefootGate / capTravelLeg 也不许抹 run
  *     （只保留「一趟 ≤ 20 格」的分段，run 原样留着）。脚磨伤是慢死，牙齿是快死。
+ * 28) **抹布本身就是敷料（第 32 代）** —— 见 itemIsDressing：
+ *     现场双脚 Foot_L / Foot_R 都是 scratched + woundInfected、局部 health 0，bandaged 全程 false，
+ *     背包里躺着三块 Base.DishCloth（抹布，category 是 Item、既没 clothing 也没 medical 字段）。
+ *     旧的名字正则只认 bandage / gauze / rag / 绷带 / 布条 / 碎布，**抹布一个都不认**：
+ *     carriedDressingCount = 0、clothSource 也是 0 → 第 20 条的感染闸门第一句就 return null，
+ *     一帧都没派过包扎。现在抹布 / 洗碗布 / 擦碗布 / 破布（DishCloth / DishTowel）算「现成敷料」，
+ *     闸门直接派 bandage —— 不用绕去 make_bandage（那是给真要撕的衣服用的）。
+ *     已经用光的（drainable.usesLeft ≤ 0）不算，空抹布包不住伤口。
  *
  * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
  *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
@@ -141,6 +149,13 @@
  *              pace() 与出口 barefootGate / capTravelLeg 都必须保留 run:true
  *              （只保留 ≤ 20 格的分段，run 一个字不改）。
  *              脚磨伤是慢死，牙齿是快死。
+ * 第 32 代：**「没绷带」这句话说错了 —— 背包里三块抹布本来就当得了绷带**。
+ *         双脚 scratched + woundInfected + 局部 health 0，bandaged 一直是 false；
+ *         三块 Base.DishCloth（抹布）因为 category 是 Item、没有 clothing 也没有 medical 字段，
+ *         被敷料名字正则漏掉 → carriedDressing 0 → 感染闸门 return null → 一帧没派。
+ *         → itemIsDressing 的名字兜底补上抹布 / 洗碗布 / 擦碗布 / 破布 / DishCloth / DishTowel；
+ *           用光的（usesLeft ≤ 0）不算敷料；
+ *           有这种布就直接派 bandage，不必再绕 make_bandage。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -264,9 +279,13 @@ const BAREFOOT_MOVE_STEP_MIN = 0.5;
 /** 单帧位移上限：防止坐标跳变 / 传送把里程一次刷爆。 */
 const BAREFOOT_MAX_STEP = 8;
 
-/** 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib 的清点同口径）。 */
+/**
+ * 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib 的清点同口径）。
+ * 第 32 代：抹布（DishCloth）/ 洗碗布（DishTowel）本来就是能直接包伤口的布，
+ * 和绷带、纱布、碎布条并列 —— 少这一档，背包里三块抹布就等于零敷料。
+ */
 const CLOTH_DRESSING_HINT =
-  /bandage|bandaid|band-aid|adhesive|gauze|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布/i;
+  /bandage|bandaid|band-aid|adhesive|gauze|dish_?cloth|dish_?towel|hand_?towel|wash_?cloth|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布|抹布|洗碗布|擦碗布|破布/i;
 
 /** 脚部伤口的部位名：Foot_L / Foot_R，也兼容 foot / Foot 之类写法。 */
 const FOOT_PART_HINT = /^foot(_|$)/i;
@@ -1470,11 +1489,30 @@ function supplyOf(raw) {
 /* ── 敷料清点（唯一闸门；改成扁平取用）────────────────────────── */
 
 /**
- * 这件东西能不能直接包伤口（绷带 / 创可贴 / 纱布 / 碎布条）。
+ * 这件东西已经用光了吗（drainable.usesLeft ≤ 0）。
+ * 第 32 代：一块用光的抹布包不住伤口，别拿它骗自己「手里有敷料」。
+ * 字段缺失 / 不是数字时按「没用过」处理 —— 缺数据不许把救命的东西判没。
+ */
+function dressingUsedUp(item) {
+  const drainable = item && item.drainable;
+  if (!drainable || typeof drainable !== "object") return false;
+  const left = drainable.usesLeft;
+  if (left === undefined || left === null || left === "") return false;
+  const value = Number(left);
+  if (!Number.isFinite(value)) return false;
+  return value <= 0;
+}
+
+/**
+ * 这件东西能不能直接包伤口（绷带 / 创可贴 / 纱布 / 碎布条 / **抹布**）。
+ * 第 32 代：抹布 / 洗碗布（DishCloth / DishTowel）本来就能直接包，不需要先撕；
+ * 现场背包里三块 Base.DishCloth 就是这么被漏掉的（category 是 Item，没有 clothing / medical）。
  */
 function itemIsDressing(item) {
   if (!item) return false;
+  if (item.equipped === true) return false;
   if (typeof lib.isDressingItem === "function") return lib.isDressingItem(item) === true;
+  if (dressingUsedUp(item)) return false;
   const medical = item.medical;
   if (medical && medical.canBandage === true) return true;
   return CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""));
@@ -1929,6 +1967,9 @@ function putridReady(mem, clock) {
  * 五条同时成立才派：有那种敞着的危险伤口；没有补给技能已经在跑；
  * 手上真有布（现成敷料 → bandage，可撕衣物 → make_bandage）；距上次 ≥ 30 秒；
  * 永远 interrupt:false：正在跑的 trek / wall_follow 一步都不许被顶掉。
+ *
+ * 第 32 代：**抹布算现成敷料**（lib.isDressingItem）。现场三块 Base.DishCloth 就是靠这一档
+ * 从「布源 0」变成「手里有敷料」，闸门直接派 bandage，不再绕 make_bandage。
  */
 function putridGate(mem, clock, raw, counts) {
   const parts = putridParts(raw);
@@ -1936,7 +1977,7 @@ function putridGate(mem, clock, raw, counts) {
   if (supplySkillRunning(raw)) return null;
   const info = counts || dressingCounts(raw);
   const hasDressing = info.carriedDressing > 0;
-  const hasCloth = info.carriedCloth > 0 || info.containerCloth > 0;
+  const hasCloth = info.carriedCloth > 0 || info.containerCloth > 0 || info.containerDressing > 0;
   if (!hasDressing && !hasCloth) return null;
   if (!putridReady(mem, clock)) return null;
 
@@ -2223,6 +2264,7 @@ function stepInner(view, raw, mem) {
   if (shoeStep) return shoeStep;
 
   // ── 6.4) 感染 / 局部见底的伤口（第 21 代，第 20 条）──────────────
+  // 第 32 代：抹布算现成敷料，所以这一档在「背包里只有抹布」时也会真的派 bandage。
   const putrid = putridGate(mem, clock, raw, counts);
   if (putrid) return finish(putrid);
 
