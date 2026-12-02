@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "现场双脚 Foot_L/Foot_R scratched + woundInfected + 局部 health 0，bandaged 一直 false；背包三块 Base.DishCloth（category Item、无 clothing 无 medical）不被 DRESSING_HINT 认成敷料，carri…"
+      "summary": "dressing.barefootOf 仍是「shoesCondition === null 即赤脚」，且 socksOnly().barefoot 用 shoesOn(raw) !== true（读不到即报赤脚），与本世代实测（shoesCondition=24、state.barefoot 键不存在）以及 lib…"
     },
     "lib/travel.js": {
       "version": 1,
