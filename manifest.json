@@ -175,6 +175,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场 doors/containers 全程为 0，而 sectors 一直报 2~20 格内有墙或矮栏：门快照只有 5 格半径，一次走 40~60 格时整段路上的门都落在采样间隙里。新增 grid_survey：每 sampleEvery(3) 格回读一次 doors+containers，割草机式长段（legTi…"
+    },
+    "skills/entrance_hunt.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场：沿一条线往东走 300 多格，doors/containers/landmarks 快照全程 count=0，只有 sectors 每帧给出八向的 indoorOutdoorToggleDist / doorDist / windowDist。indoorOutdoorToggleDist 是「走到这一格会从室…"
     }
   }
 }
