@@ -200,6 +200,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "现场实测：穿上 Base.Socks_Heavy（bodyLocation base:socks）之后 state.barefoot 仍为 true、shoesCondition 仍为 null，袜子占袜子槽不填鞋槽。因此「有鞋」口径只认鞋槽衣物（bodyLocation 含 shoes / boots），bodyL…"
+    },
+    "skills/break_in.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场死结：building 15/16 的门全 locked、钥匙圈空，其余房子门窗全锁/全钉死，唯一能进的 building 18 已搜完也没鞋。没有入口 → 拿不到鞋/布 → 赤脚磨伤感染掉血到死（第 15/16 代）。lib/doors 的 pickEntries 只会跳过钉死与上锁的门窗、永远不会主动破开，所…"
     }
   }
 }
