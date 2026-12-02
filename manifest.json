@@ -12,9 +12,9 @@
       "summary": "projection of raw state into summaryText + signals"
     },
     "reflex/guard.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场教训：饥饿 0.25/口渴 0.24 一路逼近时反射毫无反应，吃喝完全靠人手动翻菜单。把「饿渴见底且有供应」作为保底反射，复用已验证的 eat_drink 技能，且只在没有正经意图、6 米内无僵尸时动手。"
+      "summary": "脚伤包上后绷带寿命从 2.52 掉到 1.8，如果无人过问掉到 0 伤口会重新敞开、感染继续吃健康。在安全反射里加入「绷带快失效且有敷料就立刻换」，优先级高于吃喝，并确保 currentActions 非空时绝不抢身体。"
     },
     "reflex/tactics.js": {
       "version": 1,
