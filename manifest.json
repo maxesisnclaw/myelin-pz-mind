@@ -77,9 +77,9 @@
       "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
     },
     "skills/make_bandage.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "第 21 代：现场 Foot_L/Foot_R scratched+woundInfected+bandaged:false+health:0，血 57%→42.6%，bandage 回 untreatedForLackOfBandages，背包 11 件里只有四角裤/袜带/防汗带×2/皮带×2/绷带贴图/身份证/钥…"
+      "summary": "现场盲探四次全撞空（袜带 path[3]=onPlaceItemOnGround、皮带 path[1]=onWearItems / path[2]=OpenHandcraftWindow / path[4]=onPlaceItemOnGround / path[5]=子菜单头、穿着中四角裤 path[3]=放置物品）…"
     },
     "skills/swap_bandage.js": {
       "version": 2,
