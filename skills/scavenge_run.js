@@ -1,5 +1,5 @@
 /**
- * skills/scavenge_run.js —— 空手开局的第一条完整链路：找楼 → 找门 → 进屋 → 翻柜子。
+ * skills/scavenge_run.js —— 空手开局的第一条完整链路：找楼 → 找门 → 进屋 → 翻柜子 → 出屋 → 再找楼。
  *
  * ── 为什么单独写这一条 ─────────────────────────────────────────
  * 新角色身上只有身份证和钥匙圈：空手、没吃没喝、负重上限 8 公斤。
@@ -13,7 +13,29 @@
  *   3) 走到门口、开门、走进 insideSquare，再用 isOutside 验收「真的进屋了」；
  *   4) 屋里把 lootRadius 内的容器逐个打开，按 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 拿，
  *      空容器直接记下跳过，装不下就换下一件，一直拿到接近负重上限或没有目标；
- *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）。
+ *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）；
+ *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
+ *
+ * ── 这一版修的账：在已经搜空的屋子里原地收工 ────────────────────
+ * 现场铁证：人站在一间 hall 里（屋子里唯一那个柜子 itemCount = 0），连跑两趟都是
+ * 「本来就在屋里，翻了 1 轮，没有值得拿的东西」，人一步没动，而门外还有整条街没搜。
+ * 根因是 loot 循环一遇到 pick === null 就 break 到收尾、直接 ctx.done ——
+ * 「在屋内」和「继续侦察」被压成同一件事，于是「屋里没东西」就等于「这趟收工」。
+ * 现在的规矩（三件分开的事）：
+ *   · **离屋**（leaveBuilding）：优先翻 barricaded !== true 的窗，最近的先试；
+ *     翻窗一共只给两次机会，两次都翻不出去就改用门：走 open === true 的门，
+ *     落点取门的外侧格（有 insideSquare 就取它的反方向、再往外挪一格），
+ *     门关着就先 door_toggle(open) 再走；每一步之后都用 isOutside 回读验收，
+ *     不是「桥说 ok」就算到了室外。
+ *   · 门窗都不在视野里时（门的快照半径只有 5 格，大厅中间就是瞎的），
+ *     在屋里朝最开阔的方向挪一段换视野，最多三轮；连挪都挪不动就认栽。
+ *   · **再找楼**：只有确认已经在室外之后，才把这一趟剩下的预算交给 huntEntrance，
+ *     再走最多 maxLegs 段。进屋 → 翻空 → 出屋 → 继续找楼的循环允许重复，
+ *     但总进屋次数封顶 maxBuildings（默认 3 栋），绝不无限绕圈。
+ *   · **失败兜底**：翻窗两次不行改用门，门也出不去就如实 ctx.done 说
+ *     「被堵在屋里出不去」并给出脚下的坐标 —— 不许死循环，也不许假装搜完了。
+ *   · 收尾必须写清「搜了几栋楼、其中几栋是空的、最后走了几段」，
+ *     不能只说一句「没有值得拿的东西」。
  *
  * ── 这一版修的账：拿身体去撞锁着的门 ─────────────────────────────
  * 现场铁证：building 16 南侧四扇门 locked:true、barricaded:false。
@@ -55,7 +77,7 @@
  *
  * ── 导航护栏必须显式关掉 ──────────────────────────────────────
  * 桥自己的 navGuard 在 2.8 格内有站着僵尸时**根本不允许起步**（lib.flee 记过这条血债）。
- * 找楼这一步附近本来就常有人，所以所有移动意图都带 threatGuard:false / bleedGuard:false，
+ * 找楼、离屋这一步附近本来就常有人，所以所有移动意图都带 threatGuard:false / bleedGuard:false，
  * 「什么时候该停」的裁决权留给本技能的 threatOf。
  *
  * ── 搬运回读 ─────────────────────────────────────────────────
@@ -76,20 +98,24 @@
 export const SKILL_META = {
   name: "scavenge_run",
   description:
-    "Find a building, get inside, then empty the containers within a few tiles by priority: " +
-    "melee weapon > food > drink > bandage / gauze / tearable clothing. When the 5-tile door " +
-    "snapshot has no usable door or climbable window, scout first: walk 8-10 tiles in the most " +
-    "open direction, re-read the doors after every leg, and only give up after 4-5 legs. Locked " +
-    "doors are skipped outright unless a carried key really matches that door, and a block where " +
-    "every entry is barricaded or locked is left behind at once instead of being retried. The " +
-    "final report separates barricaded entries, locked-without-key entries and unreachable ones. " +
+    "Find a building, get inside, empty the containers within a few tiles by priority: " +
+    "melee weapon > food > drink > bandage / gauze / tearable clothing — then walk back outside " +
+    "(climb the nearest unbarricaded window, or step out through an open door and verify isOutside) " +
+    "and go find the next building instead of finishing on the spot. The enter → empty → leave → " +
+    "scout loop repeats but the number of buildings entered is capped by maxBuildings. When the " +
+    "5-tile door snapshot has no usable door or climbable window, scout first: walk 8-10 tiles in " +
+    "the most open direction, re-read the doors after every leg, and only give up after maxLegs " +
+    "legs. Two failed window climbs fall back to a door; if the door is blocked too the run stops " +
+    "and says the body is trapped inside, with coordinates. The final report states how many " +
+    "buildings were searched, how many of them were empty and how many legs were walked last. " +
     "Aborts at once if any zombie targets the player or is within melee reach. Poisonous or " +
     "tainted fluids (bleach, hair dye) are never taken as drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
-    maxLegs: "how many 8-10 tile scouting legs to walk when nothing usable is nearby before giving up (default 5)",
+    maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5)",
+    maxBuildings: "hard cap on how many buildings may be entered in one run (default 3), so the enter → empty → leave → scout loop cannot circle forever",
     lootRadius: "only take from containers within this many tiles inside (default 6, floor 4)",
-    maxTakes: "stop after this many pick-ups (default 8)",
+    maxTakes: "stop after this many pick-ups across the whole run (default 8)",
     maxWeightRatio: "stop looting at this fraction of carrying capacity (default 0.85)",
     abortOnThreat: "abort as soon as a zombie targets the player or is in melee reach (default true)"
   }
@@ -113,6 +139,8 @@ const DEFAULT_MAX_DIST = 14;
 const DEFAULT_LOOT_RADIUS = 6;
 /** 最多试几个门 / 窗，试不通就换地方。 */
 const MAX_CANDIDATES = 4;
+/** 一趟最多进几栋楼（防止「进屋 → 翻空 → 出屋 → 再找楼」无限绕圈）。 */
+const DEFAULT_MAX_BUILDINGS = 3;
 
 /** 找楼时每一段走多少格：8 格是导航还敢接的尺度，10 格是一段能换来的最大便宜。 */
 const LEG_MIN = 8;
@@ -147,6 +175,23 @@ const STALL_LEGS = 2;
 /** nav_goto 落点走法的租约与容差。 */
 const GOTO_TIMEOUT_MS = 20000;
 const GOTO_ARRIVAL = 2;
+
+/** 离屋时找门窗的半径（格）：门的快照本来只有 5 格，放宽一点不亏。 */
+const EXIT_RADIUS = 8;
+/** 离屋时等「真的到室外了」最多几回合。 */
+const EXIT_ROUNDS = 6;
+/** 翻窗一共只给两次机会，两次都翻不出去就改用门。 */
+const EXIT_CLIMB_LIMIT = 2;
+/** 离屋时门最多试几扇。 */
+const EXIT_DOOR_LIMIT = 3;
+/** 离屋走门的落点租约。 */
+const EXIT_GOTO_MS = 12000;
+/** 门内那一格推不出来时，朝门外硬走多远（格）。 */
+const EXIT_HEAD_DIST = 3;
+/** 门窗一个都不在视野里时，在屋里换几轮位置找出口。 */
+const EXIT_PASSES = 3;
+/** 在屋里换视野时挪几格。 */
+const EXIT_ROOM_LEG = 5;
 
 /** 拿东西的次序：武器 > 食物 > 饮料 > 医疗（数字越大越先拿）。 */
 const GRADE_RANK = { weapon: 4, food: 3, water: 2, medical: 1 };
@@ -186,6 +231,15 @@ function floorOf(raw, fallback) {
   const z = Number(((raw || {}).state || {}).z);
   if (Number.isFinite(z)) return z;
   return Number.isFinite(Number(fallback)) ? Number(fallback) : 0;
+}
+
+/** 取一个可能不存在的坐标：不是数字就返回 null，绝不悄悄变成 0。 */
+function squareOf(value) {
+  if (!value || typeof value !== "object") return null;
+  const x = Number(value.x);
+  const y = Number(value.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x: x, y: y };
 }
 
 /** 方位字母 → 中文；优先用 lib.flee 里唯一的一份。 */
@@ -321,7 +375,7 @@ function isTearable(item) {
  * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物），
  * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 布料 > 水 > 工具 > 食物）。
  *
- * 毒液这一步是本版的重点：漂白剂 / 染发剂 amount > 0 但 poisonous = true，
+ * 毒液这一步是重点：漂白剂 / 染发剂 amount > 0 但 poisonous = true，
  * 绝不能顺着「液体量 > 0」判成饮料搬回家；只有名字对上医疗词（消毒酒精）的才走医疗档。
  */
 function gradeOf(item) {
@@ -389,6 +443,16 @@ function insideOf(raw) {
   if (state.isOutside === false) return true;
   if (state.buildingId !== undefined && state.buildingId !== null) return true;
   return Boolean(state.roomName);
+}
+
+/**
+ * 真的站在室外了吗（离屋这一步唯一可靠的验收判据）。
+ * 不看「桥说 ok」，也不看「我走到门那一格了」，只看 state.isOutside。
+ */
+function outsideOf(raw) {
+  const state = (raw || {}).state || {};
+  if (state.isOutside !== true) return false;
+  return !insideOf(raw);
 }
 
 /** 手里已经握着能打的东西了吗。 */
@@ -630,6 +694,7 @@ function deadDirsOf(raw) {
  *   这条道上的僵尸扣分、已经走过的方位扣分、正对面（刚走过来的方向）额外扣分、
  *   刚证明入口全不通的那一侧也扣分（别在进不去的楼前反复凑）。
  * 没有任何可用扇区时退到 lib.flee 的方位判断；仍然没有就返回 null（这一带走不出去）。
+ * 离屋时「在店里换一片视野」也复用它（传空的 memory）。
  */
 function pickScoutDir(raw, memory) {
   const visited = (memory && memory.visited) || {};
@@ -809,6 +874,220 @@ function* huntEntrance(ctx, options) {
 }
 
 /**
+ * 离屋时能翻的窗：没被钉死、没说翻不过去、同一层、在半径内，最近的排前面。
+ * （这一版的现场就是被「只剩一个空柜子」困在屋里，所以这一步和进屋一样重要。）
+ */
+function exitWindows(raw, radius) {
+  const floor = floorOf(raw, 0);
+  const out = [];
+  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (!row) continue;
+    if (kindOf(row) !== "window") continue;
+    if (row.barricaded === true) continue;
+    if (row.climbable === false) continue;
+    const rowZ = Number(row.z);
+    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
+    const distance = Number(row.distance);
+    const near = Number.isFinite(distance) ? distance : Infinity;
+    if (near > radius) continue;
+    out.push({ row: row, distance: near });
+  }
+  out.sort((left, right) => left.distance - right.distance);
+  return out;
+}
+
+/** 离屋时能走的门：没被钉死、同一层、在半径内；开着的排前面，然后按距离。 */
+function exitDoors(raw, radius) {
+  const floor = floorOf(raw, 0);
+  const out = [];
+  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (!row) continue;
+    if (kindOf(row) !== "door") continue;
+    if (row.barricaded === true) continue;
+    const rowZ = Number(row.z);
+    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
+    const distance = Number(row.distance);
+    const near = Number.isFinite(distance) ? distance : Infinity;
+    if (near > radius) continue;
+    out.push({ row: row, distance: near, shut: row.open === true ? 0 : 1 });
+  }
+  out.sort((left, right) => left.shut - right.shut || left.distance - right.distance);
+  return out;
+}
+
+/**
+ * 门外那一格（可能不止一个）：门坐标朝外挪一格、两格。
+ * 「朝外」的方向 = 从 insideSquare 指向门（有 insideSquare 就用它，
+ * 没有就用「我脚下 → 门」这条线，反正我是从屋里往门口走）。
+ * 门框挤住时再补两个正对轴线的落脚点，别只剩一格斜的能站。
+ */
+function outsideSpots(row, from, count) {
+  const out = [];
+  const doorX = Number(row && row.x);
+  const doorY = Number(row && row.y);
+  if (!Number.isFinite(doorX) || !Number.isFinite(doorY)) return out;
+  const span = Math.max(1, Math.round(num(count, 2)));
+  const inside = squareOf(row && row.insideSquare);
+  const origin = inside || { x: num(from && from.x, doorX), y: num(from && from.y, doorY) };
+
+  let ux = doorX - origin.x;
+  let uy = doorY - origin.y;
+  const length = Math.hypot(ux, uy);
+  if (length > 0.001) {
+    ux /= length;
+    uy /= length;
+  } else {
+    ux = 0;
+    uy = 1;
+  }
+
+  const push = (x, y) => {
+    const rx = Math.round(Number(x));
+    const ry = Math.round(Number(y));
+    if (!Number.isFinite(rx) || !Number.isFinite(ry)) return;
+    if (rx === Math.round(doorX) && ry === Math.round(doorY)) return;
+    for (const spot of out) {
+      if (spot.x === rx && spot.y === ry) return;
+    }
+    out.push({ x: rx, y: ry });
+  };
+
+  for (let step = 1; step <= span; step += 1) push(doorX + ux * step, doorY + uy * step);
+  const signX = ux < 0 ? -1 : 1;
+  const signY = uy < 0 ? -1 : 1;
+  if (Math.abs(ux) >= Math.abs(uy)) {
+    push(doorX + signX, doorY);
+    push(doorX + signX * 2, doorY);
+  } else {
+    push(doorX, doorY + signY);
+    push(doorX, doorY + signY * 2);
+  }
+  return out;
+}
+
+/**
+ * 离屋：把「在屋内」和「继续侦察」拆开的那一半 —— 屋子翻空了必须真的走出去，
+ * 否则下一趟又是站在原地报「没有值得拿的东西」。
+ *
+ * 顺序（每一级都回读验收，不信「桥说 ok」）：
+ *   ① 翻窗：climbable !== false 且 barricaded !== true 的窗，最近的先试；
+ *      翻窗一共只给 EXIT_CLIMB_LIMIT 次机会（关着的窗第二次先 door_toggle(open) 再翻），
+ *      两次都不成就是「这扇窗翻不出去」，改用门 —— 不在同一扇窗上无限重试。
+ *   ② 走门：open === true 的门排前面；关着就先 door_toggle(open) 再开；
+ *      落点取 outsideSpots（门的外侧格，insideSquare 的反方向），走不过去就朝门外 nav_head 一段。
+ *   ③ 门窗都不在视野里（门的快照半径只有 5 格，大厅中间就是瞎的）：
+ *      在屋里朝最开阔的方向挪 EXIT_ROOM_LEG 格换一片视野，最多 EXIT_PASSES 轮。
+ * 返回 { ok, how, notes }；ok === false 表示门窗全试过、人还在屋里。
+ */
+function* leaveBuilding(ctx, options) {
+  const opts = options || {};
+  const radius = Math.max(EXIT_RADIUS, num(opts.radius, EXIT_RADIUS));
+  const notes = [];
+  let climbed = 0;
+
+  for (let pass = 0; pass < EXIT_PASSES; pass += 1) {
+    if (outsideOf(ctx.raw() || {})) return { ok: true, how: "outside", notes: notes };
+
+    // ① 窗 —— 最近的先试，两次翻不出去就交给门。
+    for (const one of exitWindows(ctx.raw() || {}, radius)) {
+      if (climbed >= EXIT_CLIMB_LIMIT) break;
+      const row = one.row;
+      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, 0);
+      const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
+      if (!approach || approach.ok !== true) {
+        notes.push("窗够不到");
+        continue;
+      }
+      let climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+      climbed += 1;
+      if (climb && climb.ok === true) {
+        if (yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS)) {
+          yield ctx.emit("翻窗出来了", "act");
+          return { ok: true, how: "window", notes: notes };
+        }
+      }
+      if (climbed >= EXIT_CLIMB_LIMIT) break;
+      // 关着 / 卡住的窗：推开再翻一次 —— 这是同一扇窗的第二次，也是最后一次。
+      yield ctx.call("door_toggle", { objectKey: row.objectKey, op: "open" });
+      climb = yield ctx.call("climb_window", { objectKey: row.objectKey });
+      climbed += 1;
+      if (climb && climb.ok === true) {
+        if (yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS)) {
+          yield ctx.emit("推开窗翻出来了", "act");
+          return { ok: true, how: "window", notes: notes };
+        }
+      }
+      notes.push("这扇窗翻不出去");
+      yield ctx.emit("这扇窗翻不出去", "warn");
+    }
+
+    // ② 门 —— 窗全不行（或者压根没有窗）才轮到它。
+    let tried = 0;
+    for (const one of exitDoors(ctx.raw() || {}, radius)) {
+      if (tried >= EXIT_DOOR_LIMIT) break;
+      if (outsideOf(ctx.raw() || {})) return { ok: true, how: "door", notes: notes };
+      tried += 1;
+      const row = one.row;
+      const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floorOf(ctx.raw() || {}, 0);
+
+      let live = doorRow(ctx.raw() || {}, row.objectKey) || row;
+      if (live.open !== true) {
+        yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
+        live = doorRow(ctx.raw() || {}, live.objectKey) || live;
+        if (live.open !== true) {
+          notes.push("门打不开");
+          continue;
+        }
+      }
+
+      let out = false;
+      const spots = outsideSpots(live, posOf(ctx.raw() || {}), 2);
+      for (const spot of spots) {
+        yield ctx.call("nav_goto", {
+          x: spot.x,
+          y: spot.y,
+          z: z,
+          run: false,
+          allowHop: true,
+          allowWindow: true,
+          threatGuard: false,
+          bleedGuard: false,
+          arrivalRadius: 1.2,
+          timeoutMs: EXIT_GOTO_MS
+        });
+        out = yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS);
+        if (out) break;
+      }
+      if (!out) {
+        // 落点被吃掉：朝门外硬走一段。方位不挑落点，被挡住的永远是那一格。
+        const insideSquare = squareOf(live.insideSquare) || posOf(ctx.raw() || {});
+        const dir = lib.bearingBetween(insideSquare, { x: Number(live.x), y: Number(live.y) });
+        yield ctx.call("nav_head", { dir: dir, dist: EXIT_HEAD_DIST });
+        out = yield* lib.waitUntil(ctx, () => outsideOf(ctx.raw() || {}), EXIT_ROUNDS);
+      }
+      if (out) {
+        yield ctx.emit("从门出来了", "act");
+        return { ok: true, how: "door", notes: notes };
+      }
+      notes.push("这扇门出不去");
+    }
+
+    // ③ 门窗都不在视野里：在屋里换一片地方再找一次。
+    if (pass + 1 >= EXIT_PASSES) break;
+    const dir = pickScoutDir(ctx.raw() || {}, {});
+    if (dir === null) break;
+    const before = posOf(ctx.raw() || {});
+    yield ctx.call("nav_head", { dir: dir, dist: EXIT_ROOM_LEG });
+    const moved = yield* settle(ctx, before);
+    if (moved < MIN_LEG_PROGRESS) break; // 连挪都挪不动，再换地方也是白试
+    if (outsideOf(ctx.raw() || {})) return { ok: true, how: "walk", notes: notes };
+    yield ctx.emit("屋里换个位置找出口", "act");
+  }
+
+  return { ok: false, how: "none", notes: notes };
+}
+
+/**
  * 当前这一帧里最值得拿的一件。容器按「空 / 够不到 / 跨楼层」逐个筛掉。
  * stats 顺带记下空容器数、看到多少件、多少件装不下，收尾时如实报告。
  */
@@ -877,93 +1156,60 @@ function* equipNow(ctx, itemId, name) {
   return false;
 }
 
-export function* run(params, ctx) {
-  const options = params || {};
-  const maxDist = num(options.maxDist, DEFAULT_MAX_DIST);
-  const maxLegs = Math.max(1, Math.round(num(options.maxLegs, DEFAULT_MAX_LEGS)));
-  const lootRadius = Math.max(4, num(options.lootRadius, DEFAULT_LOOT_RADIUS));
-  const maxTakes = Math.max(1, Math.round(num(options.maxTakes, 8)));
-  const ratio = lib.clamp(num(options.maxWeightRatio, 0.85), 0.1, 1);
-  const abortOnThreat = options.abortOnThreat !== false;
+/**
+ * 屋里翻柜子这一段（一栋楼一轮）。只负责「把这一栋能拿的拿完」，不负责收工：
+ * 翻空是常态，翻空了由调用方离屋、接着找下一栋。
+ * 返回 { taken, carried, rounds, stats, aborted, threat, full, leftEarly }。
+ */
+function* lootPhase(ctx, cfg) {
+  const abortOnThreat = cfg.abortOnThreat;
+  const maxTakes = cfg.maxTakes;
+  const maxWeight = cfg.maxWeight;
+  const budget = cfg.budget;
+  const takes = cfg.takes;
+  const badBoxes = cfg.badBoxes || {};
+  const already = Math.max(0, Math.round(num(cfg.taken, 0)));
+  const stats = { seen: 0, unfit: 0, empty: 0 };
 
-  const first = ctx.raw() || {};
-  const startState = first.state || {};
-  const maxWeight = num(startState.maxWeight, 8);
-  const budget = Math.max(0.5, maxWeight * ratio);
-  let carried = num(startState.inventoryWeight, 0);
-
-  const takes = { weapon: 0, food: 0, water: 0, medical: 0 };
+  let carried = num(cfg.carried, 0);
   let taken = 0;
   let misses = 0;
   let rounds = 0;
+  let full = false;
+  let leftEarly = false;
+  let aborted = false;
+  let threat = null;
+  const maxRounds = Math.max(4, (maxTakes - already) * 2 + 4);
 
-  // 出发前就看一眼：已经贴上来了就不进楼。
-  const gate = abortOnThreat ? threatOf(first) : null;
-  if (gate) {
-    yield ctx.emit("有僵尸，撤", "warn");
-    return ctx.done(threatText(gate, 0, takes));
-  }
-
-  let entranceNote = "";
-  let scoutNote = "";
-  if (!insideOf(first)) {
-    const hunt = yield* huntEntrance(ctx, {
-      abortOnThreat: abortOnThreat,
-      maxDist: maxDist,
-      maxLegs: maxLegs,
-      takes: takes
-    });
-    if (hunt.aborted) {
-      yield ctx.emit("有僵尸，撤", "warn");
-      return ctx.done(hunt.text);
-    }
-    if (!hunt.used && hunt.inside !== true) {
-      // 走满 maxLegs 段都没进屋：如实报告走了几段、多少格，以及卡在哪一种入口上。
-      const where = hunt.legs > 0
-        ? "走了 " + hunt.legs + " 段（约 " + Math.round(hunt.walked) + " 格）"
-        : "附近 " + Math.round(maxDist) + " 格内";
-      const why = failureText(hunt.verdicts);
-      return ctx.done(where + "没能进屋" + (why !== "" ? "：" + why : "，没扫到能进的门窗"));
-    }
-    if (hunt.used) {
-      const byWindow = kindOf(hunt.used) === "window";
-      entranceNote = byWindow ? "翻窗进屋" : "从门进屋";
-      if (hunt.legs > 0) scoutNote = "先走了 " + hunt.legs + " 段找到楼，";
-      yield ctx.emit(entranceNote + "，开始翻柜子", "act");
-    } else {
-      entranceNote = "走了一段才进的屋";
-      yield ctx.emit("已经在屋里，直接翻柜子", "act");
-    }
-    carried = num(((ctx.raw() || {}).state || {}).inventoryWeight, carried);
-  } else {
-    entranceNote = "本来就在屋里";
-    yield ctx.emit("已经在屋里，直接翻柜子", "act");
-  }
-
-  const badBoxes = {};
-  const stats = { seen: 0, unfit: 0, empty: 0 };
-  const maxRounds = Math.max(4, maxTakes * 2 + 4);
-
-  while (rounds < maxRounds && taken < maxTakes) {
+  while (rounds < maxRounds && already + taken < maxTakes) {
     rounds += 1;
     const raw = ctx.raw() || {};
     const state = raw.state || {};
 
     // 每一回合都重新看威胁：门可能被撞开，僵尸可能刚锁定我。
-    const threat = abortOnThreat ? threatOf(raw) : null;
-    if (threat) {
-      yield ctx.emit("有僵尸，撤", "warn");
-      return ctx.done(threatText(threat, taken, takes));
+    if (abortOnThreat) {
+      const near = threatOf(raw);
+      if (near) {
+        aborted = true;
+        threat = near;
+        break;
+      }
     }
 
-    // 掉出楼外了（被赶出去 / 走错楼层）：这一趟就到此为止，别在街上空手翻。
-    if (!insideOf(raw)) break;
+    // 掉出楼外了（被赶出去 / 走错楼层）：这一栋就到此为止，别在街上空手翻。
+    if (!insideOf(raw)) {
+      leftEarly = true;
+      break;
+    }
 
     carried = num(state.inventoryWeight, carried);
-    if (carried >= maxWeight - 1e-6) break; // 顶到硬线，装不下了
+    if (carried >= maxWeight - 1e-6) {
+      full = true;
+      break; // 顶到硬线，装不下了
+    }
 
     const pick = pickBest(raw, {
-      radius: lootRadius,
+      radius: cfg.lootRadius,
       carried: carried,
       budget: budget,
       maxWeight: maxWeight,
@@ -971,7 +1217,7 @@ export function* run(params, ctx) {
       floor: num(state.z, 0),
       stats: stats
     });
-    if (pick === null) break;
+    if (pick === null) break; // 屋内已无候选：交给调用方去离屋，不是收工
 
     const itemId = pick.item.id;
     const name = String(pick.item.name || pick.item.fullType || "东西");
@@ -1023,7 +1269,7 @@ export function* run(params, ctx) {
     misses = 0;
     carried = num((after.state || {}).inventoryWeight, carried + pick.weight);
     taken += 1;
-    takes[pick.grade] = (takes[pick.grade] || 0) + 1;
+    takes[pick.grade] = num(takes[pick.grade], 0) + 1;
     yield ctx.emit("+1 " + name + (label ? "（" + label + "）" : ""), "gain");
 
     // 拿到能打的近战武器就顺手握上 —— 空着手把整栋楼搜完等于白搜。
@@ -1033,23 +1279,179 @@ export function* run(params, ctx) {
     }
   }
 
-  const detail = takenText(takes);
-  const took = detail !== "" ? "拿走 " + taken + " 件（" + detail + "）" : "没拿到东西";
-  const armedNote = armed(ctx.raw() || {}) ? "，手上有家伙" : "";
-  const emptyNote = stats.empty > 0 ? "，" + stats.empty + " 个柜子是空的" : "";
-  const blockNote = (scoutNote + (entranceNote ? entranceNote + "，" : "")) || "";
+  return {
+    taken: taken,
+    carried: carried,
+    rounds: rounds,
+    stats: stats,
+    aborted: aborted,
+    threat: threat,
+    full: full,
+    leftEarly: leftEarly
+  };
+}
 
-  if (taken === 0) {
-    if (stats.seen > 0 && stats.unfit >= stats.seen) {
-      return ctx.done(
-        blockNote + "看到 " + stats.seen + " 件但都装不下（负重 " + carried.toFixed(1) + "/" + maxWeight + "）"
-      );
-    }
-    return ctx.done(blockNote + "翻了 " + rounds + " 轮，没有值得拿的东西" + emptyNote);
+export function* run(params, ctx) {
+  const options = params || {};
+  const maxDist = num(options.maxDist, DEFAULT_MAX_DIST);
+  const maxLegs = Math.max(1, Math.round(num(options.maxLegs, DEFAULT_MAX_LEGS)));
+  const maxBuildings = Math.max(1, Math.round(num(options.maxBuildings, DEFAULT_MAX_BUILDINGS)));
+  const lootRadius = Math.max(4, num(options.lootRadius, DEFAULT_LOOT_RADIUS));
+  const maxTakes = Math.max(1, Math.round(num(options.maxTakes, 8)));
+  const ratio = lib.clamp(num(options.maxWeightRatio, 0.85), 0.1, 1);
+  const abortOnThreat = options.abortOnThreat !== false;
+
+  const first = ctx.raw() || {};
+  const startState = first.state || {};
+  const maxWeight = num(startState.maxWeight, 8);
+  const budget = Math.max(0.5, maxWeight * ratio);
+  let carried = num(startState.inventoryWeight, 0);
+
+  const takes = { weapon: 0, food: 0, water: 0, medical: 0 };
+  const badBoxes = {};
+  let taken = 0;
+  let buildings = 0;
+  let emptyBuildings = 0;
+  let emptyBoxes = 0;
+  let seen = 0;
+  let unfit = 0;
+  let roundsTotal = 0;
+  let legsLast = 0;
+  let walkedLast = 0;
+  let huntFailed = false;
+  let huntVerdicts = {};
+
+  // 出发前就看一眼：已经贴上来了就不进楼。
+  const gate = abortOnThreat ? threatOf(first) : null;
+  if (gate) {
+    yield ctx.emit("有僵尸，撤", "warn");
+    return ctx.done(threatText(gate, 0, takes));
   }
 
-  return ctx.done(
-    blockNote + "翻了 " + rounds + " 轮，" + took + emptyNote + armedNote +
-      "，负重 " + carried.toFixed(1) + "/" + maxWeight
-  );
+  while (buildings < maxBuildings) {
+    if (!insideOf(ctx.raw() || {})) {
+      // 不在屋里：先找楼。只有确认在室外才会走到这里（离屋那一步负责验收）。
+      const hunt = yield* huntEntrance(ctx, {
+        abortOnThreat: abortOnThreat,
+        maxDist: maxDist,
+        maxLegs: maxLegs,
+        takes: takes
+      });
+      legsLast = num(hunt.legs, 0);
+      walkedLast = num(hunt.walked, 0);
+      if (hunt.aborted) {
+        yield ctx.emit("有僵尸，撤", "warn");
+        return ctx.done(hunt.text);
+      }
+      if (!hunt.used && hunt.inside !== true) {
+        huntVerdicts = (hunt && hunt.verdicts) || {};
+        huntFailed = true;
+        break;
+      }
+      buildings += 1;
+      carried = num(((ctx.raw() || {}).state || {}).inventoryWeight, carried);
+      if (hunt.used) {
+        const byWindow = kindOf(hunt.used) === "window";
+        yield ctx.emit(byWindow ? "翻窗进屋，开始翻柜子" : "从门进屋，开始翻柜子", "act");
+      } else {
+        yield ctx.emit("已经在屋里，直接翻柜子", "act");
+      }
+    } else {
+      // 本来就在屋里：这也算进了第 buildings + 1 栋楼。
+      buildings += 1;
+      if (buildings === 1) yield ctx.emit("已经在屋里，直接翻柜子", "act");
+    }
+
+    const loot = yield* lootPhase(ctx, {
+      abortOnThreat: abortOnThreat,
+      lootRadius: lootRadius,
+      carried: carried,
+      budget: budget,
+      maxWeight: maxWeight,
+      maxTakes: maxTakes,
+      taken: taken,
+      takes: takes,
+      badBoxes: badBoxes
+    });
+
+    taken += loot.taken;
+    carried = loot.carried;
+    roundsTotal += loot.rounds;
+    emptyBoxes += num(loot.stats && loot.stats.empty, 0);
+    seen += num(loot.stats && loot.stats.seen, 0);
+    unfit += num(loot.stats && loot.stats.unfit, 0);
+
+    if (loot.aborted) {
+      yield ctx.emit("有僵尸，撤", "warn");
+      return ctx.done(threatText(loot.threat, taken, takes));
+    }
+
+    // 这栋楼一件没拿到、又不是因为背不动：记成「空楼」。
+    if (loot.taken === 0 && loot.full !== true) emptyBuildings += 1;
+
+    // 拿够了 / 背不动了 / 进屋次数到顶：到此为止。
+    if (taken >= maxTakes) break;
+    if (carried >= maxWeight - 1e-6) break;
+    if (buildings >= maxBuildings) break;
+
+    // 屋里已经翻空 —— 先离屋，再决定要不要接着找下一栋。这一步不许跳过。
+    if (!insideOf(ctx.raw() || {})) {
+      legsLast = 0;
+      walkedLast = 0;
+      continue;
+    }
+    const exit = yield* leaveBuilding(ctx, { radius: Math.max(maxDist, EXIT_RADIUS) });
+    if (!exit.ok) {
+      const here = posOf(ctx.raw() || {});
+      const detail = takenText(takes);
+      const got = detail !== "" ? "，拿走 " + taken + " 件（" + detail + "）" : "";
+      return ctx.done(
+        "搜了 " + buildings + " 栋楼（" + emptyBuildings + " 栋是空的）" + got +
+          "，被堵在屋里出不去，人在 (" + Math.round(here.x) + ", " + Math.round(here.y) + ")"
+      );
+    }
+    yield ctx.emit("出屋了，接着找下一栋", "act");
+    legsLast = 0;
+    walkedLast = 0;
+  }
+
+  const detail = takenText(takes);
+  const took = detail !== "" ? "拿走 " + taken + " 件（" + detail + "）" : "没拿到东西";
+
+  // 第一次找楼就没进成屋：如实报走了几段、卡在哪一种入口上。
+  if (huntFailed && buildings === 0) {
+    const why = failureText(huntVerdicts);
+    const where = legsLast > 0
+      ? "走了 " + legsLast + " 段（约 " + Math.round(walkedLast) + " 格）"
+      : "附近 " + Math.round(maxDist) + " 格内";
+    return ctx.done(where + "没能进屋" + (why !== "" ? "：" + why : "，没扫到能进的门窗"));
+  }
+
+  const searched = buildings > 0
+    ? "搜了 " + buildings + " 栋楼（其中 " + emptyBuildings + " 栋是空的）"
+    : "一栋楼都没进";
+  const parts = [searched];
+  if (roundsTotal > 0) parts.push("翻了 " + roundsTotal + " 轮");
+  parts.push(took);
+  if (emptyBoxes > 0) parts.push(emptyBoxes + " 个柜子是空的");
+  if (seen > 0 && unfit >= seen) parts.push("看到 " + seen + " 件但都装不下");
+  if (armed(ctx.raw() || {})) parts.push("手上有家伙");
+  if (legsLast > 0) {
+    const span = walkedLast > 0 ? "（约 " + Math.round(walkedLast) + " 格）" : "";
+    parts.push(
+      huntFailed
+        ? "最后走了 " + legsLast + " 段" + span + "没能再进下一栋"
+        : "最后走了 " + legsLast + " 段" + span + "找下一栋"
+    );
+  }
+  if (huntFailed) {
+    const why = failureText(huntVerdicts);
+    if (why !== "") parts.push(why);
+  }
+  if (taken >= maxTakes) parts.push("拿够了");
+  else if (carried >= maxWeight - 1e-6) parts.push("背不动了");
+  else if (buildings >= maxBuildings) parts.push("进屋次数到顶");
+  parts.push("负重 " + carried.toFixed(1) + "/" + maxWeight);
+
+  return ctx.done(parts.join("，"));
 }
