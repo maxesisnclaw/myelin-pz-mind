@@ -122,9 +122,9 @@
       "summary": "tactics 判能不能接战、arm_up/scavenge 判值不值得捡、guard 判手里是不是等于空手，三处各有一套武器阈值，手上握着伤害 0.1 的开罐器时会出现「一个模块认为有武器、另一个认为空手」的撕裂。新增 lib/weapon.js 作为唯一判据：statsOf 同时认 item.weapon 子对象…"
     },
     "lib/loot.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "sweep_area 与新的 house_raid 搜的是两种场地（街上方环 / 楼里房间），但选货优先级和「搬运是否真的落地」的判据必须唯一，否则价值判断会漂。抽出 lib/loot.js 作为唯一一份选货表（tierOf / subScore / fitsNow / bestPick / carriedIds /…"
+      "summary": "sweep_area 报「水 3 件」里两件是 poisonous 的漂白剂与染发剂。isWater 只判 fluid.amount>0，且 tierOf 让毒液继续落到 food 档。改为：water 档要求 amount>0 且 poisonous/tainted 都不是；空容器仍按 holdsFluid 进水档…"
     },
     "skills/march.js": {
       "version": 2,
