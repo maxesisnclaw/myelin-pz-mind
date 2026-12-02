@@ -7,8 +7,39 @@
  */
 const NEED_LIMITS = { thirst: 0.5, hunger: 0.5, fatigue: 0.7 };
 
+/** 方位按「从北顺时针」读起来最自然，扇区数组就照这个顺序排。 */
+const SECTOR_ORDER = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+/** 净空至少这么多格才值得迈出去；1~2 格只是贴着墙角挪半步。 */
+const WALKABLE_CLEAR = 5;
+
+/** landmarks 每帧只看最近的几条，够导航挑目标就行。 */
+const LANDMARK_LIMIT = 5;
+
+const FOOD_CATEGORY = /^(food|drink)$/i;
+const WEAPON_CATEGORY = /^weapon$/i;
+
 function isNum(value) {
   return typeof value === "number" && isFinite(value);
+}
+
+/** 数值或 null：summaryText 里只放字符串和数字，缺值就干脆不出现。 */
+function roundOrNull(value, digits) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return lib.roundNumber(number, digits === undefined ? 1 : digits);
+}
+
+/** 只保留标量；对象一律降级成 null，绝不让它被拼进句子。 */
+function plainValue(value) {
+  if (typeof value === "number") return isFinite(value) ? lib.roundNumber(value, 2) : null;
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean") return value;
+  return null;
+}
+
+function textOf(value) {
+  return typeof value === "string" && value !== "" ? value : null;
 }
 
 /**
@@ -108,6 +139,200 @@ function needTags(vitals, needs) {
   return tags.join(" ");
 }
 
+/**
+ * 最近的地标。开局 raw.landmarks 常常是空数组，那就老实返回空数组，
+ * 让 summaryText 一句话都不说，而不是拿 undefined 拼出一句假线索。
+ */
+function readLandmarks(root) {
+  const source = Array.isArray(root.landmarks)
+    ? root.landmarks
+    : lib.asList((root.landmarks || {}).landmarks);
+  const entries = [];
+  for (const mark of source) {
+    if (!mark) continue;
+    const kind = textOf(mark.kind);
+    const name = textOf(mark.name) || kind || "地标";
+    const distance = roundOrNull(mark.distance, 1);
+    entries.push({
+      id: mark.id === undefined ? null : plainValue(mark.id),
+      kind: kind,
+      name: name,
+      value: plainValue(mark.value),
+      x: roundOrNull(mark.x, 0),
+      y: roundOrNull(mark.y, 0),
+      direction: textOf(mark.direction),
+      distance: distance
+    });
+  }
+  entries.sort((left, right) => {
+    const a = left.distance === null ? Infinity : left.distance;
+    const b = right.distance === null ? Infinity : right.distance;
+    if (a !== b) return a - b;
+    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+  });
+  return entries.slice(0, LANDMARK_LIMIT);
+}
+
+function sectorRank(dir) {
+  const index = SECTOR_ORDER.indexOf(String(dir || "").toUpperCase());
+  return index < 0 ? SECTOR_ORDER.length : index;
+}
+
+/**
+ * 扇区只留「能不能走」必需的五个字段：距离自己再算、朝向词不参与判断，
+ * 留着它们只会让每帧多搬一堆 null。按方位（北→顺时针）排，读起来就是一张罗盘。
+ */
+function readSectors(root) {
+  const source = lib.asList((root.sectors || {}).sectors);
+  const entries = [];
+  for (const sector of source) {
+    if (!sector) continue;
+    const dir = textOf(sector.dir);
+    if (dir === null) continue;
+    entries.push({
+      dir: dir.toUpperCase(),
+      clearDist: roundOrNull(sector.clearDist, 1),
+      blockedBy: textOf(sector.blockedBy),
+      zombies: Math.max(0, Math.round(Number(sector.zombies) || 0)),
+      nearestZombie: roundOrNull(sector.nearestZombie, 2)
+    });
+  }
+  entries.sort((left, right) => {
+    const delta = sectorRank(left.dir) - sectorRank(right.dir);
+    if (delta !== 0) return delta;
+    return left.dir < right.dir ? -1 : left.dir > right.dir ? 1 : 0;
+  });
+  return entries;
+}
+
+/** 一件东西能当近战用时的平均伤害；不是武器就是 0。 */
+function meleeAverage(item) {
+  if (!item) return 0;
+  const weapon = item.weapon;
+  if (weapon) {
+    const min = Number(weapon.minDamage);
+    const max = Number(weapon.maxDamage);
+    const low = Number.isFinite(min) ? min : Number.isFinite(max) ? max : 0;
+    const high = Number.isFinite(max) ? max : low;
+    if (low > 0 || high > 0) return (low + high) / 2;
+  }
+  // 装备槽里的武器是扁平字段（state.equippedWeapon），没有 weapon 子对象。
+  const flat = Number(item.maxDamage);
+  if (Number.isFinite(flat) && flat > 0) {
+    const min = Number(item.minDamage);
+    return (Number.isFinite(min) ? (min + flat) / 2 : flat);
+  }
+  return 0;
+}
+
+function looksLikeWeapon(item) {
+  if (!item) return false;
+  if (item.weapon) return true;
+  return typeof item.category === "string" && WEAPON_CATEGORY.test(item.category);
+}
+
+function isFoodItem(item) {
+  if (!item) return false;
+  if (item.food && typeof item.food === "object") return true;
+  return typeof item.category === "string" && FOOD_CATEGORY.test(item.category);
+}
+
+function isDrinkItem(item) {
+  if (!item) return false;
+  const fluid = item.fluid;
+  if (fluid && Number(fluid.amount) > 0) return true;
+  return typeof item.category === "string" && /^drink$/i.test(item.category);
+}
+
+function fluidLitresOf(item) {
+  const fluid = item && item.fluid;
+  if (!fluid) return 0;
+  const amount = Number(fluid.amount);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+/**
+ * 家底摘要：打、吃、喝三件事。食物不一定带 food 字段（罐头、零食的内嵌结构各不相同），
+ * 所以 category 也当判据，两边任一命中就算。重量和全名不进 signals，这里只留判断需要的数字。
+ */
+function readGear(items, equippedWeapon) {
+  let bestAverage = 0;
+  let bestName = null;
+  let bestId = null;
+  let foodCount = 0;
+  let drinkCount = 0;
+  let litres = 0;
+
+  for (const item of items) {
+    if (!item) continue;
+    if (looksLikeWeapon(item)) {
+      const average = meleeAverage(item);
+      if (average > bestAverage) {
+        bestAverage = average;
+        bestName = textOf(item.name) || textOf(item.fullType) || "武器";
+        bestId = item.id === undefined ? null : plainValue(item.id);
+      }
+    }
+    if (isFoodItem(item)) foodCount += 1;
+    if (isDrinkItem(item)) {
+      drinkCount += 1;
+      litres += fluidLitresOf(item);
+    }
+  }
+
+  const equippedAverage = meleeAverage(equippedWeapon);
+  const equippedName = equippedWeapon ? (textOf(equippedWeapon.name) || "手中武器") : null;
+  const equippedIsBest = equippedAverage > bestAverage;
+
+  return {
+    meleeAverage: lib.roundNumber(equippedIsBest ? equippedAverage : bestAverage, 2),
+    bestWeaponName: equippedIsBest ? equippedName : bestName,
+    bestWeaponId: equippedIsBest ? plainValue(equippedWeapon && equippedWeapon.id) : bestId,
+    equippedMeleeAverage: lib.roundNumber(equippedAverage, 2),
+    foodCount: foodCount,
+    drinkCount: drinkCount,
+    drinkLitres: lib.roundNumber(litres, 2)
+  };
+}
+
+/** 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。 */
+function routeText(sectors) {
+  if (sectors.length === 0) return "";
+  const walkable = sectors
+    .filter((sector) => sector.clearDist !== null && sector.clearDist >= WALKABLE_CLEAR)
+    .sort((left, right) => {
+      if (right.clearDist !== left.clearDist) return right.clearDist - left.clearDist;
+      if (left.zombies !== right.zombies) return left.zombies - right.zombies;
+      return sectorRank(left.dir) - sectorRank(right.dir);
+    });
+  if (walkable.length === 0) {
+    let tightest = Infinity;
+    for (const sector of sectors) {
+      if (sector.clearDist === null) continue;
+      if (sector.clearDist < tightest) tightest = sector.clearDist;
+    }
+    return Number.isFinite(tightest) ? `四周都堵(最空 ${Math.round(tightest)} 格)` : "四周情况不明";
+  }
+  const dirs = walkable.slice(0, 3).map((sector) => sector.dir);
+  const reach = Math.round(walkable[0].clearDist);
+  return `可走方向 ${dirs.join("/")} ${reach} 格`;
+}
+
+function landmarkText(landmarks) {
+  if (landmarks.length === 0) return "";
+  const first = landmarks[0];
+  if (first.distance === null) return `最近地标 ${first.name}`;
+  return `最近地标 ${first.name} ${Math.round(first.distance)}m`;
+}
+
+function gearText(gear) {
+  const parts = [];
+  parts.push(gear.meleeAverage > 0 ? `近战均伤 ${gear.meleeAverage}` : "无可用武器");
+  parts.push(`食 ${gear.foodCount}`);
+  parts.push(`水 ${gear.drinkCount}`);
+  return parts.join(" ");
+}
+
 export function project(raw) {
   const root = raw || {};
   const state = root.state || {};
@@ -120,6 +345,7 @@ export function project(raw) {
   const threats = readThreats(state, control);
   const helicopter = state.helicopter || {};
   const nearestBox = boxes.reduce((best, box) => Math.min(best, Number(box.distance) || Infinity), Infinity);
+  const items = lib.asList((root.inventory || {}).items);
 
   const vitals = {
     health: lib.roundNumber(state.bodyHealth),
@@ -180,7 +406,11 @@ export function project(raw) {
       armed: control.armed === true,
       intent: control.intent ? `${control.intent.kind}:${control.intent.stance}` : null,
       lastRelease: control.lastRelease ? control.lastRelease.reason : null
-    }
+    },
+    // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
+    landmarks: readLandmarks(root),
+    sectors: readSectors(root),
+    gear: readGear(items, state.equippedWeapon || null)
   };
 
   const weapon = signals.weapon;
@@ -190,6 +420,10 @@ export function project(raw) {
   const blood = unbandaged.length === 0 ? "" : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})`;
   const tags = needTags(vitals, needs);
   const needsText = tags === "" ? "" : ` ${tags}`;
-  const summaryText = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText} ${weaponText} ${closest} ${place}`;
+  const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
+    .filter((piece) => piece !== "")
+    .join(" ");
+  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText} ${weaponText} ${closest} ${place}`;
+  const summaryText = extras === "" ? base : `${base} ${extras}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }
