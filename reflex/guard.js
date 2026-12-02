@@ -9,6 +9,7 @@
  *  4) 流血 + 安全 + 一件敷料都没有 → 主动去找（run_skill find_dressing），不许站着流血。
  *  5) 正在找敷料而僵尸进了 8 米 → 立刻放弃找，先跑。逃跑永远排第一。
  *  6) 血量见底时，「离僵尸远点」高于一切，包括包扎和找敷料。
+ *     —— 但这一条有个前提，见第 10 代：**撤离得真的能走成**。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
  *  9) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
@@ -26,25 +27,36 @@
  *         而真正被堵死的 blocked_by_zombies 反而不匹配、判不成失败。
  *         → 判据统一交给 lib.flee.navFailure：认 fail/block/unreach/stuck/timeout/interrupt，
  *           见到 arriv/reach/ok/done 一律当成功。
+ * 第 8 代：Jared Huey 双伤流血，背包里一件能包扎的都没有，而 guard 只在 supply.dressing
+ *         为 true 时才下令，于是整段时间一声不响，人一直流血到差点死。
+ *         → 新增第 4 条：流血 + 8 米内没有真实威胁 + 零敷料 → run_skill find_dressing。
  *
- * ── 第 8 代（本次改的）──────────────────────────────────────────
- * 现场：Jared Huey 左手 + 右前臂两处流血，血从 100% 掉到 84%、再掉到 44%，
- *       背包里只有一张身份证和钥匙圈 —— 一件能包扎的东西都没有。
- *       这一版的 guard 只在 supply.dressing 为 true 时才下令，于是它整段时间**一声不响**，
- *       人一直流血到差点死，只能靠前台手工调技能。
- * 根因：把「没有敷料」当成「不用做事」，而它真正的含义是「该去找敷料」。
- * → 新增第 4 条：流血 + 8 米内没有真实威胁 + 零敷料 → 下发 run_skill find_dressing。
- * → 逃跑优先不动摇：一进 8 米立刻放弃找敷料（interrupt 撤离），找敷料的记忆同时作废；
- *   2.5 米贴脸、血量 ≤ 40 的两条撤离规则仍然排在它前面，顺序一个都没换。
- * → 自己下过的搜寻在 20 秒之内绝不重复下发：4Hz 反复重启同一个技能，
- *   和当年「每帧下一个不同的逃跑令」是同一类错误，只会让技能一步都走不完。
- *   身体被别人占着时，只有流血超过 15 秒才硬抢。
- * → 敷料到手、或伤口包上不再流血，立刻清掉这些记忆，免得下次误判。
+ * ── 第 10 代（本次改的）：撤离死锁 ────────────────────────────────
+ * 现场：Jared Huey 左手 + 右前臂两处未包扎流血、零敷料，血量 40% → 26% → 23.6%，
+ *       疼痛 67，二十多分钟**一步没挪**；navGuard.interrupts 累计 130+，
+ *       lastRelease 一直是 preempted。
+ * 根因不是方向算法，是**这一条把自己锁死了**：
+ *   「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在这一带永远成立（街区常驻 50+ 僵尸，
+ *   12 米判据等于恒真）。于是每帧都下一个新的撤离令，每下一个就顶掉身体上
+ *   正在跑的一切——包括 find_dressing 的第 1 步。撤离令顶掉撤离令，
+ *   位移永远走不出第一步，伤口永远没人处理。**这不是逃跑，是原地打转。**
+ * → 一、撤离前先问一句「撤离还走得成吗」：lib.flee.escapeStalled 读
+ *      navGuard.interrupts 的窗口增量 / 累计值，以及 lastRelease 是不是
+ *      nav_* / preempted / blocked 这类顶掉与驳回。走不成就**放弃撤离分支**。
+ *   二、放弃撤离时改做真正能救命的事：有敷料就 bandage，有可撕布料就 make_bandage，
+ *      什么都没有就 find_dressing。伤口是当下唯一在杀人的东西。
+ *   三、这个决定带 STICKY_TREAT_MS（18 秒，硬下限 15 秒）的粘性窗口：
+ *      窗口内 guard 绝不再下发撤离令，绝不把自己的处理令顶掉。
+ *      只有「僵尸真的 meleeReachable（引擎的贴身判据，不是直线距离）
+ *      且血量 ≤ 15」才重新抢回身体逃跑——那才是真的要被咬死了。
+ *   四、窗口内重新下发处理令必须先确认身体是空的（没有意图、手上没活），
+ *      且距上次下发至少 TREAT_RETRY_MS：4Hz 重启同一个技能，
+ *      和当年「每帧下一个不同的逃跑令」是同一类错误，只会让技能一步都走不完。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
 const TREAT_RANGE = 8;
-/** 血量低于这个值、附近还有僵尸时，不包扎，先跑。 */
+/** 血量低于这个值、附近还有僵尸时，不包扎，先跑——前提是撤离真的走得成。 */
 const CRITICAL_HEALTH = 40;
 /** 血量低于这个值、附近还有僵尸时，连吃喝都不做。 */
 const PANIC_HEALTH = 25;
@@ -56,11 +68,24 @@ const SEARCH_GRACE_MS = 20000;
 /** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来。 */
 const SEARCH_ESCALATE_MS = 15000;
 
+/** 粘性处理窗口：一旦判定撤离走不通，这么久之内不许任何撤离令把处理令顶掉。 */
+const STICKY_TREAT_MS = 18000;
+/** 窗口内重新下发处理令的最小间隔（身体必须是空的，否则不动）。 */
+const TREAT_RETRY_MS = 4000;
+/** 只有血量掉到这个值以下、并且僵尸真的够得到，才允许抢回身体逃跑。 */
+const ESCAPE_OVERRIDE_HEALTH = 15;
+
 /**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
  * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
  */
-const fallbackMemory = { dressingBleedSince: null, dressingSearchAt: null };
+const fallbackMemory = {
+  dressingBleedSince: null,
+  dressingSearchAt: null,
+  treatHoldUntil: null,
+  treatHoldCount: 0,
+  treatRetryAt: null
+};
 
 function recall(mem, key) {
   if (mem && typeof mem === "object") {
@@ -118,6 +143,43 @@ function nearestHostile(view, raw) {
   const shared = lib.flee;
   if (shared && typeof shared.nearestOf === "function") return shared.nearestOf(raw);
   return typeof threats.nearest === "number" ? threats.nearest : Infinity;
+}
+
+/**
+ * 僵尸是不是真的伸手就够得到。只认引擎的 meleeReachable：
+ * 墙那边、街对面、隔窗的直线距离一律不算——这条判据会用来抢回身体，
+ * 用直线距离就是在没有僵尸的地方把人从绷带上拽起来。
+ */
+function meleeNow(raw) {
+  const shared = lib.flee;
+  if (shared && typeof shared.meleeContact === "function") return shared.meleeContact(raw);
+  const state = (raw || {}).state || {};
+  const zombies = Array.isArray(state.nearestZombies) ? state.nearestZombies : [];
+  for (const zombie of zombies) {
+    if (zombie && zombie.meleeReachable === true) return true;
+  }
+  return false;
+}
+
+/**
+ * 撤离到底还走不走得成。优先 lib.flee.escapeStalled；
+ * 取不到时用同口径的本地副本（窗口增量 + 累计值 + 顶掉类 lastRelease）。
+ */
+function stalledNow(raw) {
+  const shared = lib.flee;
+  if (shared && typeof shared.escapeStalled === "function") {
+    const value = shared.escapeStalled(raw);
+    if (value && typeof value === "object") return value;
+  }
+  const control = (raw || {}).control || {};
+  const meter = control.navGuard || {};
+  const total = Number(meter.interrupts);
+  const release = control.lastRelease || {};
+  const reason = String(release.reason || "").toLowerCase();
+  const hot = reason !== "" && !/arriv|reach|ok|done|complet/.test(reason)
+    && /nav|block|fail|stuck|unreach|timeout|interrupt|preempt|reject/.test(reason);
+  const chronic = Number.isFinite(total) && total >= 60;
+  return { stalled: chronic || hot, gain: 0, worst: 0, chronic: chronic, hot: hot, interrupts: Number.isFinite(total) ? total : null };
 }
 
 function pinnedNow(view, raw) {
@@ -220,6 +282,13 @@ function dressingAvailable(view, raw) {
   return supplyOf(raw).dressing;
 }
 
+/** 有几件能撕成布条的衣物（find_dressing / make_bandage 的次优路径）。 */
+function clothAvailable(view) {
+  const supply = view && view.signals && view.signals.supply;
+  if (supply && typeof supply.cloth === "number") return supply.cloth > 0;
+  return false;
+}
+
 /** 已经包上、但快要失效的绷带。 */
 function fadingBandage(raw) {
   const state = (raw || {}).state || {};
@@ -242,6 +311,57 @@ function searchDressingAction() {
       params: { maxDist: 5, maxSweep: 6, preferCloth: true }
     }
   };
+}
+
+/** 撕衣服做布条：find_dressing 拿不到敷料时的第二条路。 */
+function makeBandageAction() {
+  return {
+    name: "run_skill",
+    params: {
+      skill: "make_bandage",
+      params: { maxDist: 6, maxTakes: 3, tries: 4 }
+    }
+  };
+}
+
+/**
+ * 粘性窗口里该做什么：伤口是当下唯一在杀人的东西。
+ *   有敷料 → 直接包；有可撕布料 → 撕了再包；什么都没有 → 去找。
+ * attempts 用来在「找敷料」和「撕衣服」之间轮换，别在一条死路上反复撞。
+ */
+function treatAction(view, raw, attempts) {
+  if (dressingAvailable(view, raw)) {
+    return { name: "bandage", params: { emergency: true } };
+  }
+  if (clothAvailable(view)) return makeBandageAction();
+  const round = Number.isFinite(Number(attempts)) ? Number(attempts) : 0;
+  if (round > 0 && round % 3 === 2) return makeBandageAction();
+  return searchDressingAction();
+}
+
+/** 粘性处理窗口还有效吗。 */
+function treatHoldActive(mem, clock) {
+  const until = recall(mem, "treatHoldUntil");
+  if (until === null) return false;
+  if (!(clock > 0)) return true;
+  return clock < until;
+}
+
+/** 开一个粘性窗口：从这一刻起 STICKY_TREAT_MS 之内不撤离。 */
+function grantTreatHold(mem, clock) {
+  const until = clock > 0 ? clock + STICKY_TREAT_MS : null;
+  remember(mem, "treatHoldUntil", until);
+  const count = recall(mem, "treatHoldCount");
+  remember(mem, "treatHoldCount", (Number.isFinite(count) ? count : 0) + 1);
+  // 新一轮窗口：允许立刻下发一次处理令。
+  remember(mem, "treatRetryAt", null);
+  return until;
+}
+
+function clearTreatHold(mem) {
+  remember(mem, "treatHoldUntil", null);
+  remember(mem, "treatHoldCount", 0);
+  remember(mem, "treatRetryAt", null);
 }
 
 /**
@@ -267,6 +387,59 @@ export function step(view, raw, mem) {
   const rejected = recentlyRejected(raw);
   const rawTick = Number((raw || {}).tick);
   const clock = Number.isFinite(rawTick) ? rawTick : 0;
+  const melee = meleeNow(raw);
+  const busy = busyDoing(raw);
+  const intent = hasIntent(raw);
+  const bodyFree = !intent && !busy;
+
+  // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
+  //    这是粘性窗口的唯一例外——此时处理伤口已经没有意义了。
+  if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
+    clearTreatHold(mem);
+    return {
+      interrupt: true,
+      reason: "critical_melee_escape",
+      action: rejected ? peelAction() : fleeAction(raw)
+    };
+  }
+
+  // 撤离还走不走得成？走不成的撤离令不是逃跑，是原地打转。
+  const stalled = stalledNow(raw);
+  const lowHealth = Number.isFinite(health) && health <= CRITICAL_HEALTH;
+
+  // 撤离死锁：血量见底 + 伤口敞着流血 + 撤离连续失败 → 放弃撤离，先处理伤口。
+  if (!treatHoldActive(mem, clock) && lowHealth && bleeding.length > 0 && stalled.stalled) {
+    grantTreatHold(mem, clock);
+  }
+
+  // ── 粘性处理窗口 ──────────────────────────────────────────
+  // 窗口内 guard 绝不下发撤离令，也绝不把自己的处理令顶掉。
+  if (treatHoldActive(mem, clock)) {
+    if (bleeding.length === 0) {
+      // 伤口已经处理干净（或不再流血）：窗口使命完成，回到正常秩序。
+      clearTreatHold(mem);
+    } else {
+      // 手上的活还没干完就绝不下新令——包扎、撕衣服都在这条线上被顶掉过。
+      if (!bodyFree) {
+        return { interrupt: false, action: null, reason: "treat_hold_waiting" };
+      }
+      const retryAt = recall(mem, "treatRetryAt");
+      if (retryAt !== null && clock > 0 && clock - retryAt < TREAT_RETRY_MS) {
+        return { interrupt: false, action: null, reason: "treat_hold_cooldown" };
+      }
+      const count = recall(mem, "treatHoldCount");
+      const attempts = recall(mem, "dressingAttempts");
+      const action = treatAction(view, raw, Number.isFinite(attempts) ? attempts : 0);
+      remember(mem, "dressingAttempts", (Number.isFinite(attempts) ? attempts : 0) + 1);
+      remember(mem, "dressingSearchAt", clock);
+      remember(mem, "treatRetryAt", clock);
+      return {
+        interrupt: true,
+        reason: dressingAvailable(view, raw) ? "hold_bandage_wound" : "hold_find_dressing",
+        action: action
+      };
+    }
+  }
 
   // 1) 贴身就是最高优先级。同一份意图重复下发＝续租；
   //    但如果刚刚真的被驳回过（到达不算），就换脱身姿态，别拿同一个动作撞三次。
@@ -278,8 +451,9 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 2) 血见底时，跑比什么都重要。
-  if (Number.isFinite(health) && health <= CRITICAL_HEALTH && nearest < 12) {
+  // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。
+  //    走不成的撤离已经在上面的粘性窗口里被放弃了，这里只剩「还走得成」的情况。
+  if (lowHealth && nearest < 12) {
     return {
       interrupt: true,
       reason: "low_health_escape",
@@ -289,7 +463,6 @@ export function step(view, raw, mem) {
 
   const supply = supplyOf(raw);
   const dressed = dressingAvailable(view, raw);
-  const busy = busyDoing(raw);
 
   const searchAt = recall(mem, "dressingSearchAt");
   const searching = searchAt !== null && clock > 0 && clock - searchAt < SEARCH_GRACE_MS;
@@ -311,7 +484,6 @@ export function step(view, raw, mem) {
   if (bleeding.length > 0 && !dressed) {
     const waited = dressingBleedFor(mem, clock);
     const cooled = !searching;
-    const bodyFree = !hasIntent(raw);
     if (!busy && cooled && (bodyFree || waited >= SEARCH_ESCALATE_MS)) {
       remember(mem, "dressingSearchAt", clock);
       return {
@@ -323,6 +495,7 @@ export function step(view, raw, mem) {
   } else {
     // 敷料到手、或伤口已经包上不再流血：把这两条记忆清干净。
     remember(mem, "dressingBleedSince", null);
+    remember(mem, "dressingAttempts", null);
   }
 
   // 5) 流血 + 真的安全 + 身上有敷料 → 包扎。没有敷料就别下空令。
@@ -347,8 +520,7 @@ export function step(view, raw, mem) {
   // 7) 饥渴兜底。
   const hunger = Number(vitals.hunger);
   const thirst = Number(vitals.thirst);
-  const quiet = !hasIntent(raw) && !busy && nearest > 6
-    && !(Number.isFinite(health) && health <= PANIC_HEALTH);
+  const quiet = bodyFree && nearest > 6 && !(Number.isFinite(health) && health <= PANIC_HEALTH);
   if (!quiet) return { interrupt: false, action: null };
 
   const parched = Number.isFinite(thirst) && thirst >= 0.6 && supply.drink;
@@ -370,3 +542,15 @@ export function step(view, raw, mem) {
 
   return { interrupt: false, action: null };
 }
+
+export const CONSTANTS = {
+  TREAT_RANGE: TREAT_RANGE,
+  CRITICAL_HEALTH: CRITICAL_HEALTH,
+  PANIC_HEALTH: PANIC_HEALTH,
+  REJECT_WINDOW_MS: REJECT_WINDOW_MS,
+  SEARCH_GRACE_MS: SEARCH_GRACE_MS,
+  SEARCH_ESCALATE_MS: SEARCH_ESCALATE_MS,
+  STICKY_TREAT_MS: STICKY_TREAT_MS,
+  TREAT_RETRY_MS: TREAT_RETRY_MS,
+  ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH
+};
