@@ -80,7 +80,7 @@
  *   standingNearby 同样只认 typeof number，取不到就回退 0（那里 0 的语义是「近处没人」，
  *   与距离判据相反，所以它的缺省值本来就是 0，保持不动）。
  *
- * ── 第 19 代（本次改的一笔）：斧头挥到一半就被自己人拉走 ──────────
+ * ── 第 19 代：斧头挥到一半就被自己人拉走 ──────────────────────────
  * 第 7 代铁证：单手斧 10/10 在手上整整 60 分钟，zombieKills = 0，一次都没挥出去。
  * 现场签名：僵尸距离在 0.54m 到 6.85m 之间反复摆动 15 分钟却始终不死 ——
  * 「挥到一半被拉走」。引擎自己已经发起了 zombie_at_arm / critical_melee_escape，
@@ -95,6 +95,32 @@
  *   二、唯一例外：血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住 —— 那时逃跑仍然优先。
  *   三、带 12 秒卡死保护（同一条挥砍记录挂过 12 秒还没变就不再为它静音）。
  *   四、只屏蔽「动作」，不屏蔽「有僵尸靠近」这类描述性状态，否则整段交战都会被静音。
+ *
+ * ── 第 20 代：缺数据被当成「血 0」，于是永远不接战、闸门却永远误放行 ──
+ * 这是第 16 代那条 Number(null) === 0 的同一个病，只是换了入口：血量。
+ * 病因：healthOf() 写的是 `return Number(vitals.health) || 0`。
+ *   · signals.vitals.health 缺失 / 为 null 时 Number(...) 是 NaN，`|| 0` 给出 0；
+ *   · 还有更隐蔽的一层：perception 用 lib.roundNumber(state.bodyHealth) 生成这个字段，
+ *     而 roundNumber(null / undefined) === 0 —— 「原始字段压根没有」在 signals 里
+ *     长得和一个漂亮的「血 0」一模一样。
+ * 后果一：接战判据 health > FIGHT_HEALTH(70) 对 0 恒不成立 —— 手里真有真武器也绝不接战。
+ * 后果二：两道友情闸门（landingGate / meleeGate）把 0 读成「已经濒死」，
+ *   于是 ESCAPE_HEALTH(20) / MELEE_ESCAPE_HEALTH(15) 的例外在「血量未知」时被当成满足，
+ *   该让路的那一帧不让路 —— 一次搬运、一刀，就这么被自己人顶掉。
+ * → 一、realNumber（第 16 代那条 typeof === "number" && isFinite 判据）是本文件
+ *      唯一的数感判据：healthOf 与 bodyHealthOf 都只用它，不再出现第二套 Number(...)。
+ *   二、healthOf 取值顺序：signals.vitals.health → signals.vitals.bodyHealth
+ *      → raw.state.bodyHealth / raw.state.health（走同一个 bodyHealthOf）。
+ *      投影层给出的 0 必须由 raw 背书：raw 里一个血量字段都没有，这个 0 就是缺数据的
+ *      伪装，继续往下回退，最终返回 null。
+ *   三、null 的语义是「不知道」，不是「0 血」：
+ *      · 接战一律要求 health !== null（未知时保守不接战，绝不上前拼命）；
+ *      · 两道闸门的濒死例外都要求 health !== null 才可能成立
+ *        （未知时照旧让路，绝不放行打断）。
+ *   四、bodyHealthOf 原来对两个 raw 字段用的是 Number()：state.bodyHealth 为 null 时
+ *      Number(null) === 0，又把「缺数据」变回「血 0」，闸门那条路等于没修。本代一并
+ *      改成 realNumber，取不到返回 null。
+ *   五、没有新增每帧遍历，没有改任何常量数值，其它分支语义原样不动。
  */
 
 const WEAPON = { minDamage: 0.9, minRange: 0.95, minConditionRatio: 0.2 };
@@ -185,10 +211,10 @@ function threatsOf(view) {
 }
 
 /**
- * 只认「真的是个数字」的字段。
- * 第 16 代的血债：Number(null) === 0，把「一只威胁都没有」读成「僵尸贴脸」，
- * 于是每帧下发逃跑令，人被一条不存在的威胁推着走（intent seq 4025 → 4138）。
- * null / undefined / 空串 / 布尔 一律不算数。
+ * 只认「真的是个数字」的字段 —— **本文件唯一的数感判据**（第 16 代立的规矩）。
+ * Number(null) === 0，把「一只威胁都没有」读成「僵尸贴脸」，也把「血量未知」读成「血 0」。
+ * null / undefined / 空串 / 布尔 / NaN / Infinity 一律不算数，返回 null（=「没有这个数」）。
+ * 血量与距离都走这一条，不许再出现第二套 Number(...) || 0 的写法。
  */
 function realNumber(value) {
   if (typeof value === "number" && isFinite(value)) return value;
@@ -231,9 +257,46 @@ function standingNearby(view) {
   return realNumber(threats.standingNearby) || 0;
 }
 
-function healthOf(view) {
+/**
+ * raw 上的原始血量：state.bodyHealth → state.health，两级都只认 realNumber。
+ * 取不到返回 null（「不知道」），**绝不返回 0** ——
+ * 0 在这个文件里是「已经死了」，缺数据不是死了。
+ *
+ * 第 20 代之前这里对两个字段用 Number()：state.bodyHealth 为 null 时
+ * Number(null) === 0，闸门那条路等于把「血 0」的误判又原样请了回来。
+ */
+function bodyHealthOf(raw) {
+  const state = (raw || {}).state || {};
+  const body = realNumber(state.bodyHealth);
+  if (body !== null) return body;
+  return realNumber(state.health);
+}
+
+/**
+ * 这一帧的血量。取不到就是 null（「不知道」），绝不当成 0。
+ *
+ * 顺序（第 20 代）：
+ *   1) signals.vitals.health       —— 感知层的投影值；
+ *   2) signals.vitals.bodyHealth   —— 投影层若另给了一份原始字段；
+ *   3) raw.state.bodyHealth → raw.state.health（同一个 bodyHealthOf）。
+ * 全都取不到 → null。
+ *
+ * 为什么投影层的 0 还要核一遍 raw：perception 的 vitals.health 是
+ * lib.roundNumber(state.bodyHealth) 算出来的，而 roundNumber(null) === 0。
+ * 原始字段缺失时，投影层给出的正是一个完美的「血 0」—— 这正是第 20 代要还的债。
+ * 所以 0 必须有 raw 里的一个真 0 字段背书才采信；没有的话继续往下回退，最终给 null。
+ */
+function healthOf(view, raw) {
   const vitals = (view && view.signals && view.signals.vitals) || {};
-  return Number(vitals.health) || 0;
+
+  const projected = realNumber(vitals.health);
+  if (projected !== null && projected !== 0) return projected;
+
+  const projectedBody = realNumber(vitals.bodyHealth);
+  if (projectedBody !== null && projectedBody !== 0) return projectedBody;
+
+  // raw 里的原始字段：真有 0 就采信 0（那是真的死了/濒死），没有就是 null。
+  return bodyHealthOf(raw);
 }
 
 /** 手上这把东西能不能真的打：伤害或射程得像样，耐久还剩两成。 */
@@ -519,18 +582,13 @@ function realNearestHostile(raw) {
   return best;
 }
 
-function bodyHealthOf(raw) {
-  const state = (raw || {}).state || {};
-  const body = Number(state.bodyHealth);
-  if (Number.isFinite(body)) return body;
-  const health = Number(state.health);
-  return Number.isFinite(health) ? health : null;
-}
-
 /**
  * 这一帧要不要为「正在落地的那件东西」闭嘴。
  * 返回 true 就是「本帧绝不下发任何动作」，唯一例外写在下面：
  * 真实威胁 ≤ 2.5 格且 bodyHealth ≤ 20 时，逃命优先于一次搬运。
+ *
+ * 第 20 代：health 取不到就是 null（「不知道」），这时例外**视为不满足**，
+ * 照旧让路 —— 绝不能因为「不知道血量」就当成「已经濒死」而放行打断。
  */
 function landingGate(raw) {
   if (!landingBusy(raw)) return false;
@@ -644,6 +702,9 @@ function surroundedCount(raw) {
  * 这一帧要不要为「正在挥的那一刀」闭嘴。
  * 返回 true 就是「本帧绝不发 nav_* / combat_stance」。唯一例外：
  * 血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住 —— 那时这一刀已经救不了命，逃跑仍然优先。
+ *
+ * 第 20 代：health 为 null（「不知道」）时例外**视为不满足**，
+ * 照旧让这一刀落地 —— 缺数据不是濒死，不能拿它当打断的理由。
  */
 function meleeGate(raw) {
   if (!meleeBusy(raw)) return false;
@@ -669,12 +730,14 @@ export function step(view, raw, mem) {
 
   const nearest = nearestHostile(view, raw);
   const standing = standingNearby(view);
-  const health = healthOf(view);
+  // 第 20 代：血量取不到就是 null（「不知道」），不再是「血 0」。
+  const health = healthOf(view, raw);
   const armed = usableWeapon(view);
 
   if (nearest > 9) return { action: null, reason: "no_contact" };
 
-  if (armed && health > FIGHT_HEALTH && nearest <= 2.5 && standing <= 2) {
+  // 血量未知（null）时一律不接战：没有数据就不上前拼命。
+  if (armed && health !== null && health > FIGHT_HEALTH && nearest <= 2.5 && standing <= 2) {
     return {
       action: { name: "combat_stance", params: { stance: "clear_pocket" } },
       reason: "clear_pocket"

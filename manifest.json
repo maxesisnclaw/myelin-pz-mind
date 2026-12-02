@@ -17,9 +17,9 @@
       "summary": "guard 的 supplyOf 里留着第二套供给判据（fluid.amount > 0 就算「有水」），完全不看 poisonous/tainted，背包里一瓶漂白剂就被算成有水并派 eat_drink；food 那一侧也没查 dangerousUncooked。改成统一复用 lib/value 的 isEdibl…"
     },
     "reflex/tactics.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "tactics 的 4 格逃跑线同样每 250ms 下发撤离令，会和 guard 一起把引擎自发的 zombie_at_arm / critical_melee_escape 顶成 cancelled（第 7 代斧头在手 60 分钟击杀 0 的签名）。新增独立近战闸门 meleeGate，排在落地保护之前：curre…"
+      "summary": "healthOf 里 Number(vitals.health) || 0 把缺失/null 的血压成 0：接战判据 health > 70 恒不成立（有真武器也绝不接战），而 landingGate / meleeGate 的濒死例外（<=20 / <=15）却因此恒成立，把该让路的帧误放行。改为 realNumb…"
     },
     "reflex/motion.js": {
       "version": 11,
