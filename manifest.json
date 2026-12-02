@@ -77,9 +77,9 @@
       "summary": "左脚抓伤已感染、疼痛近 5，而 treat_wounds 只能报「没有可用绷带」；需要一条专门的补给链路：先在包里找敷料，再去附近容器（含可撕衣物）找，拿到后包扎并回读确认，找不到就兜一圈再回来，避免把感染伤口晾着。"
     },
     "skills/make_bandage.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "现场救命链路：左脚抓伤感染、脚部健康从 91 掉到 58，而包里没有任何绷带，bandage 明确报缺敷料、抹布无效。实证出可复用的三步：拿可撕衣物（rippable）→ 用菜单「撕开衣服」(ISInventoryPaneContextMenu.OnNewCraft) 撕成碎布条(canBandage) → 再调 b…"
+      "summary": "旧版有三条致命逻辑：私有 isRippable 要求 clothing+rippable，把长袜和抹布判成不能撕；nearestZombie < 4 就 break，让僵尸常驻 2 米的现场每次都空转放弃；容器半径只认 5 格，23 格外的洗衣房永远找不到。同时 transfer_item 异步落地却没有回读，会谎报…"
     },
     "skills/swap_bandage.js": {
       "version": 2,
