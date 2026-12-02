@@ -86,6 +86,52 @@ function textOf(value) {
 }
 
 /**
+ * 血量：只认真正的数字，取不到就是 null（=「不知道」），绝不返回 0（第 36 代）。
+ *
+ * ── 这一条修的账：假 0 血的**源头** ────────────────────────────────
+ * 旧写法是 `health: lib.roundNumber(state.bodyHealth)`，而 lib/geo.roundNumber 的
+ * 第一句就是 `if (!Number.isFinite(number)) return 0;` —— 它对**任何**非数字
+ * （null / undefined / 字段整个缺失 / 字符串）都兜底返回 0。
+ * 于是感知层把「不知道」美化成了一个漂亮的「生命 0%」：
+ * 摘要写出「某甲 生命 0%」，而 signals.vitals.health 就是那个 0；
+ * 更致命的是 Number.isFinite(0) 为**真**，下游所有 isFinite 保护都拦不住它 ——
+ * 一个「缺数据」被读成了「已经死了」。
+ *
+ * 这是「缺数据当成 0 血」这条病的**第三个入口**，三个入口是同一个病：
+ *   ① reflex/tactics 第 20 代：healthOf 里 `Number(vitals.health) || 0`；
+ *   ② reflex/guard 的 healthStrict：投影层的 0 必须由 raw 背书才采信；
+ *   ③ **本文件这一处**：roundNumber 的兜底 0 造出来的投影值 —— 也就是上面两处
+ *      不得不回头核 raw 的原因。源头不修，下游那两个 0 就只能一直打补丁。
+ *
+ * 取值顺序（逐级回退）：raw.state.bodyHealth → raw.state.health → null。
+ * 数字在时行为与旧版完全一致（仍是 lib.roundNumber 保留一位小数），
+ * 缺字段时才第一次出现 null。
+ *
+ * 这不会放宽任何安全线：变得保守的只有「未知就不当濒死」这一侧 ——
+ * guard 的 meleeGate / lowHealth / quiet 三处判据都已经是
+ * `health !== null && ...`，与 tactics 第 20 代同口径，本文件给 null 它们照旧让路；
+ * 反过来「有数字」时一个数值都没变，濒死的逃生例外一格都没收窄。
+ * 代价只是几次字段读取，没有新增每帧遍历。
+ */
+function strictHealthOf(state) {
+  const body = state.bodyHealth;
+  if (isNum(body)) return lib.roundNumber(body, 1);
+  const total = state.health;
+  if (isNum(total)) return lib.roundNumber(total, 1);
+  return null;
+}
+
+/**
+ * 摘要里的生命段。数字在时照旧写「生命 100%」；
+ * 一个数字都取不到时写「生命 未知」—— 绝不写「生命 0%」，
+ * 因为「读不到」和「已经死了」是两件事（第 36 代）。
+ */
+function healthText(health) {
+  if (!isNum(health)) return "生命 未知";
+  return `生命 ${health}%`;
+}
+
+/**
  * 真实威胁判据。优先用 lib.threats（唯一的家），取不到时用同规则的本地副本，
  * 避免加载顺序把整个感知层拖垮。
  */
@@ -812,7 +858,11 @@ export function project(raw) {
   const openings = readOpenings(openingsList, boxes);
 
   const vitals = {
-    health: lib.roundNumber(state.bodyHealth),
+    // 第 36 代：只认真正的数字。旧写法 lib.roundNumber(state.bodyHealth) 在字段缺失时
+    // 会兜底返回 0（roundNumber 的第一句就是 !Number.isFinite → 0），
+    // 于是一个「不知道」被美化成了「已经死了」，穿透下游所有 isFinite 保护。
+    // 现在取不到就是 null，摘要写「生命 未知」。
+    health: strictHealthOf(state),
     endurance: lib.roundNumber(state.endurance, 2),
     fatigue: lib.roundNumber(state.fatigue, 2),
     hunger: lib.roundNumber(state.hunger, 2),
@@ -836,6 +886,7 @@ export function project(raw) {
       buildingId: state.buildingId === undefined ? null : state.buildingId
     },
     // vitals 只留数字和布尔：渲染层不会把对象拼成 [object Object]。
+    // health 是唯一允许为 null 的一项：null 的语义是「不知道」，不是「0 血」（第 36 代）。
     vitals: {
       health: vitals.health,
       endurance: vitals.endurance,
@@ -903,7 +954,9 @@ export function project(raw) {
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
-  const base = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${infected}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
+  // 第 36 代：生命段走 healthText —— 数字在时照旧「生命 100%」，
+  // 一个数字都取不到时写「生命 未知」，绝不再写那个伪造的「生命 0%」。
+  const base = `${signals.identity.name} ${healthText(signals.vitals.health)}${blood}${infected}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
   const world = extras === "" ? base : `${base} ${extras}`;
   // 桥没接管时，这句话必须落在最末尾：否则观众读到的是一份「正常」的身体，
   // 而每条 syscall 都在回 intent_lost。

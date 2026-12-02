@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 15,
+      "version": 16,
       "revertCount": 0,
-      "summary": "现场 doors 快照 3 扇门全部 locked:true、背包没有钥匙，而摘要只写「门 3 个(最近 4m)」，观众和反射都看不出这三扇一扇都过不去，也看不出 sectors 那句「南面 door_openable」是假的。在原有那一次 doors 循环里多累加 lockedDoors（locked === tr…"
+      "summary": "perception 的 vitals.health 用 lib.roundNumber(state.bodyHealth) 生成，而 roundNumber 对任何非数字兜底返回 0：原始数据缺 bodyHealth 时，感知层就把「不知道」美化成一个漂亮的「生命 0%」，signals.vitals.health…"
     },
     "reflex/guard.js": {
       "version": 34,
