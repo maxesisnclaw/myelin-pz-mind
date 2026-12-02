@@ -6,10 +6,12 @@
  *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
  *  3) 流血且真的安全（8 格外）+ 身上有敷料 → 包扎。没有敷料就别白下令。
- *  4) 血量见底时，「离僵尸远点」高于一切，包括包扎。
- *  5) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
- *  6) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
- *  7) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
+ *  4) 流血 + 安全 + 一件敷料都没有 → 主动去找（run_skill find_dressing），不许站着流血。
+ *  5) 正在找敷料而僵尸进了 8 米 → 立刻放弃找，先跑。逃跑永远排第一。
+ *  6) 血量见底时，「离僵尸远点」高于一切，包括包扎和找敷料。
+ *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
+ *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
+ *  9) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -17,16 +19,30 @@
  * 第 4 代：同上但更致命的一层被看清了——桥的导航护栏在 2.8 格内有站立僵尸时
  *         直接 nav_failed blocked_by_zombies，navGuard.interrupts 累计 108 次，
  *         18.56 格一步没走，人从 0.49m 被咬到 0。
- *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false（见 lib/flee）。
+ *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false（见 lib.flee）。
  *         → 连这个也被驳回时，说明身体被僵尸卡住了，此时该换「脱身」姿态。
  * 第 6 代：这个「被驳回」的判据把 **nav_arrived 也算成了失败**（reason 里含 "nav"）。
  *         于是刚跑到安全处就被判跑不动、切脱身姿态站桩；
  *         而真正被堵死的 blocked_by_zombies 反而不匹配、判不成失败。
  *         → 判据统一交给 lib.flee.navFailure：认 fail/block/unreach/stuck/timeout/interrupt，
  *           见到 arriv/reach/ok/done 一律当成功。
+ *
+ * ── 第 8 代（本次改的）──────────────────────────────────────────
+ * 现场：Jared Huey 左手 + 右前臂两处流血，血从 100% 掉到 84%、再掉到 44%，
+ *       背包里只有一张身份证和钥匙圈 —— 一件能包扎的东西都没有。
+ *       这一版的 guard 只在 supply.dressing 为 true 时才下令，于是它整段时间**一声不响**，
+ *       人一直流血到差点死，只能靠前台手工调技能。
+ * 根因：把「没有敷料」当成「不用做事」，而它真正的含义是「该去找敷料」。
+ * → 新增第 4 条：流血 + 8 米内没有真实威胁 + 零敷料 → 下发 run_skill find_dressing。
+ * → 逃跑优先不动摇：一进 8 米立刻放弃找敷料（interrupt 撤离），找敷料的记忆同时作废；
+ *   2.5 米贴脸、血量 ≤ 40 的两条撤离规则仍然排在它前面，顺序一个都没换。
+ * → 自己下过的搜寻在 20 秒之内绝不重复下发：4Hz 反复重启同一个技能，
+ *   和当年「每帧下一个不同的逃跑令」是同一类错误，只会让技能一步都走不完。
+ *   身体被别人占着时，只有流血超过 15 秒才硬抢。
+ * → 敷料到手、或伤口包上不再流血，立刻清掉这些记忆，免得下次误判。
  */
 
-/** 一只有多远才算可以停下来包扎。 */
+/** 一只有多远才算可以停下来包扎 / 找敷料。 */
 const TREAT_RANGE = 8;
 /** 血量低于这个值、附近还有僵尸时，不包扎，先跑。 */
 const CRITICAL_HEALTH = 40;
@@ -34,6 +50,33 @@ const CRITICAL_HEALTH = 40;
 const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
+
+/** 上一次「去找敷料」之后，这么长时间之内不重复下发，也不去碰身体。 */
+const SEARCH_GRACE_MS = 20000;
+/** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来。 */
+const SEARCH_ESCALATE_MS = 15000;
+
+/**
+ * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
+ * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
+ */
+const fallbackMemory = { dressingBleedSince: null, dressingSearchAt: null };
+
+function recall(mem, key) {
+  if (mem && typeof mem === "object") {
+    const fromMem = Number(mem[key]);
+    if (Number.isFinite(fromMem)) return fromMem;
+  }
+  const fromModule = Number(fallbackMemory[key]);
+  return Number.isFinite(fromModule) ? fromModule : null;
+}
+
+function remember(mem, key, value) {
+  const next = Number.isFinite(Number(value)) ? Number(value) : null;
+  fallbackMemory[key] = next;
+  if (mem && typeof mem === "object") mem[key] = next;
+  return next;
+}
 
 /** 撤离动作与方向：统一走 lib.flee。 */
 function fleeAction(raw) {
@@ -167,6 +210,16 @@ function supplyOf(raw) {
   return { food: food, drink: drink, dressing: dressing };
 }
 
+/**
+ * 身上有没有能直接用来包扎的东西。
+ * 优先用感知层的统一投影（signals.supply，名字特征也算），取不到时才退回本地判断。
+ */
+function dressingAvailable(view, raw) {
+  const supply = view && view.signals && view.signals.supply;
+  if (supply && typeof supply.dressing === "number") return supply.dressing > 0;
+  return supplyOf(raw).dressing;
+}
+
 /** 已经包上、但快要失效的绷带。 */
 function fadingBandage(raw) {
   const state = (raw || {}).state || {};
@@ -180,6 +233,31 @@ function fadingBandage(raw) {
   return null;
 }
 
+/** 找敷料：唯一落在技能层的补给链路（先包里找、再翻附近容器、最后兜一圈）。 */
+function searchDressingAction() {
+  return {
+    name: "run_skill",
+    params: {
+      skill: "find_dressing",
+      params: { maxDist: 5, maxSweep: 6, preferCloth: true }
+    }
+  };
+}
+
+/**
+ * 「流着血、身上又一件敷料都没有」这个状态已经持续多久（毫秒）。
+ * 第一次看到就从现在起算，返回 0。
+ */
+function dressingBleedFor(mem, now) {
+  const since = recall(mem, "dressingBleedSince");
+  if (since === null) {
+    remember(mem, "dressingBleedSince", now);
+    return 0;
+  }
+  if (!(now > 0) || !(since > 0)) return 0;
+  return Math.max(0, now - since);
+}
+
 export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
@@ -187,6 +265,8 @@ export function step(view, raw, mem) {
   const vitals = vitalsOf(view);
   const health = Number(vitals.health);
   const rejected = recentlyRejected(raw);
+  const rawTick = Number((raw || {}).tick);
+  const clock = Number.isFinite(rawTick) ? rawTick : 0;
 
   // 1) 贴身就是最高优先级。同一份意图重复下发＝续租；
   //    但如果刚刚真的被驳回过（到达不算），就换脱身姿态，别拿同一个动作撞三次。
@@ -208,10 +288,45 @@ export function step(view, raw, mem) {
   }
 
   const supply = supplyOf(raw);
+  const dressed = dressingAvailable(view, raw);
   const busy = busyDoing(raw);
 
-  // 3) 流血 + 真的安全 + 身上有敷料 → 包扎。没有敷料就别下空令。
-  if (bleeding.length > 0 && supply.dressing && !busy && nearest > TREAT_RANGE) {
+  const searchAt = recall(mem, "dressingSearchAt");
+  const searching = searchAt !== null && clock > 0 && clock - searchAt < SEARCH_GRACE_MS;
+
+  // 3) 正在找敷料，僵尸却进了 8 米：找敷料这件事当场作废，先跑。
+  //    逃跑永远第一，绝不让「翻箱倒柜」把人钉在僵尸的必经路上。
+  if (searching && bleeding.length > 0 && nearest <= TREAT_RANGE) {
+    remember(mem, "dressingSearchAt", null);
+    return {
+      interrupt: true,
+      reason: "dressing_search_abort",
+      action: fleeAction(raw)
+    };
+  }
+
+  // 4) 流血 + 真的安全 + 一件敷料都没有 → 主动去找。
+  //    这里过去是什么都不做，于是人一直流血流到死：没有敷料不是「无事可做」，
+  //    而是「该去弄敷料」。
+  if (bleeding.length > 0 && !dressed) {
+    const waited = dressingBleedFor(mem, clock);
+    const cooled = !searching;
+    const bodyFree = !hasIntent(raw);
+    if (!busy && cooled && (bodyFree || waited >= SEARCH_ESCALATE_MS)) {
+      remember(mem, "dressingSearchAt", clock);
+      return {
+        interrupt: !bodyFree,
+        reason: bodyFree ? "bleeding_search_dressing" : "bleeding_search_dressing_urgent",
+        action: searchDressingAction()
+      };
+    }
+  } else {
+    // 敷料到手、或伤口已经包上不再流血：把这两条记忆清干净。
+    remember(mem, "dressingBleedSince", null);
+  }
+
+  // 5) 流血 + 真的安全 + 身上有敷料 → 包扎。没有敷料就别下空令。
+  if (bleeding.length > 0 && dressed && !busy && nearest > TREAT_RANGE) {
     return {
       interrupt: false,
       reason: "bleeding_safe_to_treat",
@@ -219,9 +334,9 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 4) 敷料快失效：立刻换。伤口敞着比饿着更危险。
+  // 6) 敷料快失效：立刻换。伤口敞着比饿着更危险。
   const fading = fadingBandage(raw);
-  if (fading && supply.dressing && !busy && nearest > TREAT_RANGE) {
+  if (fading && dressed && !busy && nearest > TREAT_RANGE) {
     return {
       interrupt: false,
       reason: "bandage_failing_rewrap",
@@ -229,7 +344,7 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 5) 饥渴兜底。
+  // 7) 饥渴兜底。
   const hunger = Number(vitals.hunger);
   const thirst = Number(vitals.thirst);
   const quiet = !hasIntent(raw) && !busy && nearest > 6
