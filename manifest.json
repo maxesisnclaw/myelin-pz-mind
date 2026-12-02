@@ -85,6 +85,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
+    },
+    "skills/fill_water.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "口渴持续上涨而水壶/纸盒/马克杯全空；水槽这类取水点属于世界物体，不在容器列表里，只能靠世界菜单按坐标点，之前的逐格手猜既慢又误触。把「探针冷读菜单 → 认出水源 → 执行 → 回读水量」固化成技能。"
     }
   }
 }
