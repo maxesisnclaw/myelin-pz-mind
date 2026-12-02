@@ -26,6 +26,8 @@
  *       · L 这一向已经看不到 solid（或远过 4 格）→ 墙往那一侧拐走了，向**墙那一侧**拐 90°。
  *     两条规则就是墙面跟随的「拐弯」：拐完之后墙永远还在同一肩。
  *     侧向远了（> 2 格）就先横着贴回去一点，保证接触不断。
+ *     这一肩彻底走不动（连着两脚零位移）时，把墙换到另一肩 —— 那是掉头 180°，
+ *     因为墙的绝对方位没变，只有我换了朝向。
  * 四、z 一律取 state.z 的真实值，每次导航前重读：写死 0 的老账记过两次。
  * 五、僵尸 2 格内放弃整趟；2~6 格只打一行提醒，不停。
  * 六、maxTiles（默认 120 格）/ maxSteps（默认 100 次下达）/ maxMs 三重上限，
@@ -102,9 +104,11 @@ const HUG_KEEP = 2;
 const HUG_MAX = 6;
 /** 连续拐这么多次还没前进 → 认定在原地打转，换一面墙重来。 */
 const TURN_LIMIT = 4;
-/** 连续两脚走不动 → 这侧堵死，把墙换到另一肩（只许换两次）。 */
+/** 连续两脚走不动 → 这肩堵死，把墙换到另一肩（只许换两次）。 */
 const BUMP_LIMIT = 2;
 const SIDE_FLIP_LIMIT = 2;
+/** 掉头：罗盘上 180°。 */
+const ABOUT_FACE = 4;
 /** 每 10 次下达报一次位置。 */
 const NOTICE_STEPS = 10;
 /** 朝 sectors 报的门窗走到几格内，再用 doors 快照找它。 */
@@ -420,7 +424,7 @@ function* settle(ctx, before, rounds) {
   return measured();
 }
 
-/** 记一步：位移、坐标框、楼层都跟着刷新。 */
+/** 记一步：坐标框与楼层跟着刷新。 */
 function noteMove(cfg, ctx) {
   const raw = ctx.raw() || {};
   const now = posOf(raw);
@@ -653,7 +657,7 @@ function* enterThroughRow(ctx, row, cfg) {
   }
 
   if (yield* waitInside(ctx, ENTER_ROUNDS)) {
-    return { ok: true, pos: posOf(ctx.raw() || {}), how: kind === "window" ? "窗口" : "门口" };
+    return { ok: true, pos: posOf(ctx.raw() || {}), how: kind === "window" ? "窗" : "门" };
   }
   return { ok: false, reason: "开了也没迈进去" };
 }
@@ -1060,11 +1064,13 @@ export function* run(params, ctx) {
     }
     cfg.sideFlips += 1;
     cfg.side = cfg.side === "left" ? "right" : "left";
-    cfg.heading = turn(cfg.heading, cfg.side === "left" ? -2 : 2);
+    // 墙的绝对方位没变，只有我换了朝向：换肩就是掉头 180°。
+    cfg.heading = turn(cfg.heading, ABOUT_FACE);
+    cfg.turnStreak = 0;
     cfg.wallSignals = {};
     cfg.wallSignalCount = 0;
     yield ctx.emit(
-      "这" + (cfg.side === "left" ? "右" : "左") + "边走不动了，把墙换到" + (cfg.side === "left" ? "左" : "右") + "手边接着贴",
+      "这" + (cfg.side === "left" ? "右" : "左") + "边走不动了，掉头把墙换到" + (cfg.side === "left" ? "左" : "右") + "手边接着贴",
       "warn"
     );
   }
