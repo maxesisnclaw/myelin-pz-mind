@@ -7,9 +7,9 @@
       "summary": "pure geometry: distance, compass, retreat direction, weight ratio"
     },
     "perception/view.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "signals.vitals 里塞了 needs 对象导致现场渲染出 [object Object]；同时 thirst/hunger 阈值方向写反（低值被当成渴/饿），与 guard.js 的 thirst>=0.6 / hunger>=0.6 语义冲突。将 needs 移到 signals 顶层，vitals 恢…"
+      "summary": "threats 只按直线距离统计，隔墙/隔窗的僵尸也被算成贴身威胁，导致反射误判。补上 hostileNearest / hostileCount / hostileWithin3 / hostileTargeting 与 pinned 字段（数据源为 lib.threats，取不到时用同规则本地副本，避免加载顺序把…"
     },
     "reflex/guard.js": {
       "version": 3,

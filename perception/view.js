@@ -11,6 +11,38 @@ function isNum(value) {
   return typeof value === "number" && isFinite(value);
 }
 
+/**
+ * 真实威胁判据。优先用 lib/threats（唯一的家），取不到时用同规则的本地副本，
+ * 避免加载顺序把整个感知层拖垮。
+ */
+function hostileOf(zombies) {
+  const shared = lib.threats;
+  if (shared && typeof shared.hostileOf === "function") return shared.hostileOf(zombies);
+  return zombies.filter((zombie) => {
+    if (!zombie) return false;
+    if (zombie.targetsPlayer === true) return true;
+    if (zombie.meleeReachable === true) return true;
+    return zombie.sameBuilding === true && zombie.sameRoom === true;
+  });
+}
+
+/** 有没有僵尸真的贴着身子。 */
+function pinnedBy(zombies) {
+  const shared = lib.threats;
+  if (shared && typeof shared.touching === "function") return shared.touching(zombies);
+  for (const zombie of zombies) {
+    if (!zombie) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    if (!hostile) continue;
+    if (zombie.meleeReachable === true) return true;
+    const distance = Number(zombie.distance);
+    if (Number.isFinite(distance) && distance < 1.2) return true;
+  }
+  return false;
+}
+
 function readWounds(state) {
   return lib.asList(state.injuries).map((injury) => ({
     part: injury.part,
@@ -29,12 +61,24 @@ function readWounds(state) {
   }));
 }
 
+/**
+ * 剔除「隔墙的僵尸」：distance 是直线距离，墙外、窗外、隔壁房间的僵尸也会很近。
+ * 真实威胁只认真实判据，其余只做提示；旧的 nearest / within3 等字段保持原语义，
+ * 别处仍在读，破坏兼容性会让老反射直接失明。
+ */
 function readThreats(state, control) {
   const zombies = lib.asList(state.nearestZombies);
   const pocket = control.pocket || {};
   const nearest = zombies.reduce((best, zombie) => Math.min(best, Number(zombie.distance) || Infinity), Infinity);
+  const hostile = hostileOf(zombies);
+  const hostileNearest = hostile.reduce((best, zombie) => Math.min(best, Number(zombie.distance) || Infinity), Infinity);
   return {
     nearest: Number.isFinite(nearest) ? lib.roundNumber(nearest, 2) : null,
+    hostileNearest: Number.isFinite(hostileNearest) ? lib.roundNumber(hostileNearest, 2) : null,
+    hostileCount: hostile.length,
+    hostileWithin3: hostile.filter((zombie) => Number(zombie.distance) <= 3).length,
+    hostileWithin6: hostile.filter((zombie) => Number(zombie.distance) <= 6).length,
+    hostileTargeting: hostile.filter((zombie) => zombie.targetsPlayer === true).length,
     within3: zombies.filter((zombie) => Number(zombie.distance) <= 3).length,
     within6: zombies.filter((zombie) => Number(zombie.distance) <= 6).length,
     targeting: zombies.filter((zombie) => zombie.targetsPlayer === true).length,
@@ -67,10 +111,10 @@ function needTags(vitals, needs) {
 export function project(raw) {
   const root = raw || {};
   const state = root.state || {};
-  const inventory = root.inventory || {};
   const control = root.control || {};
   const openings = lib.asList((root.doors || {}).doors);
   const boxes = lib.asList((root.containers || {}).containers);
+  const zombieList = lib.asList(state.nearestZombies);
   const wounds = readWounds(state);
   const unbandaged = wounds.filter((wound) => wound.bleeding && !wound.bandaged);
   const threats = readThreats(state, control);
@@ -119,6 +163,7 @@ export function project(raw) {
     shoes: { condition: state.shoesCondition === undefined ? null : lib.roundNumber(state.shoesCondition) },
     weapon: state.equippedWeapon || null,
     threats: threats,
+    pinned: pinnedBy(zombieList),
     openings: {
       doorsOpen: openings.filter((entry) => entry.type !== "window" && entry.open === true).length,
       doorsClosed: openings.filter((entry) => entry.type !== "window" && entry.open !== true).length,
