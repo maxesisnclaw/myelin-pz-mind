@@ -1,5 +1,6 @@
 /**
- * skills/fridge_grab.js —— 最小的一件事：走到最近的容器旁，把能吃能喝的搬进背包。
+ * skills/fridge_grab.js —— 最小的一件事：走到「真的装着能吃能喝的东西」的最近容器旁，
+ * 把能吃能喝的搬进背包。
  *
  * ── 为什么单独写这么小的一条 ──────────────────────────────────
  * 空手开局站在 livingroom (2153, 6090)，4 米外的冰箱里有火腿、培根、肉饼、
@@ -22,6 +23,25 @@
  * 为什么不许重试：桥没接管时，重试一百次也还是同一个 intent_lost，
  * 只会把量子耗在等待里，还容易让前台以为「这箱子真没东西」。
  *
+ * ── 这一版修的账：选箱只按距离，走到了装满杂志的书架 ──────────
+ * 现场铁证：livingroom 里 5 个容器 ——
+ *   书架 obj:2154,6086,0:2:0 距离 3.61（4 件：杂志、漫画、胶卷、录像带），
+ *   冰箱 obj:2156,6089,0:2:0 距离 4（7 件：培根、肉饼、桃子、橘子酱、火腿、牛奶、巧克力奶），
+ *   冷冻室 obj:2156,6089,0:2:1 距离 4（0 件），
+ *   书架 obj:2149,6092,0:2:0 距离 4.24（图纸、针、两件衬衫、线），
+ *   书架 obj:2155,6086,0:2:0 距离 4.24（录像带）。
+ * 旧判据只挑「itemCount > 0 且距离最小」，于是径直走向 3.61 米外那个书架，
+ * 搬 0 件，把「能吃的在冰箱里」这件事整个错过 —— 距离最近的箱子往往只是个书架。
+ *
+ * 现在的选箱判据（顺序钉死）：
+ *   ① 候选 = 箱里**至少有一件能吃能喝、且现在装得下**的东西
+ *      （逐件复用本文件的 edible() + fits()，不另立一套判据）；
+ *   ② 候选里按距离最小挑，距离相同按 containerKey 稳定排序；
+ *   ③ items 数组是空的但 itemCount > 0（清单还没下放，比如没展开的冰箱）：
+ *      保守地仍当候选，但排在「已确认有可吃可喝」的候选之后 —— 宁可白跑，不漏冰箱；
+ *   ④ 全扫一遍一个候选都没有：一个动作都不发，把视野里每个容器的名字和件数报出来，
+ *      让观众看清那是「都是书和杂物」，不是「箱子是空的」。
+ *
  * ── 别的都不做 ────────────────────────────────────────────────
  * 不换装（wear_item）、不撕衣服、不开战（combat_stance）、不开门、不翻窗，
  * 一共只可能下发两种意图：nav_approach 和 transfer_item。
@@ -38,16 +58,21 @@
 export const SKILL_META = {
   name: "fridge_grab",
   description:
-    "The smallest possible job: walk to the nearest container in view (lowest distance among those " +
-    "with itemCount > 0 in the container snapshot) and move everything edible or drinkable from it " +
-    "into the main inventory — items with a food field that pass isSafeFood, plus fluid containers " +
-    "with amount > 0 that are not poisonous or tainted (so milk and chocolate milk count, bleach does " +
-    "not). At most 6 items, and it stops when the hard carry limit is reached. Nothing else is " +
-    "touched: no changing clothes, no ripping, no fighting, no doors, no windows — only nav_approach " +
-    "and transfer_item are ever issued. Every pick-up emits '拿到 X', and the run ends with " +
-    "'拿到 N 件食物/水'. If nav_approach or transfer_item comes back with a rejected intent " +
-    "(intent_lost, 'intent rejected', armed, or control.armed = false / paused = true) it stops at " +
-    "once saying the bridge is not driving the body — no retry, no other container, and the box is " +
+    "The smallest possible job: pick the nearest container in view that actually holds something " +
+    "edible or drinkable that still fits, then move everything edible or drinkable from it into the " +
+    "main inventory — items with a food field that pass isSafeFood, plus fluid containers with " +
+    "amount > 0 that are not poisonous or tainted (so milk and chocolate milk count, bleach does not). " +
+    "A container qualifies only if at least one of those items fits right now; among the qualifying " +
+    "ones the lowest distance wins, ties broken by containerKey. A container whose items list is empty " +
+    "but whose itemCount is > 0 (list not sent down yet, e.g. an unopened fridge) is still kept as a " +
+    "candidate, but ranked after every confirmed-good one. If no container qualifies at all, nothing is " +
+    "issued and the run reports every container's name and item count, so a shelf full of magazines is " +
+    "visibly 'books and junk', not 'empty'. At most 6 items, and it stops when the hard carry limit is " +
+    "reached. Nothing else is touched: no changing clothes, no ripping, no fighting, no doors, no " +
+    "windows — only nav_approach and transfer_item are ever issued. Every pick-up emits '拿到 X', and " +
+    "the run ends with '拿到 N 件食物/水'. If nav_approach or transfer_item comes back with a rejected " +
+    "intent (intent_lost, 'intent rejected', armed, or control.armed = false / paused = true) it stops " +
+    "at once saying the bridge is not driving the body — no retry, no other container, and the box is " +
     "never recorded as empty.",
   params: {
     maxTakes: "hard cap on how many items are moved in one run (default 6)"
@@ -66,6 +91,33 @@ const CONFIRM_ROUNDS = 6;
  * 这是本技能唯一的中止判据 —— 命中就收工，一个动作都不许再发。
  */
 const LOST_WORDS = /intent[ _-]?lost|intent[ _-]?reject|armed|没接管|桥没|bridge[_ ]?(paused|down|off)/i;
+
+/** 候选的档位：0 = 已确认有能吃能喝且装得下，1 = 清单没下放（保守当候选，排在后面）。 */
+const RANK_CONFIRMED = 0;
+const RANK_UNEXPANDED = 1;
+
+/** 容器 type → 中文名。认不出来的照抄 type，再不行用 key。 */
+const BOX_TYPE_LABEL = {
+  fridge: "冰箱",
+  freezer: "冷冻室",
+  shelves: "书架",
+  shelf: "书架",
+  counter: "台面",
+  table: "桌子",
+  desk: "书桌",
+  wardrobe: "衣柜",
+  dresser: "梳妆台",
+  nightstand: "床头柜",
+  crate: "木箱",
+  crate_small: "木箱",
+  microwave: "微波炉",
+  oven: "烤箱",
+  stove: "炉子",
+  bin: "垃圾桶",
+  dumpster: "垃圾箱",
+  locker: "储物柜",
+  crate_medical: "医疗箱"
+};
 
 function num(value, fallback) {
   const number = Number(value);
@@ -209,18 +261,67 @@ function carriedItem(raw, id) {
   return false;
 }
 
-/** 视野里最近的、还真装着东西的容器（距离最小、itemCount > 0）。 */
-function nearestBox(raw) {
-  let best = null;
+/** 一个箱子里的货物列表（永远是数组，别相信 items 一定是数组）。 */
+function boxItems(box) {
+  return lib.asList(box && box.items);
+}
+
+/**
+ * 这个箱子里有没有「能吃能喝、且现在装得下」的东西。
+ * 逐件复用本文件的 edible() 与 fits()：判据只有一份，选箱和搬货走同一套。
+ */
+function holdsEdible(box, carried, maxWeight) {
+  for (const item of boxItems(box)) {
+    if (!item) continue;
+    if (!edible(item)) continue;
+    if (!fits(item, carried, maxWeight)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 候选排序：先按档位（已确认有可吃可喝 → 清单没下放），再按距离最小，
+ * 最后按 containerKey 字典序 —— 保证同一帧里每次选出来的都是同一个箱子。
+ */
+function compareBoxes(a, b) {
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  if (a.distance !== b.distance) return a.distance < b.distance ? -1 : 1;
+  if (a.key !== b.key) return a.key < b.key ? -1 : 1;
+  return 0;
+}
+
+/**
+ * 选箱子：只挑「真的装着能吃能喝」的容器里最近的那个。
+ * 距离最近但只有杂志、胶卷、录像带的书架不再入选 —— 这正是这一版修的账。
+ * 清单还没下放（items 空、itemCount > 0）的容器保守留在候选里，但排在确认过的后面。
+ */
+function nearestBox(raw, carried, maxWeight) {
+  const candidates = [];
   for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
     if (!box) continue;
-    if (num(box.itemCount, 0) <= 0) continue;
-    if (lib.asList(box.items).length === 0) continue;
+    if (num(box.itemCount, 0) <= 0) continue; // 空的（冷冻室 0 件）连候选都不是
+    const items = boxItems(box);
+    let rank;
+    if (items.length === 0) {
+      // 数据没下放：不知道里面是什么，宁可白跑一趟也不漏掉冰箱。
+      rank = RANK_UNEXPANDED;
+    } else if (holdsEdible(box, carried, maxWeight)) {
+      rank = RANK_CONFIRMED;
+    } else {
+      continue; // 只有书、衣服、杂物：走过去也是白跑
+    }
     const distance = Number(box.distance);
-    const near = Number.isFinite(distance) ? distance : Infinity;
-    if (best === null || near < best.distance) best = { box: box, distance: near };
+    candidates.push({
+      box: box,
+      rank: rank,
+      distance: Number.isFinite(distance) ? distance : Infinity,
+      key: String(box.containerKey || "")
+    });
   }
-  return best === null ? null : best.box;
+  if (candidates.length === 0) return null;
+  candidates.sort(compareBoxes);
+  return candidates[0].box;
 }
 
 /** 按 containerKey 取最新一帧里的这个容器（可能已经不在视野里了）。 */
@@ -234,9 +335,24 @@ function liveBox(raw, key) {
 /** 箱子的名字：优先中文 type（冰箱 / 书架），没有就用 key 末段。 */
 function boxLabel(box) {
   const type = String((box && box.type) || "");
-  if (type === "fridge" || type === "freezer") return "冰箱";
+  if (type !== "" && BOX_TYPE_LABEL[type]) return BOX_TYPE_LABEL[type];
   if (type !== "") return type;
   return String((box && box.containerKey) || "容器");
+}
+
+/**
+ * 一个候选都没有时的实况：把视野里每个容器的名字和件数都报出来。
+ * 让观众亲眼看到那是「书架 4 件、书架 5 件」这类书和杂物，而不是箱子是空的。
+ */
+function containerCensus(raw) {
+  const parts = [];
+  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+    if (!box) continue;
+    const count = num(box.itemCount, 0);
+    parts.push(boxLabel(box) + " " + count + " 件");
+    if (parts.length >= 12) break;
+  }
+  return parts.join("、");
 }
 
 /** 打浮字推进回合，不碰身体（lib/wait 的唯一用途）。 */
@@ -267,8 +383,14 @@ export function* run(params, ctx) {
     return ctx.done(lostText(first, null));
   }
 
-  const target = nearestBox(first);
-  if (!target) return ctx.done("拿到 0 件食物/水（视野里没有装了东西的容器）");
+  // 选箱：先看「里面到底有没有能吃能喝」，再比距离。
+  const target = nearestBox(first, carried, maxWeight);
+  if (!target) {
+    const census = containerCensus(first);
+    return ctx.done(
+      "拿到 0 件食物/水（视野里没有装着能吃能喝的容器" + (census !== "" ? "：" + census : "") + "）"
+    );
+  }
 
   const key = String(target.containerKey);
   const label = boxLabel(target);
@@ -302,7 +424,7 @@ export function* run(params, ctx) {
     const live = liveBox(raw, key) || target;
     let pick = null;
 
-    for (const item of lib.asList(live.items)) {
+    for (const item of boxItems(live)) {
       if (!item) continue;
       const id = Number(item.id);
       if (attempted[id] === true) continue;
@@ -353,7 +475,15 @@ export function* run(params, ctx) {
 
   // 收尾：拿到几件、拿了什么、背包还差多少。
   const got = names.length;
-  const detail = got > 0 ? "（" + names.join("、") + "）" : "（" + label + "里没有能吃能喝的）";
+  let detail;
+  if (got > 0) {
+    detail = "（" + names.join("、") + "）";
+  } else if (boxItems(liveBox(ctx.raw() || {}, key) || target).length === 0) {
+    // 选中的是清单还没下放的容器：如实说看不到里面，别把它说成「空的」。
+    detail = "（" + label + "的清单还没下放，看不到里面有什么）";
+  } else {
+    detail = "（" + label + "里没有能吃能喝的）";
+  }
   const parts = ["拿到 " + got + " 件食物/水" + detail];
   if (skipped.length > 0) parts.push(skipped.length + " 件没搬动：" + skipped.join("、"));
   parts.push("负重 " + carried.toFixed(1) + "/" + maxWeight);
