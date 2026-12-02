@@ -135,6 +135,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "本代遥测：endurance 被反复下发的走路令钉死在 0 长达 40 分钟，角色一步没挪出空地最后被咬死。把「耐力见底 + 至少 8 秒休息窗口」做成全仓共用判据，供 guard 挡掉 run_skill/nav_*、tactics 与 motion 挡住机会性移动、march 中途歇脚。"
+    },
+    "skills/house_raid.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "上一轮 skills/house_raid.js 因为模块顶层直接读 lib.loot.TIER_RANK 而门禁失败没落地；改成在函数内部取 lib.loot 的表（取不到用本地同一套医疗5/水4/工具3/食物2/容器1），并按现场教训实现「进屋—关门—室内搜刮—翻窗撤离」的完整链路，每步失败都继续下一步，随时可被…"
     }
   }
 }
