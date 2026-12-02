@@ -60,6 +60,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场里角色站在洗衣房空等，而南门敞开、僵尸从 23m 推进到 18m；需要一个「安静时把周围还开着的门关上」的协程，替身真正做点防御工作。关门前后都核对真实状态，避免把桥的 accepted 当成结果。"
+    },
+    "skills/eat_drink.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场踩坑：interact_invoke 的 path 是菜单整数索引，同一索引换到别的物品就变成「装备右手」，曾把牛奶握在手上；expectFn 必须写完整函数名。把探明的吃喝路径固化成技能，每一步都用 expectFn 挡误触并回读饥饿/口渴确认真的生效。"
     }
   }
 }
