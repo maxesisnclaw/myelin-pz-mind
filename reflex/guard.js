@@ -6,77 +6,66 @@
  *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
  *  3) 流血且真的安全（8 格外）+ 身上有敷料 → 包扎。没有敷料就别白下令。
- *  4) 流血 + 安全 + 一件敷料都没有 → 主动去找（run_skill find_dressing），不许站着流血。
- *  5) 正在找敷料而僵尸进了 8 米 → 立刻放弃找，先跑。逃跑永远排第一。
- *  6) 血量见底时，「离僵尸远点」高于一切，包括包扎和找敷料。
- *     —— 但这一条有个前提，见第 10 代：**撤离得真的能走成**。
+ *  4) 流血 + 一件敷料都没有 → 必须有一条真正能拿到布的路线在走，绝不许空着。
+ *  5) 正在找敷料而真实威胁进了 4 米 → 立刻放弃找，先跑。逃跑永远排第一。
+ *  6) 血量见底时，「离僵尸远点」高于一切——前提是撤离真的走得成。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
  *  9) 包扎这类动作进行中时，绝不抢身体：state.currentActions 非空就让路。
- * 10) 伤口已经不流血了，就别再拿「处理伤口」占着身体（见第 11 代）。
- * 11) 耐力见底时不许派找布料的活：那不是救人，是让人走两步就趴下（见第 11 代）。
+ * 10) 伤口已经不流血了，就别再拿「处理伤口」占着身体。
+ * 11) 耐力见底时不许派找布料的活：那不是救人，是让人走两步就趴下。
+ * 12) 流血时永远不许「什么都不做」：拿不到布就换路，换路不行就进屋，绝不站着流。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
  *         4Hz 互相取消，位移永远被打断。→ 逃跑参数统一到 lib.flee。
- * 第 4 代：同上但更致命的一层被看清了——桥的导航护栏在 2.8 格内有站立僵尸时
- *         直接 nav_failed blocked_by_zombies，navGuard.interrupts 累计 108 次，
- *         18.56 格一步没走，人从 0.49m 被咬到 0。
- *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false（见 lib.flee）。
- *         → 连这个也被驳回时，说明身体被僵尸卡住了，此时该换「脱身」姿态。
- * 第 6 代：这个「被驳回」的判据把 **nav_arrived 也算成了失败**（reason 里含 "nav"）。
- *         于是刚跑到安全处就被判跑不动、切脱身姿态站桩；
- *         而真正被堵死的 blocked_by_zombies 反而不匹配、判不成失败。
- *         → 判据统一交给 lib.flee.navFailure：认 fail/block/unreach/stuck/timeout/interrupt，
- *           见到 arriv/reach/ok/done 一律当成功。
- * 第 8 代：Jared Huey 双伤流血，背包里一件能包扎的都没有，而 guard 只在 supply.dressing
- *         为 true 时才下令，于是整段时间一声不响，人一直流血到差点死。
- *         → 新增第 4 条：流血 + 8 米内没有真实威胁 + 零敷料 → run_skill find_dressing。
+ * 第 4 代：桥的导航护栏在 2.8 格内有站立僵尸时直接 nav_failed blocked_by_zombies，
+ *         navGuard.interrupts 累计 108 次，18.56 格一步没走，人从 0.49m 被咬到 0。
+ *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false。
+ * 第 6 代：把 nav_arrived 误判成撞墙（reason 里含 "nav"），刚跑到安全处就切脱身姿态站桩。
+ *         → 判据统一交给 lib.flee.navFailure。
+ * 第 8 代：Jared Huey 双伤流血、零敷料，guard 只在有敷料时才下令，人一直流到差点死。
+ *         → 新增「零敷料 → 主动去找」。
  *
  * ── 第 10 代：撤离死锁 ────────────────────────────────────────
- * 现场：Jared Huey 左手 + 右前臂两处未包扎流血、零敷料，血量 40% → 26% → 23.6%，
- *       疼痛 67，二十多分钟**一步没挪**；navGuard.interrupts 累计 130+，
- *       lastRelease 一直是 preempted。
- * 根因不是方向算法，是**这一条把自己锁死了**：
- *   「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在这一带永远成立（街区常驻 50+ 僵尸，
- *   12 米判据等于恒真）。于是每帧都下一个新的撤离令，每下一个就顶掉身体上
- *   正在跑的一切——包括 find_dressing 的第 1 步。撤离令顶掉撤离令，
- *   位移永远走不出第一步，伤口永远没人处理。**这不是逃跑，是原地打转。**
- * → 一、撤离前先问一句「撤离还走得成吗」：lib.flee.escapeStalled 读
- *      navGuard.interrupts 的窗口增量 / 累计值，以及 lastRelease 是不是
- *      nav_* / preempted / blocked 这类顶掉与驳回。走不成就**放弃撤离分支**。
- *   二、放弃撤离时改做真正能救命的事：有敷料就 bandage，有可撕布料就 make_bandage，
- *      什么都没有就 find_dressing。伤口是当下唯一在杀人的东西。
- *   三、这个决定带 STICKY_TREAT_MS（18 秒，硬下限 15 秒）的粘性窗口：
- *      窗口内 guard 绝不再下发撤离令，绝不把自己的处理令顶掉。
- *      只有「僵尸真的 meleeReachable（引擎的贴身判据，不是直线距离）
- *      且血量 ≤ 15」才重新抢回身体逃跑——那才是真的要被咬死了。
- *   四、窗口内重新下发处理令必须先确认身体是空的（没有意图、手上没活），
- *      且距上次下发至少 TREAT_RETRY_MS：4Hz 重启同一个技能，
- *      和当年「每帧下一个不同的逃跑令」是同一类错误，只会让技能一步都走不完。
+ * 「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在街区里恒真，于是每帧下一个新撤离令，
+ * 每下一个就顶掉身体上正在跑的一切，位移永远走不出第一步。
+ * → 撤离前先问「撤离还走得成吗」（lib.flee.escapeStalled），走不成就放弃撤离，
+ *   改做真正能救命的处理伤口，并给 18 秒粘性窗口，窗口内不许撤离令顶掉它。
  *
- * ── 第 11 代（本次改的）：粘性窗口把自己也锁死了 ──────────────────
- * 现场：Jared Huey 血量 22.6 → 22.7（**在回升**），state.injuries 里 ForeArm_R
- *       仍然 bleeding=true，但 bleedingTime 已经是 0；endurance 一直是 0。
- *       而 guard 仍然每 4 秒下发一次 hold_find_dressing，把人工下的 nav_goto
- *       一路顶掉，人卡在荒野里回不了城。
- * 两条根因，都是「窗口判据太粗」：
- *   一、窗口只认 wound.bleeding 这个布尔。可引擎的 bleeding 标记在伤口不再渗血之后
- *      还会留一阵子，真正的判据是 bleedingTime > 0（还在流）或血量确实在降。
- *      血量在回升的时候还派「找敷料」，抢的是一具已经不需要救的身体。
- *   二、窗口里完全没看耐力。endurance = 0 时派 find_dressing，
- *      技能走出去第一步就废，等于把身体钉在原地，还顺手顶掉人工指令。
- * → 一、窗口只在「伤口真的在掉血」时成立：存在 bleedingTime > 0 的伤口，
- *      或最近 HEALTH_DROP_WINDOW_MS（10 秒）内 bodyHealth 有下降（见 healthDropping）。
- *      bleeding=true 但 bleedingTime 归零、血量也不再下降 → 立刻 clearTreatHold，
- *      当帧就正常让路，后面所有分支照常求值。
- *   二、窗口内重新下发处理令（以及第 4 条主动找敷料）之前，必须 endurance ≥ 0.15，
- *      否则返回空动作原地等体力回来，绝不再发 run_skill。
- *      —— 耐力会站着慢慢回，等它回来比派一个走不动的技能快得多。
+ * ── 第 11 代：粘性窗口把自己也锁死了 ──────────────────────────
+ * 窗口只认 bleeding 布尔、且不看耐力，导致血量在回升、endurance = 0 时仍每 4 秒
+ * 重发 hold_find_dressing，把人工下的 nav_goto 一路顶掉。
+ * → 窗口只在「存在 bleedingTime > 0 的伤口或最近 10 秒血量下降」时成立；
+ *   endurance < 0.15 时不下发任何要走路的技能。
+ *
+ * ── 第 12 代（本次改的）：流血时的「沉默」和「空转」一起治 ──────────
+ * 现场：Stanford Kirk 两处前臂咬伤、零敷料，血 100% → 39% → 22% → 6.5% → 0。
+ * 遥测最后 16 分钟里 health 每帧只掉 0.01～0.02，人**一步没动**，
+ * 「四周都堵(最空 0 格)」，最后被摸进车库的僵尸咬死。
+ * 两条根因，正好是同一个病的两端：
+ *   一、空转端：粘性窗口每 TREAT_RETRY_MS 无条件重发 find_dressing，而现场
+ *      containers.count = 0（半径 4 格零容器），这条技能每一步都注定失败，
+ *      于是「派发 → 失败 → 再派发」，把 march / nav_goto 全部顶掉。
+ *   二、沉默端：第 4 条的宽限 SEARCH_GRACE_MS = 20 秒，本意是别 4Hz 重启技能，
+ *      可技能早就死了，guard 却以为自己「刚搜过」，于是整整 20 秒一声不响，
+ *      循环往复——人就是在这段沉默里流干的。**流血时返回空动作等于放弃。**
+ * → 一、按现场决定走哪条路（nextTreatAction）：身边有装着东西的容器才翻箱；
+ *      一个容器都没有就撕自己身上的衣物（make_bandage 是唯一不依赖容器的路）。
+ *   二、连续 SEARCH_FAIL_LIMIT 次派发、血量仍在下降 → 进入 SEARCH_COOLDOWN_MS
+ *      冷却；**冷却不等于闭嘴**：冷却期改派 house_raid 进屋搜刮（LOOT_RETRY_MS 限流），
+ *      这是真正能走到有布的地方的路线。
+ *   三、宽限从 20 秒收到 RETRY_MIN_MS（2.5 秒），且只在身体忙时才生效；
+ *      身体空着就必须给出动作——流血时「什么都不做」永远不是合法答案。
+ *   四、中止搜寻的判据从 8 格收到 4 格，且只认真实威胁距离：
+ *      墙后一只 targetsPlayer=false、visible=false 的游荡僵尸不该把补给路线顶掉。
+ *   五、冷却、失败次数、上次搜刮时间全部同时写 mem 与模块级 fallbackMemory。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
 const TREAT_RANGE = 8;
+/** 找敷料时，真实威胁进到这个距离就当场作废、先跑。 */
+const ABORT_RANGE = 4;
 /** 血量低于这个值、附近还有僵尸时，不包扎，先跑——前提是撤离真的走得成。 */
 const CRITICAL_HEALTH = 40;
 /** 血量低于这个值、附近还有僵尸时，连吃喝都不做。 */
@@ -84,8 +73,8 @@ const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
 
-/** 上一次「去找敷料」之后，这么长时间之内不重复下发，也不去碰身体。 */
-const SEARCH_GRACE_MS = 20000;
+/** 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。 */
+const RETRY_MIN_MS = 2500;
 /** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来。 */
 const SEARCH_ESCALATE_MS = 15000;
 
@@ -108,6 +97,15 @@ const MAX_HEALTH_SAMPLES = 96;
 /** 耐力下限：低于这个值不许派任何「找布料 / 撕衣服」这类要走路的活。 */
 const MIN_ENDURANCE = 0.15;
 
+/** 连续几次补给派发之后还没止血，就换一条完全不同的路。 */
+const SEARCH_FAIL_LIMIT = 2;
+/** 翻箱这条死路之后的冷却：这么久之内不再重派同一类搜索。 */
+const SEARCH_COOLDOWN_MS = 45000;
+/** 主动进屋搜刮的最小间隔：最后的补给路线，绝不能被 4Hz 重启。 */
+const LOOT_RETRY_MS = 25000;
+/** 判定「身边有没有可翻的容器」用的半径（格）。 */
+const CONTAINER_RADIUS = 8;
+
 /**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
  * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
@@ -115,9 +113,13 @@ const MIN_ENDURANCE = 0.15;
 const fallbackMemory = {
   dressingBleedSince: null,
   dressingSearchAt: null,
+  dressingAttempts: null,
   treatHoldUntil: null,
   treatHoldCount: 0,
   treatRetryAt: null,
+  searchFail: 0,
+  searchCooldownUntil: null,
+  lootAt: null,
   healthPrev: null
 };
 
@@ -407,41 +409,80 @@ function fadingBandage(raw) {
   return null;
 }
 
-/** 找敷料：唯一落在技能层的补给链路（先包里找、再翻附近容器、最后兜一圈）。 */
+/**
+ * 身边有几件「装着东西、还能翻」的容器。
+ * 这是第 6 代最贵的一课：现场 containers.count = 0 时，find_dressing 每一步都注定失败，
+ * 派它出去等于把人钉在原地。有没有容器，决定该走哪条路。
+ */
+function stockedContainers(raw, radius) {
+  const box = (raw && raw.containers) || {};
+  const list = lib.asList(box.containers);
+  let count = 0;
+  for (const container of list) {
+    if (!container) continue;
+    const distance = Number(container.distance);
+    if (Number.isFinite(distance) && distance > radius) continue;
+    if (lib.asList(container.items).length > 0) count += 1;
+  }
+  return count;
+}
+
+/** 找敷料：先包里找、再翻附近容器、最后兜一圈。 */
 function searchDressingAction() {
   return {
     name: "run_skill",
     params: {
       skill: "find_dressing",
-      params: { maxDist: 5, maxSweep: 6, preferCloth: true }
+      params: { maxDist: 6, maxSweep: 8, preferCloth: true }
     }
   };
 }
 
-/** 撕衣服做布条：find_dressing 拿不到敷料时的第二条路。 */
+/** 撕衣服做布条：唯一不依赖容器的补给路线。 */
 function makeBandageAction() {
   return {
     name: "run_skill",
     params: {
       skill: "make_bandage",
-      params: { maxDist: 6, maxTakes: 3, tries: 4 }
+      params: { maxDist: 6, maxTakes: 3, tries: 5 }
+    }
+  };
+}
+
+/** 进屋搜刮：真正能走到有布的地方的路线（门 / 窗 → 室内容器 → 医疗优先）。 */
+function houseRaidAction() {
+  return {
+    name: "run_skill",
+    params: {
+      skill: "house_raid",
+      params: { maxDist: 24 }
     }
   };
 }
 
 /**
- * 粘性窗口里该做什么：伤口是当下唯一在杀人的东西。
- *   有敷料 → 直接包；有可撕布料 → 撕了再包；什么都没有 → 去找。
- * attempts 用来在「找敷料」和「撕衣服」之间轮换，别在一条死路上反复撞。
+ * 流血且没有敷料时，这一帧该派哪条补给路线。
+ * 判据是**现场有没有可翻的容器**，不是「上次派过什么」：
+ *   · 有敷料 → 直接包；
+ *   · 有可撕衣物 → 撕了再包；
+ *   · 身边有装着东西的容器 → 翻箱（find_dressing）；
+ *   · 身边一个容器都没有 → 先撕自己身上的衣物（make_bandage），
+ *     每三轮换一次「进屋搜刮」，这是唯一能真正走到布的地方的路。
  */
-function treatAction(view, raw, attempts) {
+function nextTreatAction(view, raw, attempts) {
   if (dressingAvailable(view, raw)) {
     return { name: "bandage", params: { emergency: true } };
   }
   if (clothAvailable(view)) return makeBandageAction();
   const round = Number.isFinite(Number(attempts)) ? Number(attempts) : 0;
-  if (round > 0 && round % 3 === 2) return makeBandageAction();
-  return searchDressingAction();
+  const stocked = stockedContainers(raw, CONTAINER_RADIUS);
+  if (stocked > 0) {
+    if (round > 0 && round % 3 === 2) return houseRaidAction();
+    return searchDressingAction();
+  }
+  // 身边一个能翻的容器都没有：翻箱这条路注定失败，别派它出去空转。
+  if (round > 0 && round % 3 === 2) return houseRaidAction();
+  return makeBandageAction();
 }
 
 /** 粘性处理窗口还有效吗。 */
@@ -469,6 +510,14 @@ function clearTreatHold(mem) {
   remember(mem, "treatRetryAt", null);
 }
 
+/** 冷却 / 限流状态：这一帧是不是还在「不许重派」的窗口里。 */
+function coolingNow(mem, clock, key, spanMs) {
+  const at = recall(mem, key);
+  if (at === null) return false;
+  if (!(clock > 0)) return true;
+  return clock < at;
+}
+
 /**
  * 「流着血、身上又一件敷料都没有」这个状态已经持续多久（毫秒）。
  * 第一次看到就从现在起算，返回 0。
@@ -481,6 +530,35 @@ function dressingBleedFor(mem, now) {
   }
   if (!(now > 0) || !(since > 0)) return 0;
   return Math.max(0, now - since);
+}
+
+/**
+ * 派一次补给动作，并记账：
+ *   · dressingSearchAt / dressingAttempts —— 下一次该走哪条路、什么时候允许再派；
+ *   · searchFail —— 连续派了几次还没止血；
+ *   · searchCooldownUntil —— 连续 SEARCH_FAIL_LIMIT 次且血量还在掉，就冷却翻箱这条路。
+ * 记账两边都写，热加载丢了最多多试一次。
+ */
+function dispatchTreat(mem, clock, view, raw, bodyFree, losingByHealth) {
+  const attempts = recall(mem, "dressingAttempts");
+  const round = Number.isFinite(attempts) ? attempts : 0;
+  const action = nextTreatAction(view, raw, round);
+  remember(mem, "dressingSearchAt", clock);
+  remember(mem, "dressingAttempts", round + 1);
+  const fails = recall(mem, "searchFail");
+  const next = (Number.isFinite(fails) ? fails : 0) + 1;
+  remember(mem, "searchFail", next);
+  if (next >= SEARCH_FAIL_LIMIT && losingByHealth) {
+    remember(mem, "searchCooldownUntil", clock > 0 ? clock + SEARCH_COOLDOWN_MS : null);
+    remember(mem, "searchFail", 0);
+  }
+  return {
+    interrupt: !bodyFree,
+    reason: dressingAvailable(view, raw)
+      ? "hold_bandage_wound"
+      : (bodyFree ? "bleeding_search_dressing" : "bleeding_search_dressing_urgent"),
+    action: action
+  };
 }
 
 export function step(view, raw, mem) {
@@ -519,8 +597,7 @@ export function step(view, raw, mem) {
   const stalled = stalledNow(raw);
   const lowHealth = Number.isFinite(health) && health <= CRITICAL_HEALTH;
 
-  // 伤口是真的还在掉血吗？bleeding 标记不算数——ForeArm_R 那种 bleeding=true、
-  // bleedingTime 已归零、血量还在回升的伤口，早就不需要有人替它抢身体了。
+  // 伤口是真的还在掉血吗？bleeding 标记不算数。
   const losingBlood = woundLosingBlood(view, raw) || losingByHealth;
   const treatWorthy = bleeding.length > 0 && losingBlood;
 
@@ -540,7 +617,7 @@ export function step(view, raw, mem) {
       if (!bodyFree) {
         return { interrupt: false, action: null, reason: "treat_hold_waiting" };
       }
-      // 耐力见底时派出去找敷料，人走出去第一步就废：原地等体力回来，别再发 run_skill。
+      // 耐力见底时派出去找敷料，人走出去第一步就废：原地等体力回来。
       if (exhausted) {
         return { interrupt: false, action: null, reason: "treat_hold_exhausted" };
       }
@@ -548,21 +625,12 @@ export function step(view, raw, mem) {
       if (retryAt !== null && clock > 0 && clock - retryAt < TREAT_RETRY_MS) {
         return { interrupt: false, action: null, reason: "treat_hold_cooldown" };
       }
-      const attempts = recall(mem, "dressingAttempts");
-      const action = treatAction(view, raw, Number.isFinite(attempts) ? attempts : 0);
-      remember(mem, "dressingAttempts", (Number.isFinite(attempts) ? attempts : 0) + 1);
-      remember(mem, "dressingSearchAt", clock);
       remember(mem, "treatRetryAt", clock);
-      return {
-        interrupt: true,
-        reason: dressingAvailable(view, raw) ? "hold_bandage_wound" : "hold_find_dressing",
-        action: action
-      };
+      return dispatchTreat(mem, clock, view, raw, bodyFree, losingByHealth);
     }
   }
 
-  // 1) 贴身就是最高优先级。同一份意图重复下发＝续租；
-  //    但如果刚刚真的被驳回过（到达不算），就换脱身姿态，别拿同一个动作撞三次。
+  // 1) 贴身就是最高优先级。
   if (pinned || nearest < 2.5) {
     return {
       interrupt: true,
@@ -572,7 +640,6 @@ export function step(view, raw, mem) {
   }
 
   // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。
-  //    走不成的撤离已经在上面的粘性窗口里被放弃了，这里只剩「还走得成」的情况。
   if (lowHealth && nearest < 12) {
     return {
       interrupt: true,
@@ -585,12 +652,10 @@ export function step(view, raw, mem) {
   const dressed = dressingAvailable(view, raw);
 
   const searchAt = recall(mem, "dressingSearchAt");
-  const searching = searchAt !== null && clock > 0 && clock - searchAt < SEARCH_GRACE_MS;
 
-  // 3) 正在找敷料，僵尸却进了 8 米：找敷料这件事当场作废，先跑。
-  //    逃跑永远第一，绝不让「翻箱倒柜」把人钉在僵尸的必经路上。
-  if (searching && bleeding.length > 0 && nearest <= TREAT_RANGE) {
-    remember(mem, "dressingSearchAt", null);
+  // 3) 正在找敷料，真实威胁却进了 4 米：找敷料这件事当场作废，先跑。
+  //    只认真实威胁距离——墙后一只没锁定我的游荡僵尸不该把补给路线顶掉。
+  if (bleeding.length > 0 && nearest <= ABORT_RANGE) {
     return {
       interrupt: true,
       reason: "dressing_search_abort",
@@ -598,28 +663,38 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 4) 流血 + 真的安全 + 一件敷料都没有 → 主动去找。
-  //    这里过去是什么都不做，于是人一直流血流到死：没有敷料不是「无事可做」，
-  //    而是「该去弄敷料」。
+  // 4) 流血 + 一件敷料都没有 → 必须有一条真正能拿到布的路线在走。
+  //    第 6 代就是死在这里：技能早就失败退出，guard 却被「刚搜过」的 20 秒宽限挡着，
+  //    一声不响地站着流了十六分钟。流血时返回空动作，等于放弃。
   if (bleeding.length > 0 && !dressed) {
-    const waited = dressingBleedFor(mem, clock);
-    const cooled = !searching;
-    if (!busy && cooled && (bodyFree || waited >= SEARCH_ESCALATE_MS)) {
+    dressingBleedFor(mem, clock);
+    const cooling = coolingNow(mem, clock, "searchCooldownUntil", SEARCH_COOLDOWN_MS);
+    const lootCooling = coolingNow(mem, clock, "lootAt", LOOT_RETRY_MS);
+    const sinceDispatch = searchAt !== null && clock > 0 ? clock - searchAt : Infinity;
+    const ready = bodyFree || sinceDispatch >= RETRY_MIN_MS;
+    if (!busy && !lootCooling && ready) {
       // 没体力就别派要走路的活：站着回一点体力，比一个走不动的技能有用得多。
       if (exhausted) {
         return { interrupt: false, action: null, reason: "exhausted_hold_for_endurance" };
       }
-      remember(mem, "dressingSearchAt", clock);
-      return {
-        interrupt: !bodyFree,
-        reason: bodyFree ? "bleeding_search_dressing" : "bleeding_search_dressing_urgent",
-        action: searchDressingAction()
-      };
+      if (cooling) {
+        // 翻箱这条死路已经冷却：改走「进屋搜刮」，这是真正能走到布的地方的路。
+        // 冷却绝不等于闭嘴——那正是第 6 代的死法。
+        remember(mem, "lootAt", clock);
+        return {
+          interrupt: !bodyFree,
+          reason: "bleeding_go_loot_building",
+          action: houseRaidAction()
+        };
+      }
+      return dispatchTreat(mem, clock, view, raw, bodyFree, losingByHealth);
     }
   } else {
-    // 敷料到手、或伤口已经包上不再流血：把这两条记忆清干净。
+    // 敷料到手、或伤口已经包上不再流血：把这几条记忆清干净。
     remember(mem, "dressingBleedSince", null);
     remember(mem, "dressingAttempts", null);
+    remember(mem, "searchFail", 0);
+    remember(mem, "searchCooldownUntil", null);
   }
 
   // 5) 流血 + 真的安全 + 身上有敷料 → 包扎。没有敷料就别下空令。
@@ -669,15 +744,20 @@ export function step(view, raw, mem) {
 
 export const CONSTANTS = {
   TREAT_RANGE: TREAT_RANGE,
+  ABORT_RANGE: ABORT_RANGE,
   CRITICAL_HEALTH: CRITICAL_HEALTH,
   PANIC_HEALTH: PANIC_HEALTH,
   REJECT_WINDOW_MS: REJECT_WINDOW_MS,
-  SEARCH_GRACE_MS: SEARCH_GRACE_MS,
+  RETRY_MIN_MS: RETRY_MIN_MS,
   SEARCH_ESCALATE_MS: SEARCH_ESCALATE_MS,
   STICKY_TREAT_MS: STICKY_TREAT_MS,
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
   HEALTH_DROP_WINDOW_MS: HEALTH_DROP_WINDOW_MS,
   HEALTH_DROP_EPS: HEALTH_DROP_EPS,
-  MIN_ENDURANCE: MIN_ENDURANCE
+  MIN_ENDURANCE: MIN_ENDURANCE,
+  SEARCH_FAIL_LIMIT: SEARCH_FAIL_LIMIT,
+  SEARCH_COOLDOWN_MS: SEARCH_COOLDOWN_MS,
+  LOOT_RETRY_MS: LOOT_RETRY_MS,
+  CONTAINER_RADIUS: CONTAINER_RADIUS
 };
