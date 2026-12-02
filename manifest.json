@@ -32,9 +32,9 @@
       "summary": "事故：脚伤感染、健康掉到 54 时，包扎动作被 idle 反射反复下发的 door_toggle 顶掉，recentActions 里全是 ISOpenCloseDoor cancelled，bandaged 一直是 false。根因是反射只看 control.intent、不看身体手上有没有活，且对同一扇门反复下发…"
     },
     "skills/loot_matching.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "现场证据：手动搬止痛药/创可贴都 accepted 且确实到手，技能跑同一批容器却 taken=0。原因是 ISInventoryTransferAction 异步落地，原实现搬完立刻回读一次背包，carriedItem 必然 false，连续 3 次 miss 就 break 并误报「没有找到匹配的东西」。同时「负…"
+      "summary": "上一版在同一次改动里留了一个多余的标签块（missedCount: { ... }），语义虽然正确但可读性差、容易在后续维护中误读成立即跳出循环。改为顺序执行的普通分支，并补上 pulled 计数以便收尾如实报告「几次搬运没落地」。"
     },
     "skills/treat_wounds.js": {
       "version": 2,

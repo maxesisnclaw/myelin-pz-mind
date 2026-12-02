@@ -76,7 +76,7 @@ function liveWeight(raw, fallback) {
 
 /** 这件东西是不是真的躺在背包里了（搬运可能还在路上，也可能被取消）。 */
 function carriedItem(raw, id) {
-  const items = lib.asList((raw || {}).inventory && raw.inventory.items);
+  const items = lib.asList((raw || {}) && raw.inventory && raw.inventory.items);
   return items.some((item) => Number(item.id) === Number(id));
 }
 
@@ -139,7 +139,7 @@ export function* run(params, ctx) {
   if (candidates.length === 0) return ctx.done("附近没有匹配的东西");
 
   // 「当前装得下」的排前面：一件 5 公斤的护肩不该压在 0.2 公斤的止痛药前面，
-  // 也不该让它把整轮的节奏带到「装不下 → 收工」。
+  // 也不该让整轮的节奏被它带到「装不下 → 收工」。
   const roomAtStart = Math.max(0, Math.min(budget, maxWeight) - carried);
   for (const entry of candidates) {
     entry.fitsAtStart = entry.weight <= roomAtStart + 1e-6 || entry.weight <= TINY_ITEM;
@@ -162,18 +162,22 @@ export function* run(params, ctx) {
     });
   }
 
-  yield ctx.emit("找到 " + candidates.length + " 件匹配，负重 " + carried.toFixed(2) + "/" + maxWeight, "act");
+  yield ctx.emit(
+    "找到 " + candidates.length + " 件匹配，负重 " + carried.toFixed(2) + "/" + maxWeight,
+    "act"
+  );
 
   /** containerKey 的接近结果：true = 到位；"bad" = 这条路走不通，别再试。 */
   const approached = {};
   let approachMisses = 0;
   let heavySkipped = 0;
+  let pulled = 0;
   let lastError = "";
 
   for (const entry of candidates) {
     if (taken >= maxItems) break;
 
-    // 逐件试装：装不下就跳过这一件，continue 到下一件（重的沉底，轻的照样拿走）。
+    // 逐件试装：装不下就跳过这一件，继续看下一件（重的自然沉底，轻的照样拿走）。
     if (!fitsNow(entry.weight, carried, budget, maxWeight)) {
       heavySkipped += 1;
       continue;
@@ -186,7 +190,7 @@ export function* run(params, ctx) {
       if (!approach || approach.ok !== true) {
         approached[key] = "bad";
         approachMisses += 1;
-        if (approachMisses >= 3) {
+        if (approachMisses >= MISS_LIMIT) {
           yield ctx.emit("路被挡住了", "warn");
           break;
         }
@@ -208,6 +212,7 @@ export function* run(params, ctx) {
       }
       continue;
     }
+    pulled += 1;
 
     // 桥说 ok 只代表意图被接受。搬运动作异步落地，所以回读允许等：
     // waitUntil 每回合只 emit 一行空浮字，零身体意图，不会顶掉正在跑的搬运。
@@ -219,7 +224,7 @@ export function* run(params, ctx) {
 
     if (!landed) {
       // 还没验到：再催一次同一笔搬运。「同一个意图重复下达等于续租」，
-      // 不会多搬一件；东西如果已经在路上，这一下只是把它推完。
+      // 不会多搬一件；东西如果还在路上，这一下只是把它推完。
       const again = yield ctx.call("transfer_item", request);
       if (!again || again.ok !== true) {
         lastError = again && again.error ? String(again.error) : lastError || "重试也被拒";
@@ -241,12 +246,9 @@ export function* run(params, ctx) {
     }
 
     // 等也等了、催也催了，还是不在包里 —— 这一件才算真 miss。
-    missedCount: {
-      carried = liveWeight(after, carried);
-      misses += 1;
-      lastError = lastError || "搬运被取消";
-      break missedCount;
-    }
+    carried = liveWeight(after, carried);
+    misses += 1;
+    lastError = lastError || "搬运没落地";
     if (misses >= MISS_LIMIT) {
       yield ctx.emit("手不听使唤，先停下", "warn");
       break;
@@ -260,16 +262,14 @@ export function* run(params, ctx) {
           carried.toFixed(2) + "/" + maxWeight + "，预算 " + budget.toFixed(1) + "）"
       );
     }
+    const note = lastError ? "（" + lastError + "）" : "（回读背包始终没看到它们）";
     if (heavySkipped > 0) {
       return ctx.done(
-        "找到 " + candidates.length + " 件匹配，" + heavySkipped + " 件装不下，其余没搬进来" +
-          (lastError ? "（" + lastError + "）" : "")
+        "找到 " + candidates.length + " 件匹配，" + heavySkipped + " 件太重跳过，" +
+          "其余 " + pulled + " 次搬运没落地" + note
       );
     }
-    return ctx.done(
-      "找到 " + candidates.length + " 件匹配，但一件都没搬进来" +
-        (lastError ? "（" + lastError + "）" : "（回读背包始终没看到它们）")
-    );
+    return ctx.done("找到 " + candidates.length + " 件匹配，但一件都没搬进来" + note);
   }
 
   const tail = heavySkipped > 0 ? "，" + heavySkipped + " 件太重跳过" : "";
