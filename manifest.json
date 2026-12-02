@@ -17,9 +17,9 @@
       "summary": "第 3 代僵尸贴 0.5m 咬死，原因是 guard 用直线距离判威胁、只逃 6 格，还和 tactics/motion 每帧互相取消。改为：真实威胁判据（hostileNearest / pinned），逃跑动作统一取自 lib/flee（固定 22 格、run true，与另外两个槽位字面一致即续租）；血量 ≤4…"
     },
     "reflex/tactics.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "tactics 原来自己算方向、自己定步长（无武器逃 16 格、有武器 14 格），和 guard 的 22 格、motion 的 4 格每帧互相取消；且 nav_head 没有关掉导航护栏的余地，2.8 格内有僵尸时命令直接被驳回。现改为所有撤离统一调用 lib.flee.action（nav_goto 具体落点 …"
+      "summary": "第 5 代逃跑方位把角色送进另一群僵尸：背离方位净空<3 就丢弃，改挑 clearDist 最大的扇区，造成「净空 20 但里面站着 2 只」。改为扇区打分 clearDist - 6*zombies - (有僵尸再 -5)，solid/wall 且净空<2 的扇区直接排除，背离方位只在分数不低于最优 0.5 时采用…"
     },
     "reflex/motion.js": {
       "version": 3,
