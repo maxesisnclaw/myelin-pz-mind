@@ -12,9 +12,9 @@
       "summary": "signals 里原来没有 landmarks / sectors / gear 三块信息，反射和技能无从判断「哪个方向能走」与「背包里还有没有武器和吃喝」。新增三个只读投影（地标按 distance 升序取前 5、扇区只留 dir/clearDist/blockedBy/zombies/nearestZombie …"
     },
     "reflex/guard.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "第 3 代僵尸贴 0.5m 咬死，原因是 guard 用直线距离判威胁、只逃 6 格，还和 tactics/motion 每帧互相取消。改为：真实威胁判据（hostileNearest / pinned），逃跑动作统一取自 lib/flee（固定 22 格、run true，与另外两个槽位字面一致即续租）；血量 ≤4…"
+      "summary": "撤离一旦被导航层驳回（nav_failed / blocked_by_zombies），重复下发同一个 nav_goto 只是重复失败；在 REJECT_WINDOW_MS 窗口内改为下发 combat_stance peel_retreat 把身体从僵尸身上解出来。同时把兜底撤离动作从 nav_head 换成 na…"
     },
     "reflex/tactics.js": {
       "version": 4,
