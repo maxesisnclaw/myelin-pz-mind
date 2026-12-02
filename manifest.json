@@ -72,9 +72,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，sweep_area 内部仍有一份本地优先级表（无 fabric），bestPick 里 rank[fabric] 为 undefined 会让 score 变成 NaN，导致布料永远选不中（换了个地方犯同一个错）；且收工摘要用本地 TIER_LABEL/TIER_O…"
     },
     "skills/find_dressing.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "左脚抓伤已感染、疼痛近 5，而 treat_wounds 只能报「没有可用绷带」；需要一条专门的补给链路：先在包里找敷料，再去附近容器（含可撕衣物）找，拿到后包扎并回读确认，找不到就兜一圈再回来，避免把感染伤口晾着。"
+      "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
     },
     "skills/make_bandage.js": {
       "version": 4,
