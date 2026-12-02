@@ -12,9 +12,9 @@
       "summary": "第 7 代真正的死因是赤脚跑步把双脚磨烂（shoesCondition 一直 null，Foot_L/Foot_R 全程 scratched + woundInfected，Foot_R 疼痛 20.36、局部 health 0）。反射层需要一眼看出「赤脚」和「脚上有伤」，所以 signals.vitals 里补 b…"
     },
     "reflex/guard.js": {
-      "version": 16,
+      "version": 17,
       "revertCount": 2,
-      "summary": "第 7 代真正的死因是赤脚跑步：shoesCondition 全程 null，Foot_L/Foot_R 一路 scratched+woundInfected，Foot_R 疼痛 20.36、局部 health 0，血量 100%→60%。guard 加一条仅次于濒死的规则：barefoot && feetWound…"
+      "summary": "第 3 条 dressing_search_abort 只判「有流血 + 4 米内有僵尸」，街区里恒真，4Hz 抢身体下发 fleeAction，把 transfer_item / equip_weapon / nav_approach / run_skill 全部顶掉（两次 transfer_item 桥都 acc…"
     },
     "reflex/tactics.js": {
       "version": 5,

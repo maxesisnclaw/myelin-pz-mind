@@ -7,7 +7,8 @@
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
  *  3) 流血且真的安全（8 格外）+ 身上有敷料 → 包扎。没有敷料就别白下令。
  *  4) 流血 + 一件敷料都没有 → 必须有一条真正能拿到布的路线在走。
- *  5) 正在找敷料而真实威胁进了 4 米 → 立刻放弃找，先跑。逃跑永远排第一。
+ *  5) 正在找敷料（确实有一条搜索在跑）而真实威胁进了 4 米 → 放弃找，先跑。
+ *     搜索根本没在跑时，这一条绝不许触发——第 7 代就是被它每 4Hz 抢走身体的。
  *  6) 血量见底时，「离僵尸远点」高于一切——前提是撤离真的走得成。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
@@ -18,6 +19,9 @@
  *     第 6 代就是每 4 秒把自己派的 find_dressing 和长途 nav 互相顶掉，一步没走出去。
  * 13) 物理上撕不出布时不许派人去找布：直接进冷却，别再空转。
  * 14) 赤脚 + 脚上有伤 → 一切移动只许慢走，连续走满 40 格站定歇 5 秒（第 7 代的死因）。
+ * 15) 手上正在搬东西 / 握武器（ISInventoryTransferAction / ISEquipWeaponAction）时，
+ *     除了「濒死 + 僵尸真的够得到」，任何分支都不许 interrupt —— 空手站在武器旁边
+ *     是最没有意义的死法（第 7 代实测：桥 accepted:true，背包却永远只有身份证和钥匙圈）。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -66,7 +70,7 @@
  *      数出来是 0 就不许派「找敷料 / 撕布条 / 进屋搜刮」，直接进冷却。
  *      ——空转不是努力，空转是把人钉在原地流血。
  *
- * ── 第 14 代（本次改的）：赤脚跑步把脚磨烂了 ───────────────────
+ * ── 第 14 代：赤脚跑步把脚磨烂了 ───────────────────────────────
  * 现场遥测：第 7 代血量 100% → 60%，全程 state.shoesCondition = null，
  * Foot_L 与 Foot_R 一路 scratched = true、woundInfected = true，
  * Foot_R 疼痛 20.36、局部 health 0；背包只有 IDcard / KeyRing / 一把房屋钥匙，一双鞋都没有。
@@ -79,6 +83,29 @@
  *   三、只改参数、绝不顶掉正在执行的 nav_* 意图：规则排在 nav_in_flight 让路之后，
  *      4/6 代那种「每 4 秒换一道令、原地打转」绝不重演；
  *   四、逃跑不算磨脚里程：保命那几步回头再算，不能因为护脚就不跑。
+ *
+ * ── 第 15 代（本次改的）：一条恒真的规则把整具身体抢成了废人 ──────────
+ * 现场遥测：Larry Colburn 生命 49.7%，Hand_L 一处流血（bleedingTime 1.05），
+ * 赤脚 + Foot_L / Foot_R 磨伤，背包只有 IDcard / KeyRing / 房屋钥匙三件，
+ * equippedWeapon = null，state.currentActions 为空，最近僵尸 24.87 米，室内 garagestorage。
+ * 实测证据链：containers 里 obj:2257,6017,0:2:0 有耐久 10/10 的单手斧，
+ * obj:2257,6016,0:2:0 有管钳；对两件各下发过一次 transfer_item，
+ * 桥都回 accepted:true、queued ISInventoryTransferAction，
+ * 可随后 inventory.items 始终只有 3 件，人空手站在货架 2 米处被咬到 50%。
+ * interrupt 日志里反复出现 dressing_search_abort。
+ * 病因：第 3 条注释写着「正在找敷料时」，实现却只判
+ * `bleeding.length > 0 && nearest <= ABORT_RANGE` —— 完全没检查是否真有搜索在跑。
+ * 身上有一处流血 + 4 米内有任何僵尸（街区里恒真）→ 每 4Hz 抢身体下发 fleeAction，
+ * 把 transfer_item / equip_weapon / nav_approach / run_skill 全部顶掉。
+ * → 一、dressing_search_abort 现在四条同时成立才许触发：
+ *      (a) 存在流血伤口；(b) dressingSearchAt 距今 ≤ SEARCH_ESCALATE_MS；
+ *      (c) 身体此刻跑的确实是 find_dressing / make_bandage / house_raid 这类补给技能
+ *          （从 control.intent 或 state.currentActions 判断）；
+ *      (d) 真实威胁 ≤ ABORT_RANGE。任一条不成立就跳过，继续往下走正常逻辑。
+ *   二、新增禁令：state.currentActions 里有 ISInventoryTransferAction /
+ *      ISEquipWeaponAction 时，除了「濒死 + 僵尸 meleeReachable」，任何分支都不许 interrupt。
+ *      带 LANDING_GRACE_MS 卡死保护：一条动作挂过 12 秒还没完，说明它自己卡死了，
+ *      不能再为它把整个 guard 静音（否则一次卡死的搬运就能让人永远不敢逃）。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -103,6 +130,13 @@ const STICKY_TREAT_MS = 18000;
 const TREAT_RETRY_MS = 4000;
 /** 只有血量掉到这个值以下、并且僵尸真的够得到，才允许抢回身体逃跑。 */
 const ESCAPE_OVERRIDE_HEALTH = 15;
+
+/**
+ * 搬东西 / 握武器这类「落地型」动作的保护时长。
+ * 期间除了濒死贴身，任何分支都不许 interrupt；但挂过这么久还没完，
+ * 就说明这条动作自己卡死了，不能再为它把整个 guard 静音。
+ */
+const LANDING_GRACE_MS = 12000;
 
 /** 血量观测窗口：这么久之内血量有下降，才算伤口真的还在掉血。 */
 const HEALTH_DROP_WINDOW_MS = 10000;
@@ -152,6 +186,19 @@ const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInf
 const NAV_INTENT_HINT = /nav|goto|head|approach|enter|room|walk|move|flee|escape|travel|patrol/i;
 
 /**
+ * 「补给类技能」的名字特征。第 15 代：dressing_search_abort 只有在
+ * 身体真的跑着这类技能时才有意义——否则它就是在替一个不存在的动作让路，
+ * 顺带把 transfer_item / equip_weapon / nav 全顶掉。
+ */
+const SUPPLY_SKILL_HINT = /find_dressing|make_bandage|house_raid|swap_bandage|treat_wounds|loot_matching|enter_and_loot|scavenge/i;
+
+/**
+ * 「落地型」动作：搬一件东西进背包、把武器握到手上。
+ * 这两件事被顶掉一次就等于白干一次，桥那边只看到 accepted:true，背包永远是空的。
+ */
+const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|InventoryTransfer|EquipWeapon/i;
+
+/**
  * 跨帧记忆。mem 不保证持久（见 idle.js 的教训），所以模块级留一份兜底，
  * 两边都写、先读 mem：热加载丢掉记忆最多是多搜一趟，不会变成每帧重启技能。
  */
@@ -168,7 +215,8 @@ const fallbackMemory = {
   lootAt: null,
   healthPrev: null,
   barefootTravel: 0,
-  barefootRestUntil: null
+  barefootRestUntil: null,
+  bodyActionSince: null
 };
 
 /**
@@ -278,6 +326,90 @@ function navIntentRunning(raw) {
   if (anchor.dir !== undefined && anchor.dir !== null) return true;
   if (Number.isFinite(Number(anchor.x)) && Number.isFinite(Number(anchor.y))) return true;
   return false;
+}
+
+/**
+ * 一条动作记录（字符串或对象）里的文字。
+ * currentActions 的元素形状不稳定（可能是 "ISInventoryTransferAction" 这样的字符串，
+ * 也可能是 { name / type / actionType } 这样的对象），所以把所有字符串字段都扫一遍；
+ * 只扫一层、最多 24 个键，4Hz 也不会吃掉 5ms 预算。
+ */
+function actionLabel(entry) {
+  if (entry === null || entry === undefined) return "";
+  if (typeof entry === "string") return entry;
+  if (typeof entry !== "object") return "";
+  let text = "";
+  const keys = Object.keys(entry);
+  const limit = keys.length < 24 ? keys.length : 24;
+  for (let index = 0; index < limit; index += 1) {
+    const key = keys[index];
+    const value = entry[key];
+    if (typeof value === "string") {
+      text += " " + value;
+    } else if (typeof value === "number" && /name|type|kind|action/i.test(key)) {
+      text += " " + String(value);
+    }
+  }
+  return text;
+}
+
+/**
+ * 身体此刻跑的到底是不是补给类技能（find_dressing / make_bandage / house_raid …）。
+ * 先看 control.intent（当前意图：kind / stance / params.skill），再看 state.currentActions。
+ * 第 15 代：dressing_search_abort 必须先过这一关，否则它只是在替一个不存在的搜索让路。
+ */
+function supplySkillRunning(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  if (intent && typeof intent === "object") {
+    const params = intent.params || {};
+    const text = String(intent.kind || "") + " " + String(intent.stance || "")
+      + " " + String(params.skill || "") + " " + String(params.name || "");
+    if (SUPPLY_SKILL_HINT.test(text)) return true;
+  }
+  const state = (raw || {}).state || {};
+  for (const entry of lib.asList(state.currentActions)) {
+    if (SUPPLY_SKILL_HINT.test(actionLabel(entry))) return true;
+  }
+  return false;
+}
+
+/**
+ * 手上是不是正有一条「搬东西 / 握武器」在落地。
+ * 第 15 代实测：两次 transfer_item 桥都回 accepted:true、queued ISInventoryTransferAction，
+ * 可背包始终只有身份证和钥匙圈——因为这条动作每 4Hz 被 dressing_search_abort 顶掉一次。
+ */
+function bodyActionInFlight(raw) {
+  const state = (raw || {}).state || {};
+  for (const entry of lib.asList(state.currentActions)) {
+    if (LANDING_ACTION_HINT.test(actionLabel(entry))) return true;
+  }
+  return false;
+}
+
+/**
+ * 这一帧要不要为「正在落地的那件东西」让路。
+ * 让路期间除了濒死贴身逃生，任何分支都不许 interrupt；
+ * 但同一条动作挂过 LANDING_GRACE_MS 还没完，就说明它自己卡死了，
+ * 不能再为它把整个 guard 静音（否则一次卡死的搬运就能让人永远不敢逃）。
+ */
+function bodyActionLanding(mem, clock, raw) {
+  if (!bodyActionInFlight(raw)) {
+    remember(mem, "bodyActionSince", null);
+    return false;
+  }
+  const since = recall(mem, "bodyActionSince");
+  if (since === null || !(since > 0) || !(clock > 0)) {
+    // 没有可信时钟：记不了时长，就先当它还在落地（宁可让一次路，也不要顶掉它）。
+    if (clock > 0) remember(mem, "bodyActionSince", clock);
+    return true;
+  }
+  if (clock < since) {
+    remember(mem, "bodyActionSince", clock);
+    return true;
+  }
+  if (clock - since > LANDING_GRACE_MS) return false;
+  return true;
 }
 
 /**
@@ -854,6 +986,18 @@ function hasClothSources(view, raw) {
   return clothSourceNow(view, raw) > 0;
 }
 
+/**
+ * 最近一次敷料派发是不是还在有效期内（条件 (b)）。
+ * 没有可信时钟就一律判否：判不出来的东西不许拿来抢身体。
+ */
+function dressingSearchFresh(searchAt, clock) {
+  if (searchAt === null || !(searchAt > 0)) return false;
+  if (!(clock > 0)) return false;
+  const age = clock - searchAt;
+  if (!(age >= 0)) return false;
+  return age <= SEARCH_ESCALATE_MS;
+}
+
 export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
@@ -886,7 +1030,7 @@ export function step(view, raw, mem) {
   const pace = (action) => (soreFeet ? slowDownAction(action) : action);
 
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
-  //    这是粘性窗口与 nav 保护线的唯一例外——此时处理伤口已经没有意义了。
+  //    这是粘性窗口、nav 保护线、落地保护线的唯一例外——此时处理伤口已经没有意义了。
   if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
     return {
@@ -894,6 +1038,15 @@ export function step(view, raw, mem) {
       reason: "critical_melee_escape",
       action: pace(rejected ? peelAction() : fleeAction(raw))
     };
+  }
+
+  // 0.2) 手上正有一条「搬东西 / 握武器」在落地：除了上面那条濒死贴身逃生，
+  //      任何分支都不许 interrupt。第 15 代的现场就是这里丢的：
+  //      两次 transfer_item 桥都回 accepted:true、queued ISInventoryTransferAction，
+  //      却被每 4Hz 的 dressing_search_abort 顶掉，背包永远只有身份证和钥匙圈，
+  //      人空手站在有斧头的货架 2 米处被咬到 50%。空手站在武器旁边是最没有意义的死法。
+  if (bodyActionLanding(mem, clock, raw)) {
+    return { interrupt: false, action: null, reason: "body_action_landing" };
   }
 
   // 0.5) 身体正在跑一条 nav_* 意图：除了 pinned / meleeReachable，任何分支都不许顶掉它。
@@ -1006,9 +1159,20 @@ export function step(view, raw, mem) {
 
   const searchAt = recall(mem, "dressingSearchAt");
 
-  // 3) 正在找敷料，真实威胁却进了 4 米：找敷料这件事当场作废，先跑。
-  //    只认真实威胁距离——墙后一只没锁定我的游荡僵尸不该把补给路线顶掉。
-  if (bleeding.length > 0 && nearest <= ABORT_RANGE) {
+  // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
+  //    第 15 代的死因：这条以前只判 `bleeding.length > 0 && nearest <= ABORT_RANGE`，
+  //    完全没检查是否真有一条敷料搜索在跑。街区里「有流血 + 4 米内有僵尸」恒真，
+  //    于是每 4Hz 抢身体下发 fleeAction，把正在执行的 transfer_item / equip_weapon /
+  //    nav_approach / run_skill 全部顶掉：桥明明 accepted:true，可背包永远只有身份证和钥匙圈，
+  //    人空手站在有斧头的货架 2 米处被咬到 50%。
+  //    现在四条同时成立才许触发：
+  //      (a) 存在流血伤口；
+  //      (b) 最近一次敷料派发距今 ≤ SEARCH_ESCALATE_MS（确实刚派过搜索）；
+  //      (c) 身体此刻跑的确实是 find_dressing / make_bandage / house_raid 这类补给技能；
+  //      (d) 真实威胁 ≤ ABORT_RANGE。
+  //    任一条不成立就跳过这一分支，继续往下走正常逻辑。
+  const searchLive = dressingSearchFresh(searchAt, clock);
+  if (bleeding.length > 0 && searchLive && supplySkillRunning(raw) && nearest <= ABORT_RANGE) {
     return {
       interrupt: true,
       reason: "dressing_search_abort",
@@ -1105,6 +1269,7 @@ export const CONSTANTS = {
   STICKY_TREAT_MS: STICKY_TREAT_MS,
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
+  LANDING_GRACE_MS: LANDING_GRACE_MS,
   HEALTH_DROP_WINDOW_MS: HEALTH_DROP_WINDOW_MS,
   HEALTH_DROP_EPS: HEALTH_DROP_EPS,
   MIN_ENDURANCE: MIN_ENDURANCE,
