@@ -1,4 +1,12 @@
 /** Raw state in, one readable frame out: the only shape reflexes, skills and L2 have to agree on. */
+
+/** Safety floors: below/above these the body is already paying for it, so the summary must say so. */
+const NEED_LIMITS = { thirst: 0.15, hunger: 0.25, fatigue: 0.7 };
+
+function isNum(value) {
+  return typeof value === "number" && isFinite(value);
+}
+
 function readWounds(state) {
   return lib.asList(state.injuries).map((injury) => ({
     part: injury.part,
@@ -34,6 +42,24 @@ function readThreats(state, control) {
   };
 }
 
+/** Booleans read off the already projected vitals, so the summary and the flags can never disagree. */
+function readNeeds(vitals) {
+  return {
+    thirsty: isNum(vitals.thirst) && vitals.thirst <= NEED_LIMITS.thirst,
+    hungry: isNum(vitals.hunger) && vitals.hunger <= NEED_LIMITS.hunger,
+    tired: isNum(vitals.fatigue) && vitals.fatigue >= NEED_LIMITS.fatigue
+  };
+}
+
+/** Short tags, only for the needs that are actually out of bounds. Silent when everything is comfortable. */
+function needTags(vitals, needs) {
+  const tags = [];
+  if (needs.tired) tags.push(`疲劳 ${vitals.fatigue}`);
+  if (needs.thirsty) tags.push(`口渴 ${vitals.thirst}`);
+  if (needs.hungry) tags.push(`饥饿 ${vitals.hunger}`);
+  return tags.join(" ");
+}
+
 export function project(raw) {
   const root = raw || {};
   const state = root.state || {};
@@ -47,6 +73,18 @@ export function project(raw) {
   const helicopter = state.helicopter || {};
   const nearestBox = boxes.reduce((best, box) => Math.min(best, Number(box.distance) || Infinity), Infinity);
 
+  const vitals = {
+    health: lib.roundNumber(state.bodyHealth),
+    endurance: lib.roundNumber(state.endurance, 2),
+    fatigue: lib.roundNumber(state.fatigue, 2),
+    hunger: lib.roundNumber(state.hunger, 2),
+    thirst: lib.roundNumber(state.thirst, 2),
+    pain: lib.roundNumber(state.pain, 2),
+    inventoryWeight: lib.roundNumber(state.inventoryWeight, 2),
+    maxWeight: lib.roundNumber(state.maxWeight, 2)
+  };
+  const needs = readNeeds(vitals);
+
   const signals = {
     identity: {
       name: state.name || "unknown",
@@ -57,14 +95,15 @@ export function project(raw) {
       buildingId: state.buildingId === undefined ? null : state.buildingId
     },
     vitals: {
-      health: lib.roundNumber(state.bodyHealth),
-      endurance: lib.roundNumber(state.endurance, 2),
-      fatigue: lib.roundNumber(state.fatigue, 2),
-      hunger: lib.roundNumber(state.hunger, 2),
-      thirst: lib.roundNumber(state.thirst, 2),
-      pain: lib.roundNumber(state.pain, 2),
-      inventoryWeight: lib.roundNumber(state.inventoryWeight, 2),
-      maxWeight: lib.roundNumber(state.maxWeight, 2)
+      health: vitals.health,
+      endurance: vitals.endurance,
+      fatigue: vitals.fatigue,
+      hunger: vitals.hunger,
+      thirst: vitals.thirst,
+      pain: vitals.pain,
+      inventoryWeight: vitals.inventoryWeight,
+      maxWeight: vitals.maxWeight,
+      needs: needs
     },
     wounds: wounds,
     bleedingCount: unbandaged.length,
@@ -95,6 +134,8 @@ export function project(raw) {
   const place = signals.identity.outside ? "室外" : `室内 ${signals.identity.roomName || ""}`.trim();
   const closest = threats.nearest === null ? "附近无威胁" : `最近僵尸 ${threats.nearest}m`;
   const blood = unbandaged.length === 0 ? "" : ` 流血 ${unbandaged.length} 处(${unbandaged.map((wound) => wound.part).join("、")})`;
-  const summaryText = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood} ${weaponText} ${closest} ${place}`;
+  const tags = needTags(vitals, needs);
+  const needsText = tags === "" ? "" : ` ${tags}`;
+  const summaryText = `${signals.identity.name} 生命 ${signals.vitals.health}%${blood}${needsText} ${weaponText} ${closest} ${place}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }

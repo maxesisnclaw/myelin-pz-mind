@@ -7,9 +7,9 @@
       "summary": "pure geometry: distance, compass, retreat direction, weight ratio"
     },
     "perception/view.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "projection of raw state into summaryText + signals"
+      "summary": "摘要漏掉了口渴 0.08 这类致命数值；现在疲劳>=0.7、口渴<=0.15、饥饿<=0.25 时以「疲劳 0.84」式短标签进入 summaryText，并在 signals.vitals.needs 里给出 thirsty/hungry/tired 三个布尔给反射和技能直接用，其余字段保持不变。"
     },
     "reflex/guard.js": {
       "version": 3,
