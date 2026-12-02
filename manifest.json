@@ -17,9 +17,9 @@
       "summary": "第 3 条 dressing_search_abort 只判「有流血 + 4 米内有僵尸」，街区里恒真，4Hz 抢身体下发 fleeAction，把 transfer_item / equip_weapon / nav_approach / run_skill 全部顶掉（两次 transfer_item 桥都 acc…"
     },
     "reflex/tactics.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "nearestHostile 里 Number(threats.hostileNearest) 把 null（一只真实威胁都没有）读成 0，nearest < FLEE_RADIUS 恒成立，每帧下发 fleeAction，intent seq 4025→4138 把身体推着走。改为只认 typeof === \"nu…"
+      "summary": "现场铁证：state.recentActions 里 ISWalkToTimedAction 与 ISInventoryTransferAction 在同一个 tick 双双 cancelled（preempt 签名），control.intent 恒为 navigate/head、seq 涨到 4323，而最近僵尸…"
     },
     "reflex/motion.js": {
       "version": 3,
