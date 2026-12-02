@@ -12,9 +12,9 @@
       "summary": "现场 doors 快照 3 扇门全部 locked:true、背包没有钥匙，而摘要只写「门 3 个(最近 4m)」，观众和反射都看不出这三扇一扇都过不去，也看不出 sectors 那句「南面 door_openable」是假的。在原有那一次 doors 循环里多累加 lockedDoors（locked === tr…"
     },
     "reflex/guard.js": {
-      "version": 33,
+      "version": 34,
       "revertCount": 3,
-      "summary": "guard 的 supplyOf 里留着第二套供给判据（fluid.amount > 0 就算「有水」），完全不看 poisonous/tainted，背包里一瓶漂白剂就被算成有水并派 eat_drink；food 那一侧也没查 dangerousUncooked。改成统一复用 lib/value 的 isEdibl…"
+      "summary": "stepInner 开头 Number(vitals.health) 把 perception 用 roundNumber(state.bodyHealth) 生成的假 0 当成真 0（roundNumber(null) === 0），穿过全部 isFinite 保护，导致 low_health_escape 每帧逃…"
     },
     "reflex/tactics.js": {
       "version": 10,

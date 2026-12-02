@@ -33,6 +33,27 @@
  * 顺带把 supplyOf 改成真正按需：只有饥渴数值真的过线那一帧才清点背包，
  * 平时这一帧连一次库存遍历都不做（原本是无条件调用的）。
  *
+ * ── 本版修的账：血量读不到就当成 0 血（第 35 代）──────────────────────
+ * 病原与 reflex/tactics.js 第 20 代是同一个病，只是换了文件、换了入口：
+ * perception/view.js 里 `vitals.health = lib.roundNumber(state.bodyHealth)`，
+ * 而 roundNumber(null) === 0 —— 原始数据一缺 bodyHealth，投影层给出的正是一个
+ * 完美的「血 0」，而且 Number.isFinite(0) 为真，于是本文件所有 isFinite 保护
+ * 全部形同虚设。后果有两条：
+ *   ① lowHealth（≤ CRITICAL_HEALTH 40）立刻为真，12 格内有僵尸就每帧下发
+ *      low_health_escape 全速逃离；
+ *   ② 僵尸伸手可及时还会命中 ESCAPE_OVERRIDE_HEALTH（≤ 15），
+ *      去抢一具正在挥砍的身体（meleeGate 的濒死例外同样被这个假 0 骗开放行）。
+ * → 一、stepInner 开头那句 `Number(vitals.health)` 换成 healthStrict(view, raw)；
+ *   二、healthStrict 里投影层给出的 **0** 必须由 raw 里的真 0 字段背书才采信，
+ *      否则继续往 raw.state.bodyHealth → raw.state.health 回退，全取不到返回 null；
+ *   三、null 的语义是「不知道」，一律按「不濒死、不逃」处理：
+ *      ESCAPE_OVERRIDE_HEALTH、low_health_escape、runBlocked 里那条
+ *      health ≤ PANIC_HEALTH 全部显式要求 health !== null 才可能成立 ——
+ *      逃生与抢身体的例外一个字都没有放宽；
+ *   四、healthDropping / noteHealth 本来就自带 isFinite 闸门，一个字都没动；
+ *      没有改任何常量数值，没有改四条老硬闸门，没有新增每帧遍历
+ *      （healthStrict 只是几次字段读取）。
+ *
  * ── 底线清单（每条都是现场真出过事的）──────────────────────────────
  *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee（扁平导出：lib.action）。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
@@ -41,6 +62,8 @@
  *  5) 正在找敷料（确实有一条搜索在跑）而真实威胁进了 4 米 → 放弃找，先跑。
  *     搜索根本没在跑时，这一条绝不许触发——第 7 代就是被它每 4Hz 抢走身体的。
  *  6) 血量见底时，「离僵尸远点」高于一切——前提是撤离真的走得成。
+ *     第 35 代：这里的「血量见底」必须是一个真数字；health 为 null（不知道）时
+ *     这一条不成立 —— 缺数据不许冒充濒死，也不许冒充健康。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *     「有供应」只认 lib/value 的 isEdibleFood / isDrinkItem —— 见上面那一节。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
@@ -74,6 +97,7 @@
  * 22) 赤脚兜底且**附近没有真实威胁**、血量又 > 25 时，由 guard 下发的移动才降成慢走；
  *     只要真实威胁进了 ESCAPE_RUN_RANGE（14 格），runBlocked 一律为 false ——
  *     赤脚也允许跑，磨脚远不如被咬致命（第 24 代）。
+ *     第 35 代：这里的「血量 > 25」同样只认真数字，null 时这一小句不成立。
  * 23) **赤脚兜底就是硬闸门**（第 23 代）—— 出口处统一执行（barefootGate），
  *     进门第一件事仍是 barefootNow()：有鞋直接原样放行，一个字段都不改：
  *     ① 只要真的赤脚，**任何** run:true 的意图一律不下发；
@@ -110,6 +134,9 @@
  *     鞋在脚上（shoesCondition > 0）时，找鞋这件事在 guard 里等于不存在。
  * 31) **供给判据只有一份**（第 34 代）：能不能吃 / 能不能喝一律问 lib/value，
  *     本文件不许再写 `fluid.amount > 0` 这种「液体 = 水」的默认值。
+ * 32) **血量判据也只有一份**（第 35 代）：凡是拿 health 做比较的地方一律走
+ *     healthStrict(view, raw)，null 表示「不知道」，只许按「不濒死、不逃」处理，
+ *     绝不许把任何逃生 / 抢身体的例外放宽一格。
  *
  * ── 鞋子完好时（默认情形）guard 做什么、不做什么 ────────────────────
  *   做：跑药、包扎、吃喝、搜刮、撤离、近战保护、落地保护、搜刮让位，一条都不少。
@@ -166,13 +193,30 @@
  *           ② 缺数据一律按「有鞋」处理，绝不凭空降速；
  *           ③ find_shoes 与 lib/barefoot 保留，但只服务「鞋磨穿 / 脱落」这一种局面；
  *           ④ 第 3–32 代的每一条保命硬闸门、出血链、搜刮让位一个字都没动。
- * 第 34 代（本次）：**「水 3 件」里两件是漂白剂和染发剂**。
+ * 第 34 代：**「水 3 件」里两件是漂白剂和染发剂**。
  *         毒液判据早在 lib/value.js 修好了，可本文件的 supplyOf 还留着第二套：
  *         `fluid.amount > 0` 就算有水 → 渴了派 eat_drink → 技能上桌发现 0 件能喝。
  *         → ① 能吃 / 能喝一律问 lib.isEdibleFood / lib.isDrinkItem，本文件不再自判；
  *           ② 本地兜底保留，但必须带毒液判断（localToxicFluid）；
  *           ③ equipped === true 的仍排除；
  *           ④ supplyOf 改成按需调用：饥渴数值没过线的帧一次库存遍历都不做。
+ * 第 35 代（本次）：**血量读不到就被当成 0 血** —— 这是 tactics 第 20 代那条
+ *         `Number(null) === 0` 的同一个病，只是换了文件、换了入口：
+ *         stepInner 开头一句 `Number(vitals.health)`，而投影层的 vitals.health
+ *         是 lib.roundNumber(state.bodyHealth) 算出来的，roundNumber(null) === 0；
+ *         原始数据一缺 bodyHealth，就得到一个漂亮的假 0，Number.isFinite(0) 还是真，
+ *         本文件所有 isFinite 保护集体失效。于是 lowHealth(≤ 40) 立刻为真、
+ *         12 格内有僵尸就每帧 low_health_escape 全速逃离；僵尸伸手可及时还会命中
+ *         ESCAPE_OVERRIDE_HEALTH(≤ 15)，去抢一具正在挥砍的身体。
+ *         → ① stepInner 改走 healthStrict(view, raw)；
+ *           ② healthStrict 里投影层的 0 必须由 raw 背书，否则按
+ *              raw.state.bodyHealth → raw.state.health 继续回退，全取不到返回 null；
+ *           ③ null = 不知道 → 一律不濒死、不逃：ESCAPE_OVERRIDE_HEALTH、
+ *              low_health_escape、runBlocked 的 health ≤ PANIC_HEALTH 全部显式
+ *              要求 health !== null，逃生例外一格都没放宽；
+ *           ④ healthDropping / noteHealth 自带 isFinite 闸门，一个字没动；
+ *              常量数值、四条老硬闸门、meleeGate / pinned / 止血 / 补给 / 赤脚兜底
+ *              的语义全部原样。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -1107,10 +1151,33 @@ function surroundedCount(raw) {
   return count;
 }
 
-/** 血量：感知层投影优先，取不到退回原始 state；只认真正的 number。 */
+/**
+ * 血量：感知层投影优先，取不到退回原始 state；只认真正的 number。
+ *
+ * ── 第 35 代：投影层给出的 **0** 必须由 raw 背书才采信 ────────────────
+ * perception/view.js 里 `vitals.health = lib.roundNumber(state.bodyHealth)`，
+ * 而 roundNumber(null) === 0 —— 原始数据一缺 bodyHealth，投影层给出的正是一个
+ * 完美的「血 0」，而且 Number.isFinite(0) 为真，本文件所有 isFinite 保护集体失效。
+ * 所以两个投影字段都加一条：值为 0 时不下结论，继续往 raw 里核。
+ * raw 里真有 0 就采信 0（那是真的濒死），raw 里一个血量字段都没有就返回 null。
+ *
+ * 取值顺序（逐级回退）：
+ *   1) signals.vitals.health       —— 非 0 时直接采信；
+ *   2) signals.vitals.bodyHealth   —— 同上（投影层若另给了一份原始字段）；
+ *   3) raw.state.bodyHealth        —— 有数字就采信（包括真 0）；
+ *   4) raw.state.health            —— 同上；
+ *   5) 全取不到 → null（=「不知道」，绝不是 0 血）。
+ * 口径与 reflex/tactics.js 第 20 代的 healthOf 一致：**本文件唯一的血量判据**。
+ */
 function healthStrict(view, raw) {
-  const fromView = strictNumber(vitalsOf(view).health);
-  if (fromView !== null) return fromView;
+  const vitals = vitalsOf(view);
+
+  const fromView = strictNumber(vitals.health);
+  if (fromView !== null && fromView !== 0) return fromView;
+
+  const fromViewBody = strictNumber(vitals.bodyHealth);
+  if (fromViewBody !== null && fromViewBody !== 0) return fromViewBody;
+
   const state = (raw || {}).state || {};
   const body = strictNumber(state.bodyHealth);
   if (body !== null) return body;
@@ -1120,6 +1187,7 @@ function healthStrict(view, raw) {
 /**
  * 这一帧要不要为「正在挥的那一刀」闭嘴。
  * 唯一例外：血量 ≤ 15 且 2.5 格内被 ≥ 2 只僵尸围住。
+ * 第 35 代：health 为 null（不知道）时这个例外视为不满足 —— 缺数据照旧让这一刀落地。
  */
 function meleeGate(view, raw) {
   if (!meleeInFlight(raw)) {
@@ -1595,7 +1663,10 @@ function woundLosingBlood(view, raw) {
   return false;
 }
 
-/** 最近 10 秒内血量有没有真的下降（回升、持平都不算）。 */
+/**
+ * 最近 10 秒内血量有没有真的下降（回升、持平都不算）。
+ * 第 35 代：这个闸门本来就在，health 为 null 时 Number.isFinite 直接把它关掉，一个字没动。
+ */
 function healthDropping(mem, clock, health) {
   if (!Number.isFinite(health)) return false;
   let peak = -Infinity;
@@ -1610,7 +1681,10 @@ function healthDropping(mem, clock, health) {
   return false;
 }
 
-/** 记一帧血量，供下一帧判断「还在不在掉血」。 */
+/**
+ * 记一帧血量，供下一帧判断「还在不在掉血」。
+ * 第 35 代：同样自带 isFinite 闸门 —— null（不知道）不进样本，不会污染历史。
+ */
 function noteHealth(mem, clock, health) {
   if (!Number.isFinite(health)) return;
   if (clock > 0) {
@@ -1652,7 +1726,7 @@ function localEdibleFood(item) {
   return true;
 }
 
-/** 能喝的本地兜底：与 lib/value.isDrinkItem 同口径 —— 没 food 字段、有量、且不是毒液。 */
+/** 能喝的本地兜底：与 lib.isDrinkItem 同口径 —— 没 food 字段、有量、且不是毒液。 */
 function localDrinkItem(item) {
   if (!item) return false;
   if (item.food) return false;
@@ -2228,7 +2302,11 @@ function stepInner(view, raw, mem) {
   const contact = melee || pinned;
   const bleeding = bleedingWounds(view);
   const vitals = vitalsOf(view);
-  const health = Number(vitals.health);
+  // 第 35 代：血量只认 healthStrict。投影层的 vitals.health 是
+  // lib.roundNumber(state.bodyHealth) 算出来的，原始字段一缺就变成一个假 0
+  // （roundNumber(null) === 0），Number.isFinite(0) 还是真 —— 旧写法就是这个入口。
+  // healthStrict 取不到任何真数字时返回 null，含义是「不知道」，不是「0 血」。
+  const health = healthStrict(view, raw);
   const rejected = recentlyRejected(raw);
   const rawTick = Number((raw || {}).tick);
   const clock = Number.isFinite(rawTick) ? rawTick : 0;
@@ -2250,6 +2328,8 @@ function stepInner(view, raw, mem) {
   const rescueMaterial = hasRescueMaterial(counts);
 
   // 先把「还在不在掉血」判出来，再记本帧样本（自己不能算进自己的历史）。
+  // 两个函数本来就自带 Number.isFinite 闸门：health 为 null（不知道）时一律不成立，
+  // 也不会污染样本历史（第 35 代：一个字都没动它们）。
   const losingByHealth = healthDropping(mem, clock, health);
   noteHealth(mem, clock, health);
 
@@ -2270,9 +2350,11 @@ function stepInner(view, raw, mem) {
   // 第 22 条：赤脚兜底且附近没有真实威胁、血还够（> 25）时，移动才降成慢走。
   // 第 24 代：真实威胁进了 ESCAPE_RUN_RANGE（14 格）时 runBlocked 一律 false。
   // 鞋子完好时 barefoot 为 false，runBlocked 恒为 false —— 本世代默认就是全速。
+  // 第 35 代：health 为 null（不知道）时这一小句**不成立** —— 缺数据不是「不濒死」，
+  // 也不是「濒死」，它只是不许成为任何逃生例外的依据（这里从紧：不放行全速跑）。
   const threatClose = Number.isFinite(nearest) && nearest <= ESCAPE_RUN_RANGE;
-  const runBlocked = barefoot && !threatClose
-    && !(Number.isFinite(health) && health <= PANIC_HEALTH);
+  const panicHealth = health !== null && health <= PANIC_HEALTH;
+  const runBlocked = barefoot && !threatClose && !panicHealth;
   // 第 25 条：撤离动作永不降速；僵尸伸手可及 / 贴身时任何移动都保留 run:true。
   const pace = (action) => ((runBlocked && !contact && !isFleeAction(action))
     ? slowDownAction(action)
@@ -2299,7 +2381,9 @@ function stepInner(view, raw, mem) {
   });
 
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
-  if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
+  //    第 35 代：health === null（不知道）时这个例外**不成立** ——
+  //    缺数据绝不放行去抢一具正在挥砍的身体。
+  if (melee && health !== null && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
     return finish(fleeResult(raw, rejected, "critical_melee_escape"));
   }
@@ -2336,7 +2420,10 @@ function stepInner(view, raw, mem) {
 
   // 撤离还走不走得成？走不成的撤离令不是逃跑，是原地打转。
   const stalled = stalledNow(raw);
-  const lowHealth = Number.isFinite(health) && health <= CRITICAL_HEALTH;
+  // 第 35 代：lowHealth 只认真数字。health 为 null（不知道）时一律按「不濒死、不逃」
+  // 处理 —— 这条链的出口就是 low_health_escape（硬闸门，冷却都不吃），
+  // 一个缺数据的假 0 曾经让它每帧全速逃离。
+  const lowHealth = health !== null && health <= CRITICAL_HEALTH;
   const cooling = coolingNow(mem, clock, "searchCooldownUntil");
 
   // 撤离死锁：血量见底 + 伤口真的在掉血 + 撤离连续失败 → 放弃撤离，先处理伤口。
@@ -2398,6 +2485,8 @@ function stepInner(view, raw, mem) {
   }
 
   // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。（硬闸门，未动。）
+  //    第 35 代：这条闸门的入口只有 lowHealth，它已经显式要求 health !== null，
+  //    所以「血量未知」这一帧绝不会伪造出一条 low_health_escape。
   if (lowHealth && nearest < 12) {
     return finish(fleeResult(raw, rejected, "low_health_escape"));
   }
@@ -2478,7 +2567,9 @@ function stepInner(view, raw, mem) {
   // 7) 饥渴兜底。
   const hunger = Number(vitals.hunger);
   const thirst = Number(vitals.thirst);
-  const quiet = bodyFree && nearest > 6 && !(Number.isFinite(health) && health <= PANIC_HEALTH);
+  // 第 35 代：安静档同样只认真数字的 health —— null（不知道）时 panicHealth 为 false，
+  // 也就是「不知道血量」不许冒充「已经慌到不能吃喝」。
+  const quiet = bodyFree && nearest > 6 && !panicHealth;
   if (!quiet) {
     const note = footNote();
     return note === ""
