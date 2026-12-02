@@ -1,21 +1,21 @@
 /**
- * Coroutine skill: walk to nearby containers and take what matches, reporting each pick-up.
+ * Coroutine skill: search nearby containers and take the most valuable things first.
  *
- * 加了两件顺手的事，都是刚才在厨房里想明白的：
- *  - 可以按「类别」筛（Food / Drink / Weapon ...），不用只靠名字片段猜；
- *  - 生肉这类「生吃会出事」的东西默认不吃进包里，除非明确要。
+ * 之前是「按容器距离一个个翻」，结果 2880 卡的大米排在 10 卡的罐头后面。
+ * 现在把所有能看到的候选物放在一起，按每公斤价值排序，再逐个走过去拿。
  */
 
 export const SKILL_META = {
   name: "loot_matching",
-  description: "Search nearby containers and take items matching a name fragment and/or category.",
+  description: "Search nearby containers and take items matching a name fragment and/or category, best value per kilogram first.",
   params: {
     match: "case-insensitive name or type fragment; empty matches everything",
     category: "comma-separated item categories to accept, e.g. Food,Drink; empty accepts all",
     maxWeightRatio: "stop at this fraction of carrying capacity (default 0.8)",
     maxDist: "container search radius in tiles (default 6)",
     maxItems: "stop after this many pick-ups (default unlimited)",
-    allowDangerous: "also take raw/risky food (default false)"
+    allowDangerous: "also take raw/risky food (default false)",
+    rankBy: "density (default) or distance"
   }
 };
 
@@ -38,11 +38,6 @@ function isRisky(item) {
   return food.dangerousUncooked === true || food.rotten === true || food.poison === true || food.tainted === true;
 }
 
-function weightOf(item) {
-  const weight = Number(item && item.weight);
-  return Number.isFinite(weight) ? weight : 0;
-}
-
 export function* run(params, ctx) {
   const options = params || {};
   const fragment = String(options.match || "").toLowerCase();
@@ -55,6 +50,7 @@ export function* run(params, ctx) {
   const maxDistance = Number(options.maxDist) || 6;
   const maxItems = Number(options.maxItems) || Infinity;
   const allowDangerous = options.allowDangerous === true;
+  const rankByDistance = String(options.rankBy || "density").toLowerCase() === "distance";
 
   const view = ctx.view() || {};
   const vitals = (view.signals && view.signals.vitals) || {};
@@ -64,54 +60,68 @@ export function* run(params, ctx) {
   let taken = 0;
 
   const raw = ctx.raw() || {};
-  const boxes = lib.asList((raw.containers || {}).containers);
-  const ordered = boxes
-    .filter((box) => Number(box.distance) <= maxDistance)
-    .slice()
-    .sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
+  const boxes = lib.asList((raw.containers || {}).containers).filter((box) => {
+    return Number(box.distance) <= maxDistance && box.explored !== false;
+  });
 
-  for (const box of ordered) {
+  // 候选池：每一件东西都带着它所在的容器，最后统一排序。
+  const candidates = [];
+  for (const box of boxes) {
+    for (const item of lib.asList(box.items)) {
+      if (!matches(item, fragment)) continue;
+      if (!categoryOk(item, categories)) continue;
+      if (!allowDangerous && isRisky(item)) continue;
+      candidates.push({
+        item: item,
+        box: box,
+        distance: Number(box.distance) || 0,
+        density: lib.densityOf(item)
+      });
+    }
+  }
+
+  if (candidates.length === 0) return ctx.done("附近没有匹配的东西");
+
+  if (rankByDistance) {
+    candidates.sort((a, b) => a.distance - b.distance);
+  } else {
+    candidates.sort((a, b) => {
+      const delta = b.density - a.density;
+      if (Math.abs(delta) > 1e-6) return delta;
+      return a.distance - b.distance;
+    });
+  }
+
+  const visited = {};
+  let emptyRuns = 0;
+  for (const entry of candidates) {
     if (taken >= maxItems) break;
     if (carried >= budget) break;
+    if (lib.weightOf(entry.item) + carried > maxWeight) continue;
 
-    const wanted = lib.asList(box.items).filter((item) => {
-      if (!matches(item, fragment)) return false;
-      if (!categoryOk(item, categories)) return false;
-      if (!allowDangerous && isRisky(item)) return false;
-      return true;
-    });
-    if (wanted.length === 0) {
-      // 这一格里的东西都不想要，但可能还没被「看过」；走近一点让游戏把内容读出来。
-      if (box.explored !== true && taken === 0) {
-        yield ctx.call("nav_approach", { x: box.x, y: box.y, z: box.z });
-        const peek = lib.asList((((ctx.raw() || {}).containers || {}).containers) || []);
-        const again = peek.find((entry) => entry.containerKey === box.containerKey);
-        if (again && lib.asList(again.items).length > 0) {
-          yield ctx.emit("翻开了 " + String(again.type || "容器"), "act");
+    const key = String(entry.box.containerKey);
+    if (visited[key] !== true) {
+      const approach = yield ctx.call("nav_approach", { x: entry.box.x, y: entry.box.y, z: entry.box.z });
+      visited[key] = true;
+      if (!approach || approach.ok !== true) {
+        emptyRuns += 1;
+        if (emptyRuns >= 3) {
+          yield ctx.emit("路被挡住了", "warn");
+          break;
         }
+        continue;
       }
-      continue;
     }
 
-    const approach = yield ctx.call("nav_approach", { x: box.x, y: box.y, z: box.z });
-    if (!approach || approach.ok !== true) {
-      yield ctx.emit("够不到 " + String(box.containerKey), "miss");
-      continue;
-    }
-
-    for (const item of wanted) {
-      if (carried >= budget) break;
-      if (taken >= maxItems) break;
-      const result = yield ctx.call("transfer_item", {
-        itemId: item.id,
-        from: box.containerKey,
-        to: "inventory"
-      });
-      if (result && result.ok === true) {
-        carried += weightOf(item);
-        taken += 1;
-        yield ctx.emit("+1 " + String(item.name), "gain");
-      }
+    const result = yield ctx.call("transfer_item", {
+      itemId: entry.item.id,
+      from: entry.box.containerKey,
+      to: "inventory"
+    });
+    if (result && result.ok === true) {
+      carried += lib.weightOf(entry.item);
+      taken += 1;
+      yield ctx.emit("+1 " + String(entry.item.name), "gain");
     }
   }
 

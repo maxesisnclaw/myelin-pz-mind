@@ -32,9 +32,9 @@
       "summary": "hold position when nothing needs doing"
     },
     "skills/loot_matching.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "厨房里食物类型五花八门，只靠名字片段筛选太笨；补上类别过滤、危险生食默认跳过、件数上限与就近优先。"
+      "summary": "候选物统一进池按价值密度排序，避免重物被轻物挤掉；顺手加了负重上限保护与连续失败退出。"
     },
     "skills/treat_wounds.js": {
       "version": 1,
