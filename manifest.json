@@ -130,6 +130,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "角色在城外约 60 格要回城，耐力 0.15 只能慢走，nav_goto 报远点常 nav_failed（落点被墙/矮栏挡），而 nav_head 按方位一直有效。需要一条远距离移动技能：分段 8~12 格、每段先 nav_goto（run 随 endurance、threatGuard/bleedGuard 关闭、…"
+    },
+    "lib/stamina.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "本代遥测：endurance 被反复下发的走路令钉死在 0 长达 40 分钟，角色一步没挪出空地最后被咬死。把「耐力见底 + 至少 8 秒休息窗口」做成全仓共用判据，供 guard 挡掉 run_skill/nav_*、tactics 与 motion 挡住机会性移动、march 中途歇脚。"
     }
   }
 }
