@@ -190,6 +190,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "自审发现换肩分支的重新定向算错：墙的绝对方位 W = turn(旧朝向, ±90°)，换到另一肩后必须满足 turn(新朝向, ∓90°) = W，解出来新朝向 = 旧朝向 + 180°，而原来写的是 turn(heading, ∓90°)，结果把墙甩到背后、沿空地方向继续走。改为固定掉头 180°，并顺手清掉拐弯计…"
+    },
+    "skills/find_water.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "渴是当前最可能的死因（thirst 0.82 且持续上涨，背包 11 件里没有水，周边容器/门窗都是 0）。需要一条专门把渴解决掉的链路：背包→容器→靠 sectors 进屋，并且所有喝水都走 interact_invoke 的 onDrinkFluid 菜单（带着 expectFn 核对，避免索引错位误触），以回读…"
     }
   }
 }
