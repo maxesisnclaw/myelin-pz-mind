@@ -1,28 +1,31 @@
 /**
  * Coroutine skill: 找一张床，躺下睡觉，直到疲劳降下来。
  *
- * 为什么不能直接 nav_room("bedroom")：
- *   这栋楼里压根没有叫 bedroom 的房间，nav_room 会安静地停在 hall，不报错。
- *   所以只能像找水槽那样，用世界菜单探针在附近格子里找「睡觉」这个选项。
+ * ── 三次弯路（都记在这，别再犯）────────────────────
+ * 1) 直接 nav_room("bedroom")：这栋楼的卧室在 z=1，不带楼层会安静地停在 hall，不报错。
+ *    房间名不可猜，得靠名字 + 楼层。
+ * 2) 第一次扫描把「休息」(onRest) 当成睡觉项，于是“点了休息但疲劳没变”。
+ *    实际上 onRest 只是坐下歇着，不推进时间、压不下疲劳 —— 它必须算 0 分。
+ * 3) 真正的「睡觉」是 ISWorldObjectContextMenu.onSleep，它是 **needs_input** 项：
+ *    不带 confirm 去点会 409 unsupported_interactive_input。技能原先不喂任何输入，
+ *    于是桥跳过了它、退而选了次优的「休息」，还报告“可能不是睡觉项”。
  *
- * 复用 lib/menu.js 的能力（扁平命名空间：lib.menuScan / lib.menuSleepWants）：
- *   1) 逐格发探针，只读不点，认出 label/fn 里带「睡觉」的项
- *   2) 床是设施，占着格子，所以 nav_approach 贴边站
- *   3) 动手后回读 state.fatigue 与 state.isAsleep —— 只认数值变化，不听信“动作已下发”
+ * 现在：用 lib/menu.js 扫菜单 → 只认 onSleep/睡觉 → 自动补 confirm → 回读疲劳数值。
+ * 床在卧室 (2157,6086,z=1)，[1,2] = onSleep。
  *
- * 安全阀：附近有僵尸（6 格内）绝不睡。睡着时无法反应，这是最不能被偷袭的时刻。
+ * 安全阀：6 格内有僵尸绝不睡，睡着时无法反应。
  */
 
 export const SKILL_META = {
   name: "sleep_bed",
-  description: "Probe nearby world squares for a bed's sleep option, stand beside it, sleep, and verify fatigue actually dropped.",
+  description: "Find a bed via world-menu probing, invoke onSleep with the required confirm, and verify fatigue actually drops.",
   params: {
     radius: "搜索半径（格），默认 5",
-    maxSquares: "最多探查多少格，默认 20",
+    maxSquares: "最多探查多少格，默认 24",
     depth: "子菜单最多钻几层，默认 2",
     probes: "每层最多试几个索引，默认 6",
     minThreat: "僵尸近于这个距离就不睡，默认 6",
-    rounds: "最多等几轮回读，默认 6"
+    rounds: "最多等几轮回读，默认 8"
   }
 };
 
@@ -57,11 +60,11 @@ function candidateSquares(cx, cy, radius, limit) {
 export function* run(params, ctx) {
   const options = params || {};
   const radius = Number(options.radius) || 5;
-  const maxSquares = Number(options.maxSquares) || 20;
+  const maxSquares = Number(options.maxSquares) || 24;
   const depth = Number.isFinite(Number(options.depth)) ? Number(options.depth) : 2;
   const probes = Number(options.probes) || 6;
   const minThreat = Number.isFinite(Number(options.minThreat)) ? Number(options.minThreat) : 6;
-  const rounds = Number(options.rounds) || 6;
+  const rounds = Number(options.rounds) || 8;
 
   const startRaw = ctx.raw() || {};
   const state = startRaw.state || {};
@@ -74,7 +77,6 @@ export function* run(params, ctx) {
   if (nearestZombie(startRaw) < minThreat) {
     return ctx.done("附近 " + nearestZombie(startRaw).toFixed(1) + " 格就有僵尸，睡着太危险");
   }
-  if (fatigueBefore >= 0.99) return ctx.done("已经疲劳到顶，躺着也睡不动了");
 
   yield ctx.emit("疲劳 " + fatigueBefore.toFixed(2) + "，找张床", "act");
 
@@ -85,28 +87,28 @@ export function* run(params, ctx) {
     }
 
     const target = lib.menuWorldTarget(square.x, square.y, cz);
-    const entries = yield* lib.menuScan(target, ctx, { depth: depth, probes: probes, maxItems: 40 });
+    const entries = yield* lib.menuScan(target, ctx, { depth: depth, probes: probes, maxItems: 60 });
     if (entries.length === 0) continue;
 
     const ranked = lib.menuScore(entries, lib.menuSleepWants, lib.menuSleepRejects);
     const best = ranked[0];
-    if (!best || best.score <= 0) continue;
+    // 只认真正能推进时间的睡觉项；「休息」压不下疲劳，宁可换下一格。
+    if (!best || best.score < 10) continue;
 
-    yield ctx.emit("这格能睡：" + (best.label || best.fn), "gain");
+    yield ctx.emit("这格有床：" + (best.label || best.fn), "gain");
 
     const approach = yield ctx.call("nav_approach", { x: square.x + 0.5, y: square.y + 0.5, z: cz });
     if (!approach || approach.ok !== true) continue;
 
-    const done = yield ctx.call("interact_invoke", {
-      target: target,
-      path: best.path,
-      expectFn: best.fn || undefined
-    });
-    if (!done || done.ok !== true) continue;
+    // 带上 confirm：onSleep 是 needs_input 项，不喂输入会被 409 拒绝。
+    const attempt = yield* lib.menuInvokeEntry(target, ctx, best, { confirm: true });
+    if (!attempt.ok) {
+      yield ctx.emit("睡觉没能点下去：" + (attempt.needs || "未知原因"), "warn");
+      continue;
+    }
 
     yield ctx.emit("躺下了，等疲劳降下来", "act");
 
-    // 只认数值：疲劳掉下去、或者 isAsleep 变 true 才算真的睡上了。
     for (let round = 0; round < rounds; round += 1) {
       const raw = ctx.raw() || {};
       const after = fatigueOf(raw);
@@ -119,11 +121,11 @@ export function* run(params, ctx) {
         yield ctx.emit("睡着时僵尸贴脸，得醒", "warn");
         return ctx.done("刚躺下就有僵尸靠近，醒了");
       }
-      // 用一次短距离挪动当作“等一帧”，不改变位置太多。
+      // 用一次贴边挪动当作“等一帧”。
       yield ctx.call("nav_approach", { x: square.x + 0.5, y: square.y + 0.5, z: cz });
     }
-    return ctx.done("点了「" + (best.label || best.fn) + "」但疲劳没变，可能这项不是睡觉项");
+    return ctx.done("点下了 onSleep 但疲劳没降，可能还需要别的输入或条件");
   }
 
-  return ctx.done("附近 " + maxSquares + " 个格子里没找到床");
+  return ctx.done("附近没找到真正能睡觉的床（只找到“休息”不算）");
 }

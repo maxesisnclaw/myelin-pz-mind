@@ -97,9 +97,9 @@
       "summary": "实测「睡觉」是 needs_input 项，不带 confirm 会被 409 拒绝，技能因此静默退而点了「休息」（坐下歇着，压不下疲劳）。让公共模块支持把 confirm 等输入透传给 interact_invoke，并自动重试一次；同时把「休息」降到 1 分，避免它冒充睡觉。"
     },
     "skills/sleep_bed.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "nav_room(\"bedroom\") 在这栋楼里静默无效（一直停在 hall 不报错），房间名不可猜。改为用 lib/menu.js 探针在附近格子找「睡觉」项，站到床边，并按疲劳数值回读确认真的睡上了；僵尸 6 格内绝不睡。"
+      "summary": "「睡觉」是要确认框的菜单项，不带 confirm 会被拒；技能因此静默退成「休息」，疲劳纹丝不动。现在只认 onSleep，自动补 confirm，并按疲劳数值判定成败。"
     }
   }
 }
