@@ -12,9 +12,9 @@
       "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
     },
     "reflex/guard.js": {
-      "version": 21,
+      "version": 22,
       "revertCount": 3,
-      "summary": "第 17 代：guard 的流血自救闸门每 4 秒无条件下发 make_bandage 并 interrupt，但现场 12 格内没有任何布源（真正的布在 75 格外的洗衣房 obj:2159,6086,0:2:0），技能每次只回「附近没有能撕成布条的衣服」；实测血 100%→65.8%，右臂 UpperArm_R …"
+      "summary": "软仓 lib 是扁平命名空间：lib.clothSourceCount / carriedDressingCount / carriedClothCount / containerSources / action / pinned / meleeContact / escapeStalled / navFailure…"
     },
     "reflex/tactics.js": {
       "version": 9,

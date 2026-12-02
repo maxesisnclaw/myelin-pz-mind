@@ -3,7 +3,7 @@
  * `interrupt: true` means: stop whatever coroutine is running, this comes first.
  *
  * 底线清单（每条都是现场真出过事的）：
- *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee。
+ *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib/flee（扁平导出：lib.action）。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
  *  3) 流血且真的安全（8 格外）+ 身上有敷料 → 包扎。没有敷料就别白下令。
  *  4) 流血 + 一件敷料都没有 → 必须有一条真正能拿到布的路线在走。
@@ -25,25 +25,25 @@
  * 16) **引擎自己正在挥砍时，这一帧绝不许开口**：currentActions / recentActions 最近 2 条里
  *     出现 zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome
  *     未结束 → 只返回 { interrupt:false, action:null }，绝不发 nav_* 或 combat_stance。
- * 17) 派补给动作之前必须先问「现场真的还有布可拿」：lib.dressing.clothSourceCount(raw, {radius: 12})
- *     与 lib.dressing.carriedDressingCount(raw) 都是 0 时，一帧都不许派、不许打断，
+ * 17) 派补给动作之前必须先问「现场真的还有布可拿」：lib.clothSourceCount(raw, {radius: 12})
+ *     与 lib.carriedDressingCount(raw) 都是 0 时，一帧都不许派、不许打断，
  *     只把带数字的原因写进 reason / log（第 17 代）。手里已有现成敷料时，第一个动作就是 bandage。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
- *         4Hz 互相取消，位移永远被打断。→ 逃跑参数统一到 lib.flee。
+ *         4Hz 互相取消，位移永远被打断。→ 逃跑参数统一到 lib/flee。
  * 第 4 代：桥的导航护栏在 2.8 格内有站立僵尸时直接 nav_failed blocked_by_zombies，
  *         navGuard.interrupts 累计 108 次，18.56 格一步没走，人从 0.49m 被咬到 0。
  *         → 撤离必须 nav_goto + threatGuard:false / bleedGuard:false。
  * 第 6 代：把 nav_arrived 误判成撞墙（reason 里含 "nav"），刚跑到安全处就切脱身姿态站桩。
- *         → 判据统一交给 lib.flee.navFailure。
+ *         → 判据统一交给 lib.navFailure。
  * 第 8 代：Jared Huey 双伤流血、零敷料，guard 只在有敷料时才下令，人一直流到差点死。
  *         → 新增「零敷料 → 主动去找」。
  *
  * ── 第 10 代：撤离死锁 ────────────────────────────────────────
  * 「血量 ≤ 40 且 12 米内有僵尸 → 撤离」在街区里恒真，于是每帧下一个新撤离令，
  * 每下一个就顶掉身体上正在跑的一切，位移永远走不出第一步。
- * → 撤离前先问「撤离还走得成吗」（lib.flee.escapeStalled），走不成就放弃撤离，
+ * → 撤离前先问「撤离还走得成吗」（lib.escapeStalled），走不成就放弃撤离，
  *   改做真正能救命的处理伤口，并给 18 秒粘性窗口，窗口内不许撤离令顶掉它。
  *
  * ── 第 11 代：粘性窗口把自己也锁死了 ──────────────────────────
@@ -72,7 +72,7 @@
  *      { interrupt:false, action:null }，绝不抢身体、绝不发 run_skill。
  *   二、任何分支都不得顶掉一条正在执行的 nav_* 意图，除非 pinned 或 meleeReachable：
  *      身体在走路就先让它走完，不许 4Hz 重下一道令把它顶掉。
- *   三、敷料来源清点统一走 lib.dressing（clothSourceCount / canObtainDressing）：
+ *   三、敷料来源清点统一走 lib/clothSourceCount / canObtainDressing：
  *      数出来是 0 就不许派「找敷料 / 撕布条 / 进屋搜刮」，直接进冷却。
  *      ——空转不是努力，空转是把人钉在原地流血。
  *
@@ -133,7 +133,7 @@
  *   四、只屏蔽「动作」，不屏蔽状态：不把「僵尸在靠近」这类描述算进来，
  *      否则整段交战都会被静音，那是另一种死法。
  *
- * ── 第 17 代（本次改的）：身边的人被「自救」追着跑了 75 格 ──────────
+ * ── 第 17 代：身边的人被「自救」追着跑了 75 格 ──────────
  * 现场遥测：Elbert Daugherty，健康 100% → 65.8%，右臂 UpperArm_R 流血、已感染，
  * 打断记录里连续多次 bleed_self_rescue_make_bandage，而 make_bandage 每次都只回
  * 「附近没有能撕成布条的衣服」——因为真正的布在 **75 格外的洗衣房**
@@ -144,9 +144,10 @@
  * 病因有两处：一、下发之前没人问「现场真的还有布吗」；二、nextTreatAction 在
  * 「身上没有可撕衣物、身边也没有装着布的容器」时仍然兜底派 make_bandage，
  * 那一趟注定空手而归 —— 空转不是努力，空转是拿命换。
- * → 一、新增唯一闸门 dressingCounts()：布源清点只走 lib.dressing 的两个权威口径
- *      clothSourceCount(raw, {radius: 12}) 与 carriedDressingCount(raw)（拿不到时用同口径本地副本）。
- *      两者都是 0 → 本帧不派动作、不打断，只把「为什么什么都没做」写进 reason
+ * → 一、新增唯一闸门 dressingCounts()：布源清点只走两个权威口径
+ *      lib.clothSourceCount(raw, {radius: 12}) 与 lib.carriedDressingCount(raw)
+ *      （拿不到时用同口径本地副本）。两者都是 0 → 本帧不派动作、不打断，
+ *      只把「为什么什么都没做」写进 reason
  *      （bleeding_no_cloth_source(clothSource=0,carriedDressing=0,radius=12)）并留一份 log 明细，
  *      静默必须有账，不许再无声无息。
  *   二、只有「存在布源」或「手里已有现成敷料」时才真正下发；手里有敷料时第一个动作就是
@@ -158,6 +159,29 @@
  *   五、没有布可拿时，粘性处理窗口立即作废：它不许再挡着逃跑。
  *   六、绝不为了找布去顶掉一条正在打的战斗意图（combat_stance 这类）。
  *   七、布源清点半径 8 → 12 格：和调用处的口径对齐，也把「十几格外那件能撕的衣服」算进来。
+ *
+ * ── 第 18 代（本次改的）：清点判据挂错了地方，手上有布也判成「零布源」──
+ * 现场证据：Elbert Daugherty 生命 63.2%，背包里 Base.DressKnees_Straps 与
+ *           Base.Vest_DefaultTEXTURE_TINT 都写着 rippable = "RipClothing"，
+ *           右键菜单 path [2] 就是「撕开衣服」（fn = ISInventoryPaneContextMenu.OnNewCraft），
+ *           可这条流血闸门依旧每帧走静默分支，报零布源，于是一直不自救。
+ * 病因：软仓的 lib 是**扁平命名空间** —— 清点函数直接挂成 lib.clothSourceCount /
+ *       lib.carriedDressingCount / lib.carriedClothCount / lib.containerSources，
+ *       根本不存在 lib.dressing 这种按文件分组的子对象。旧代码写 lib.dressing.clothSourceCount，
+ *       取用恒为 undefined → 全部退回本地兜底 → 兜底又只认「函数在」的那条路，
+ *       结果 clothSource 恒为 0，背包里的真布永远进不了账。
+ *       （lib/menu.js 顶部早就记过这条教训，这里再犯了一次。）
+ * → 一、所有取用改成扁平调用：lib.clothSourceCount / carriedDressingCount / carriedClothCount /
+ *      containerSources / isDressingItem / isRippableCloth；撤离与威胁判据同样改走
+ *      lib.action / lib.pinned / lib.meleeContact / lib.escapeStalled / lib.navFailure。
+ *      每一个都带 typeof 保护。
+ *   二、函数缺失时退回**只认引擎字段**的本地判据（medical.canBandage、rippable === true
+ *      或 "RipClothing"），绝不因为判据没注册就宣布「没有布」。
+ *   三、新增最后一道复核：本地也数出 0 件可撕衣物，才允许报零布源
+ *      —— 也就是说，「零布源」这个结论现在必须两个独立口径都同意。
+ *   四、修正 lib.nearestOf 的误用：扁平空间里这个名字归 lib/geo.js（点集最近邻），
+ *      不是 lib/flee 里那个「最近的威胁」。直接调会把 raw 当点集算，必须本地按
+ *      hostile 判据自己扫一遍。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -236,7 +260,7 @@ const LOOT_RETRY_MS = 25000;
 /** 判定「身边有没有可翻的容器」用的半径（格）。 */
 const CONTAINER_RADIUS = 8;
 /**
- * 数「现场还能不能弄到布」时容器只算这个半径以内的（格），与 lib.dressing 同口径。
+ * 数「现场还能不能弄到布」时容器只算这个半径以内的（格），与 lib 的清点同口径。
  * 第 17 代：8 → 12。75 格外的洗衣房仍然不算「现在能拿到的布」，但十几格外那件能撕的
  * 衣服应该算进来——之前它既不算布源、技能也够不着，等于白扔。
  */
@@ -255,7 +279,7 @@ const BAREFOOT_MOVE_STEP_MIN = 0.5;
 /** 单帧位移上限：防止坐标跳变 / 传送把里程一次刷爆。 */
 const BAREFOOT_MAX_STEP = 8;
 
-/** 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib.dressing 同口径）。 */
+/** 能直接当敷料用的名字特征（引擎 medical.canBandage 之外的口子，与 lib 的清点同口径）。 */
 const CLOTH_DRESSING_HINT = /bandage|bandaid|band-aid|adhesive|gauze|(^|[._\s])rag(s)?([._\s]|$)|绷带|创可贴|纱布|布条|碎布/i;
 
 /** 脚部伤口的部位名：Foot_L / Foot_R，也兼容 foot / Foot 之类写法。 */
@@ -358,6 +382,16 @@ let dressingIdle = {
   reason: ""
 };
 
+/**
+ * 列表兜底（第 18 代）：lib 是扁平命名空间，lib.asList 由 lib/geo.js 直接导出。
+ * 注册还没到位时本地兜底，任何一条读取路径都不许因为「函数不在」就崩溃或返回假空。
+ */
+function listOf(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof lib.asList === "function") return lib.asList(value);
+  return [];
+}
+
 function recall(mem, key) {
   if (mem && typeof mem === "object") {
     const fromMem = Number(mem[key]);
@@ -374,13 +408,38 @@ function remember(mem, key, value) {
   return next;
 }
 
-/** 撤离动作与方向：统一走 lib.flee。 */
+/* ── 撤离（第 18 代：扁平取用 lib/flee 的导出）───────────────────── */
+
+/**
+ * 撤离动作。唯一来源是扁平导出的 lib.action（lib/flee.js）：
+ * 它内部带方向锁、同线续租和「场上没有真威胁就别推人」的闸门。
+ *
+ * 返回 null 有两种正当含义，调用方必须原样尊重：
+ *   · 场上没有真实威胁（闸门关闭）——这一帧根本不该逃；
+ *   · 身体已经跑在同一条撤离线上（同线续租）——绝不许自己再造一个落点，
+ *     否则 4Hz 改落点的老病立刻复发（第 4/6/20 代）。
+ */
 function fleeAction(raw) {
-  const shared = lib.flee;
-  if (shared && typeof shared.action === "function") return shared.action(raw);
+  if (typeof lib.action === "function") {
+    const value = lib.action(raw);
+    return value && typeof value === "object" ? value : null;
+  }
+  if (typeof lib.plan === "function") {
+    const planValue = lib.plan(raw);
+    if (planValue && typeof planValue === "object" && planValue.goal) {
+      const state = (raw || {}).state || {};
+      return fleeNavTo({
+        x: Number(planValue.goal.x),
+        y: Number(planValue.goal.y),
+        z: Number.isFinite(Number(state.z)) ? Number(state.z) : 0,
+        run: planValue.run !== false
+      });
+    }
+  }
   // 注册延迟时的兜底：方向别走「背向即最优」的死角，步长别只挪半步，护栏要关。
+  if (typeof lib.awayFrom !== "function" || typeof lib.unitVector !== "function") return null;
   const state = (raw || {}).state || {};
-  const zombies = Array.isArray(state.nearestZombies) ? state.nearestZombies : [];
+  const zombies = listOf(state.nearestZombies);
   const hostile = zombies.filter((zombie) => {
     if (!zombie) return false;
     if (zombie.targetsPlayer === true) return true;
@@ -393,27 +452,71 @@ function fleeAction(raw) {
     "N"
   );
   const unit = lib.unitVector(dir);
+  return fleeNavTo({
+    x: Math.round((Number(state.x) || 0) + unit.x * 20),
+    y: Math.round((Number(state.y) || 0) + unit.y * 20),
+    z: Number(state.z) || 0,
+    run: true
+  });
+}
+
+/** 一条撤离用的 nav_goto：关掉会在最该跑的时候把人钉住的导航护栏。 */
+function fleeNavTo(goal) {
   return {
     name: "nav_goto",
     params: {
-      x: Math.round((Number(state.x) || 0) + unit.x * 20),
-      y: Math.round((Number(state.y) || 0) + unit.y * 20),
-      z: Number(state.z) || 0,
-      run: true,
+      x: goal.x,
+      y: goal.y,
+      z: goal.z,
+      run: goal.run !== false,
       allowHop: true,
+      allowWindow: true,
       threatGuard: false,
-      bleedGuard: false
+      bleedGuard: false,
+      arrivalRadius: 1.2,
+      timeoutMs: 8000
     }
   };
 }
 
-/** 真实威胁距离：只认 lib.flee / lib.threats 的判据，隔墙的不参与。 */
+/**
+ * 一条撤离结果。action 为 null（闸门关闭 / 同线续租）时不发动作，也绝不抢身体：
+ * 那一步还在跑，抢它就是第 4/6 代的原地打转。
+ */
+function fleeResult(raw, rejected, reason) {
+  if (rejected) return { interrupt: true, reason: reason, action: peelAction() };
+  const action = fleeAction(raw);
+  if (!action) return { interrupt: false, action: null, reason: reason + "_leg_in_flight" };
+  return { interrupt: true, reason: reason, action: action };
+}
+
+/** 把结果里的动作过一遍 pace（赤脚慢走），其余字段原样保留。 */
+function paced(result, pace) {
+  if (!result || !result.action) return result;
+  return Object.assign({}, result, { action: pace(result.action) });
+}
+
+/**
+ * 真实威胁距离：只认感知层投影与本地 hostile 判据，隔墙的不参与。
+ *
+ * 第 18 代：**不许**调 lib.nearestOf —— 扁平命名空间里这个名字归 lib/geo.js
+ * （点集最近邻，签名是 (points, origin)），不是 lib/flee 里那个「最近的威胁」。
+ * 拿 raw 当点集传进去只会算出垃圾或直接抛错。
+ */
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
   if (typeof threats.hostileNearest === "number") return threats.hostileNearest;
-  const shared = lib.flee;
-  if (shared && typeof shared.nearestOf === "function") return shared.nearestOf(raw);
-  return typeof threats.nearest === "number" ? threats.nearest : Infinity;
+  let best = Infinity;
+  for (const zombie of listOf(((raw || {}).state || {}).nearestZombies)) {
+    if (!zombie) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    if (!hostile) continue;
+    const distance = Number(zombie.distance);
+    if (Number.isFinite(distance) && distance < best) best = distance;
+  }
+  return best;
 }
 
 /**
@@ -422,11 +525,8 @@ function nearestHostile(view, raw) {
  * 用直线距离就是在没有僵尸的地方把人从绷带上拽起来。
  */
 function meleeNow(raw) {
-  const shared = lib.flee;
-  if (shared && typeof shared.meleeContact === "function") return shared.meleeContact(raw);
-  const state = (raw || {}).state || {};
-  const zombies = Array.isArray(state.nearestZombies) ? state.nearestZombies : [];
-  for (const zombie of zombies) {
+  if (typeof lib.meleeContact === "function") return lib.meleeContact(raw) === true;
+  for (const zombie of listOf(((raw || {}).state || {}).nearestZombies)) {
     if (zombie && zombie.meleeReachable === true) return true;
   }
   return false;
@@ -509,7 +609,7 @@ function supplySkillRunning(raw) {
     if (SUPPLY_SKILL_HINT.test(text)) return true;
   }
   const state = (raw || {}).state || {};
-  for (const entry of lib.asList(state.currentActions)) {
+  for (const entry of listOf(state.currentActions)) {
     if (SUPPLY_SKILL_HINT.test(actionLabel(entry))) return true;
   }
   return false;
@@ -522,7 +622,7 @@ function supplySkillRunning(raw) {
  */
 function bodyActionInFlight(raw) {
   const state = (raw || {}).state || {};
-  for (const entry of lib.asList(state.currentActions)) {
+  for (const entry of listOf(state.currentActions)) {
     if (LANDING_ACTION_HINT.test(actionLabel(entry))) return true;
   }
   return false;
@@ -572,7 +672,7 @@ function meleeClockOf(raw) {
 /** 当前动作列表里有没有一条挥砍。 */
 function meleeCurrent(raw) {
   const state = (raw || {}).state || {};
-  for (const entry of lib.asList(state.currentActions)) {
+  for (const entry of listOf(state.currentActions)) {
     if (!entry) continue;
     if (MELEE_ACTION_HINT.test(actionLabel(entry))) return true;
   }
@@ -586,7 +686,7 @@ function meleeCurrent(raw) {
  */
 function meleeRecent(raw) {
   const state = (raw || {}).state || {};
-  const recent = lib.asList(state.recentActions);
+  const recent = listOf(state.recentActions);
   const from = recent.length > MELEE_RECENT_WINDOW ? recent.length - MELEE_RECENT_WINDOW : 0;
   for (let index = from; index < recent.length; index += 1) {
     const entry = recent[index];
@@ -607,11 +707,11 @@ function meleeInFlight(raw) {
 function meleeSignature(raw) {
   const state = (raw || {}).state || {};
   let text = "";
-  for (const entry of lib.asList(state.currentActions)) {
+  for (const entry of listOf(state.currentActions)) {
     if (!entry) continue;
     text += "|c:" + actionLabel(entry);
   }
-  const recent = lib.asList(state.recentActions);
+  const recent = listOf(state.recentActions);
   const from = recent.length > MELEE_RECENT_WINDOW ? recent.length - MELEE_RECENT_WINDOW : 0;
   for (let index = from; index < recent.length; index += 1) {
     const entry = recent[index];
@@ -630,7 +730,7 @@ function meleeSignature(raw) {
 function surroundedCount(raw) {
   const state = (raw || {}).state || {};
   let count = 0;
-  for (const zombie of lib.asList(state.nearestZombies)) {
+  for (const zombie of listOf(state.nearestZombies)) {
     if (!zombie) continue;
     const hostile = zombie.targetsPlayer === true
       || zombie.meleeReachable === true
@@ -684,13 +784,12 @@ function meleeGate(view, raw) {
 }
 
 /**
- * 撤离到底还走不走得成。优先 lib.flee.escapeStalled；
+ * 撤离到底还走不走得成。优先扁平导出的 lib.escapeStalled；
  * 取不到时用同口径的本地副本（窗口增量 + 累计值 + 顶掉类 lastRelease）。
  */
 function stalledNow(raw) {
-  const shared = lib.flee;
-  if (shared && typeof shared.escapeStalled === "function") {
-    const value = shared.escapeStalled(raw);
+  if (typeof lib.escapeStalled === "function") {
+    const value = lib.escapeStalled(raw);
     if (value && typeof value === "object") return value;
   }
   const control = (raw || {}).control || {};
@@ -706,10 +805,9 @@ function stalledNow(raw) {
 
 function pinnedNow(view, raw) {
   if (view && view.signals && typeof view.signals.pinned === "boolean") return view.signals.pinned;
-  const shared = lib.flee;
-  if (shared && typeof shared.pinned === "function") return shared.pinned(raw);
+  if (typeof lib.pinned === "function") return lib.pinned(raw) === true;
   const state = (raw || {}).state || {};
-  const zombies = Array.isArray(state.nearestZombies) ? state.nearestZombies : [];
+  const zombies = listOf(state.nearestZombies);
   for (const zombie of zombies) {
     if (!zombie) continue;
     if (zombie.meleeReachable === true) return true;
@@ -735,10 +833,7 @@ function looksLikeFailure(reason) {
  * nav_arrived 是成功，绝不能再被当成撞墙。
  */
 function recentlyRejected(raw) {
-  const shared = lib.flee;
-  if (shared && typeof shared.navFailure === "function") {
-    return shared.navFailure(raw, REJECT_WINDOW_MS);
-  }
+  if (typeof lib.navFailure === "function") return lib.navFailure(raw, REJECT_WINDOW_MS) === true;
   const control = (raw || {}).control || {};
   const release = control.lastRelease || {};
   if (!looksLikeFailure(release.reason)) return false;
@@ -809,7 +904,7 @@ function feetNow(view, raw) {
     if (Number.isFinite(value) && value <= 0) barefoot = true;
   }
   let feetWound = false;
-  for (const injury of lib.asList(state.injuries)) {
+  for (const injury of listOf(state.injuries)) {
     if (!injury) continue;
     if (!FOOT_PART_HINT.test(String(injury.part || ""))) continue;
     for (const flag of FOOT_WOUND_FLAGS) {
@@ -913,7 +1008,7 @@ function woundLosingBlood(view, raw) {
     }
     return false;
   }
-  const injuries = lib.asList(((raw || {}).state || {}).injuries);
+  const injuries = listOf(((raw || {}).state || {}).injuries);
   for (const wound of injuries) {
     const time = Number(wound && wound.bleedingTime);
     if (Number.isFinite(time) && time > 0) return true;
@@ -952,7 +1047,7 @@ function noteHealth(mem, clock, health) {
 }
 
 function supplyOf(raw) {
-  const items = lib.asList(((raw || {}).inventory || {}).items);
+  const items = listOf(((raw || {}).inventory || {}).items);
   let food = false;
   let drink = false;
   let dressing = false;
@@ -962,39 +1057,65 @@ function supplyOf(raw) {
     if (foodData && foodData.rotten !== true && foodData.burnt !== true) food = true;
     const fluid = item.fluid;
     if (fluid && Number(fluid.amount) > 0) drink = true;
-    const medical = item.medical;
-    if (medical && medical.canBandage === true) dressing = true;
+    if (itemIsDressing(item)) dressing = true;
   }
   return { food: food, drink: drink, dressing: dressing };
 }
 
-/* ── 敷料清点（第 17 代：唯一闸门）─────────────────────────────
+/* ── 敷料清点（第 17 代：唯一闸门；第 18 代：改成扁平取用）────────
  * 「现场到底还有没有布可拿」必须是可计算的事实，而且只能有一个口径：
- * lib.dressing.clothSourceCount(raw, {radius}) 与 lib.dressing.carriedDressingCount(raw)。
+ * lib.clothSourceCount(raw, {radius}) 与 lib.carriedDressingCount(raw)。
  * 这里只负责把它们取出来 + 在 lib 还没注册时用同规则本地副本兜底，绝不另立一套判据。
+ *
+ * 第 18 代的血债：这些函数是**扁平导出**的（lib.clothSourceCount），
+ * 旧代码写成 lib.dressing.clothSourceCount → 恒 undefined → clothSource 恒 0
+ * → 背包里 rippable="RipClothing" 的衣服永远点不着自救线。
  * ─────────────────────────────────────────────────────────────── */
 
-/** 本地兜底：背包里几件现成敷料（引擎 canBandage 或名字像绷带 / 纱布 / 碎布）。 */
+/**
+ * 这件东西能不能直接包伤口（绷带 / 创可贴 / 纱布 / 碎布条）。
+ * lib.isDressingItem 不在时只认引擎字段 + 名字特征，绝不因此判「没有敷料」。
+ */
+function itemIsDressing(item) {
+  if (!item) return false;
+  if (typeof lib.isDressingItem === "function") return lib.isDressingItem(item) === true;
+  const medical = item.medical;
+  if (medical && medical.canBandage === true) return true;
+  return CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""));
+}
+
+/**
+ * 这件东西能不能撕成布条。
+ * 引擎显式标记（rippable === true / "RipClothing"）是权威，直接认；
+ * 字段缺失时不按名字猜（长袜那种「像布其实撕不动」的教训）——
+ * 但**绝不因为判据函数不在就判 false**：函数在就用函数，不在就看引擎字段。
+ */
+function itemIsRippable(item) {
+  if (!item) return false;
+  if (typeof lib.isRippableCloth === "function") return lib.isRippableCloth(item) === true;
+  if (item.rippable === true) return true;
+  if (String(item.rippable || "") === "RipClothing") return true;
+  return false;
+}
+
+/** 本地兜底：背包里几件现成敷料。 */
 function localDressingCount(raw) {
   let count = 0;
-  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
-    if (!item) continue;
-    const medical = item.medical;
-    if (medical && medical.canBandage === true) {
-      count += 1;
-      continue;
-    }
-    if (CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""))) count += 1;
+  for (const item of listOf(((raw || {}).inventory || {}).items)) {
+    if (itemIsDressing(item)) count += 1;
   }
   return count;
 }
 
-/** 本地兜底：背包里几件可撕成布条的衣物（引擎显式说能撕的才算，穿在身上的不算）。 */
+/**
+ * 本地兜底：背包里几件可撕成布条的衣物。
+ * 第 18 代：不再只认 rippable === true —— 引擎在现场写的是 "RipClothing"，
+ * 只比布尔值会把这件真布整条漏掉（DressKnees_Straps / Vest 就是这样消失的）。
+ */
 function localCarriedClothCount(raw) {
   let count = 0;
-  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
-    if (!item || item.equipped === true) continue;
-    if (item.rippable === true || String(item.rippable || "") === "RipClothing") count += 1;
+  for (const item of listOf(((raw || {}).inventory || {}).items)) {
+    if (itemIsRippable(item)) count += 1;
   }
   return count;
 }
@@ -1004,21 +1125,18 @@ function localContainerCloth(raw, radius) {
   let cloth = 0;
   let dressing = 0;
   let boxes = 0;
-  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+  for (const box of listOf(((raw || {}).containers || {}).containers)) {
     if (!box) continue;
     const distance = Number(box.distance);
     if (Number.isFinite(distance) && distance > radius) continue;
     let hit = false;
-    for (const item of lib.asList(box.items)) {
-      if (!item) continue;
-      const medical = item.medical;
-      if ((medical && medical.canBandage === true)
-        || CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""))) {
+    for (const item of listOf(box.items)) {
+      if (itemIsDressing(item)) {
         dressing += 1;
         hit = true;
         continue;
       }
-      if (item.rippable === true || String(item.rippable || "") === "RipClothing") {
+      if (itemIsRippable(item)) {
         cloth += 1;
         hit = true;
       }
@@ -1034,9 +1152,13 @@ function localContainerCloth(raw, radius) {
  *   carriedCloth    —— 身上能撕的衣物（> 0 才派 make_bandage）；
  *   boxes           —— 附近容器里真有布的容器数（> 0 才派 find_dressing）；
  *   clothSource     —— 上面全部加起来（0 就是一帧都不许派、不许打断）。
+ *
+ * 第 18 代的两道独立复核：
+ *   一、每个权威函数都按**扁平名字**取（lib.clothSourceCount 等），并且 typeof 保护；
+ *   二、权威口径说 0 的时候，本地再数一遍背包里的可撕衣物 ——
+ *      本地数出有布就绝不许报零布源（宁可用上真布，也不许站着流血）。
  */
 function dressingCounts(raw) {
-  const shared = lib.dressing || {};
   const radius = CLOTH_SOURCE_RADIUS;
   const options = { radius: radius };
 
@@ -1046,16 +1168,16 @@ function dressingCounts(raw) {
   let containerDressing = 0;
   let boxes = 0;
 
-  if (typeof shared.carriedDressingCount === "function") {
-    const value = Number(shared.carriedDressingCount(raw));
+  if (typeof lib.carriedDressingCount === "function") {
+    const value = Number(lib.carriedDressingCount(raw));
     if (Number.isFinite(value)) carriedDressing = Math.max(0, Math.round(value));
   }
-  if (typeof shared.carriedClothCount === "function") {
-    const value = Number(shared.carriedClothCount(raw));
+  if (typeof lib.carriedClothCount === "function") {
+    const value = Number(lib.carriedClothCount(raw));
     if (Number.isFinite(value)) carriedCloth = Math.max(0, Math.round(value));
   }
-  if (typeof shared.containerSources === "function") {
-    const info = shared.containerSources(raw, options);
+  if (typeof lib.containerSources === "function") {
+    const info = lib.containerSources(raw, options);
     if (info && typeof info === "object") {
       const cloth = Number(info.cloth);
       const dressing = Number(info.dressing);
@@ -1074,11 +1196,25 @@ function dressingCounts(raw) {
   if (carriedCloth === null) carriedCloth = localCarriedClothCount(raw);
 
   let clothSource = -1;
-  if (typeof shared.clothSourceCount === "function") {
-    const value = Number(shared.clothSourceCount(raw, options));
+  if (typeof lib.clothSourceCount === "function") {
+    const value = Number(lib.clothSourceCount(raw, options));
     if (Number.isFinite(value)) clothSource = Math.max(0, Math.round(value));
   }
   if (clothSource < 0) clothSource = carriedCloth + containerCloth + containerDressing;
+
+  // 第二道复核（第 18 代）：权威口径说 0，本地也要同意才许报零。
+  if (carriedCloth === 0 && clothSource === 0) {
+    const localCloth = localCarriedClothCount(raw);
+    if (localCloth > 0) {
+      carriedCloth = localCloth;
+      clothSource = carriedCloth + containerCloth + containerDressing;
+    }
+    const localDressing = localDressingCount(raw);
+    if (localDressing > 0) {
+      carriedDressing = Math.max(carriedDressing, localDressing);
+      clothSource = Math.max(clothSource, carriedCloth + containerCloth + containerDressing);
+    }
+  }
 
   return {
     clothSource: clothSource,
@@ -1145,7 +1281,7 @@ function idleResult(reason) {
 /** 已经包上、但快要失效的绷带。 */
 function fadingBandage(raw) {
   const state = (raw || {}).state || {};
-  const wounds = Array.isArray(state.injuries) ? state.injuries : [];
+  const wounds = listOf(state.injuries);
   for (const wound of wounds) {
     if (wound.bandaged !== true) continue;
     const life = Number(wound.bandageLife);
@@ -1384,6 +1520,7 @@ export function step(view, raw, mem) {
   const exhausted = endurance !== null && endurance < MIN_ENDURANCE;
 
   // 第 17 代：这一帧的敷料家底只清点一次，后面所有分岔都读同一份数字。
+  // 第 18 代：这份清点改走扁平导出的 lib.clothSourceCount 等，见 dressingCounts。
   const counts = dressingCounts(raw);
   const dressed = counts.carriedDressing > 0;
   const rescueMaterial = hasRescueMaterial(counts);
@@ -1406,11 +1543,7 @@ export function step(view, raw, mem) {
   //    这是粘性窗口、nav 保护线、落地保护线的唯一例外——此时处理伤口已经没有意义了。
   if (melee && Number.isFinite(health) && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
-    return {
-      interrupt: true,
-      reason: "critical_melee_escape",
-      action: pace(rejected ? peelAction() : fleeAction(raw))
-    };
+    return paced(fleeResult(raw, rejected, "critical_melee_escape"), pace);
   }
 
   // 0.1) 近战保护（第 16 代）：引擎自己已经挥下去的那一刀，这一帧谁也不许喊逃。
@@ -1496,26 +1629,18 @@ export function step(view, raw, mem) {
       if (!dispatchedNow.action) {
         return idleResult(dispatchedNow.reason);
       }
-      return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
+      return paced(dispatchedNow, pace);
     }
   }
 
   // 1) 贴身就是最高优先级。
   if (pinned || nearest < 2.5) {
-    return {
-      interrupt: true,
-      reason: pinned ? "zombie_at_arm" : "zombie_closing",
-      action: pace(rejected ? peelAction() : fleeAction(raw))
-    };
+    return paced(fleeResult(raw, rejected, pinned ? "zombie_at_arm" : "zombie_closing"), pace);
   }
 
   // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。
   if (lowHealth && nearest < 12) {
-    return {
-      interrupt: true,
-      reason: "low_health_escape",
-      action: pace(rejected ? peelAction() : fleeAction(raw))
-    };
+    return paced(fleeResult(raw, rejected, "low_health_escape"), pace);
   }
 
   // ── 2.5) 赤脚磨伤：优先级仅次于濒死（上面 0 / 1 / 2 之后，处理伤口与吃喝之前）──
@@ -1560,17 +1685,15 @@ export function step(view, raw, mem) {
   //    任一条不成立就跳过这一分支，继续往下走正常逻辑。
   const searchLive = dressingSearchFresh(searchAt, clock);
   if (bleeding.length > 0 && searchLive && supplySkillRunning(raw) && nearest <= ABORT_RANGE) {
-    return {
-      interrupt: true,
-      reason: "dressing_search_abort",
-      action: pace(fleeAction(raw))
-    };
+    return paced(fleeResult(raw, false, "dressing_search_abort"), pace);
   }
 
   // 4) 流血 + 一件现成敷料都没有 → 必须有一条真正能拿到布的路线在走。
   //    第 17 代：先过闸门。现场既没有布源、也没有现成敷料时，一帧都不许派、不许打断，
   //    只把「为什么什么都没做」写进 reason（带数字，日志里看得见）。
   //    这里就是「每 4 秒无条件下发 make_bandage 并打断一切」那条死路的封口处。
+  //    第 18 代：闸门读的清点改成扁平导出的 lib.clothSourceCount，
+  //    背包里 rippable="RipClothing" 的衣服现在真的会被算进来（不再误报零布源）。
   if (bleeding.length > 0 && !dressed) {
     dressingBleedFor(mem, clock);
 
@@ -1599,7 +1722,7 @@ export function step(view, raw, mem) {
       if (!dispatchedNow.action) {
         return idleResult(dispatchedNow.reason);
       }
-      return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
+      return paced(dispatchedNow, pace);
     }
   } else {
     // 敷料到手、或伤口已经包上不再流血：把这几条记忆清干净。
