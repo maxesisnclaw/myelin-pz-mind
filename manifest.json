@@ -22,9 +22,9 @@
       "summary": "现场铁证：state.recentActions 里 ISWalkToTimedAction 与 ISInventoryTransferAction 在同一个 tick 双双 cancelled（preempt 签名），control.intent 恒为 navigate/head、seq 涨到 4323，而最近僵尸…"
     },
     "reflex/motion.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "motion 原来在僵尸 3.5 格内发 nav_head dist 4 run:false，与 guard 的 22 格、tactics 的 16 格每帧互相取消，且关着跑步、还开着会拦路的导航护栏。改为统一使用 lib.flee.action；只有在意图存在且 2.5 格内没有真实威胁时才让路，真被贴近时优先逃。"
+      "summary": "与 reflex/tactics.js 同一条保护：motion 在 nearest < 3.5 时每 250ms 发一次撤离令，是「walk 与 transfer 同 tick 双双 cancelled」preempt 签名的另一半来源。在 step() 所有会返回 action 的分支之前提前返回 { actio…"
     },
     "reflex/idle.js": {
       "version": 4,

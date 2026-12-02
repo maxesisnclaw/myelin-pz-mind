@@ -9,7 +9,51 @@
  * 而且走路速度还关着跑步。僵尸贴脸时这是一张废票。
  * → 现在唯一来源是 lib.flee：同一份方向、同一个落点、同样关掉导航护栏，
  *   哪怕这一票和 guard 同时下发，也是续租同一个意图，不会互相打断。
+ *
+ * ── 第 17 代（本次加的）：动作落地保护 —— 一次搬运必须能跑完 ────────────
+ * 现场铁证：
+ *   · state.recentActions 里 ISWalkToTimedAction 与 ISInventoryTransferAction
+ *     在**同一个 tick**（143211）双双 cancelled —— 这就是 preempt 的签名；
+ *   · control.intent 恒为 {kind:"navigate",stance:"head",anchor:{dir:"W",dist:16},
+ *     params:{run:true}}，seq 已涨到 4323；
+ *   · 而最近僵尸在 20.79 米、targetsPlayer 全为 false，一只真实威胁都没有。
+ * 也就是说：本反射每 250ms 下发一条「该逃了」，把刚下单的搬运顶掉。
+ * 实测连续 28 次 ISInventoryTransferAction 全部 cancelled，
+ * 人站在货架 0.18 格、手边就是满耐久单手斧，却空手流到 50% 血。
+ * 搬一件东西 / 握一把武器需要约 1 秒不被打断，这 1 秒里谁也不许开火。
+ * → 在所有会返回 action 的分支**之前**加一条提前返回：
+ *     state.currentActions、control.intent，或者 state.recentActions 最近 2 条里
+ *     有 ISInventoryTransferAction / ISEquipWeaponAction 且 outcome 还不是 done/cancelled
+ *     → { action: null, reason: "inventory_action_in_flight" }，本帧不下发任何动作。
+ *   唯一例外：真实威胁 ≤ 2.5 格**且** state.bodyHealth ≤ 20 —— 那时逃命优先。
+ *   判据直接从 raw 读字段，刻意不经过上面的距离判定：
+ *   哪怕上层数值又算错一次，一次搬运也能跑完。
+ *   带 12 秒卡死保护：同一条「在飞」的记录挂过 12 秒还没变，说明它自己卡死了，
+ *   不能再为它把整个反射静音（否则一次卡死的搬运就能让人永远不逃）。
  */
+
+/**
+ * 「落地型」动作：搬一件东西进背包、把武器握到手上。
+ * 这两件事都需要约 1 秒不被打断，被顶掉一次就等于白干一次。
+ */
+const LANDING_ACTION_HINT = /ISInventoryTransferAction|ISEquipWeaponAction|InventoryTransfer|EquipWeapon/i;
+/** 已经结束的 outcome：这些不是「正在做」，不该再为它让路。 */
+const SETTLED_OUTCOME = /done|complet|cancel|abort|fail|interrupt|reject/;
+/** 只回看最近两条动作记录：更早的跟此刻手上的活无关。 */
+const RECENT_WINDOW = 2;
+/** 逃生例外：真实威胁这么近 + 血这么低，才允许打断一次搬运。 */
+const ESCAPE_RANGE = 2.5;
+const ESCAPE_HEALTH = 20;
+/** 卡死保护：同一条「在飞」的记录挂过这么久还没变，就不再为它静音。 */
+const LANDING_GRACE_MS = 12000;
+/** 4Hz 一帧约 250ms：拿不到毫秒时钟时，用桥的 frame 折算一个。 */
+const FRAME_MS = 250;
+
+/**
+ * 「这条动作在飞多久了」的观测记忆。
+ * 热加载会清空它，代价只是重新起算 12 秒，不会退化成永久静音。
+ */
+const landingTrace = { sig: null, at: 0 };
 
 function nearestHostile(view, raw) {
   const threats = (view && view.signals && view.signals.threats) || {};
@@ -49,7 +93,187 @@ function fleeAction(raw) {
   };
 }
 
+/* ── 动作落地保护（第 17 代）─────────────────────────────────────── */
+
+/**
+ * 一条动作记录（字符串或对象）里的文字。
+ * currentActions / recentActions 的元素形状不稳定（可能是 "ISInventoryTransferAction"
+ * 这样的字符串，也可能是 { type / name / actionType } 这样的对象），所以把所有字符串字段
+ * 都扫一遍；只扫一层、最多 24 个键，4Hz 也不会吃掉 5ms 预算。
+ */
+function actionText(entry) {
+  if (entry === null || entry === undefined) return "";
+  if (typeof entry === "string") return entry;
+  if (typeof entry !== "object") return "";
+  let text = "";
+  const keys = Object.keys(entry);
+  const limit = keys.length < 24 ? keys.length : 24;
+  for (let index = 0; index < limit; index += 1) {
+    const key = keys[index];
+    const value = entry[key];
+    if (typeof value === "string") {
+      text += " " + value;
+    } else if (typeof value === "number" && /name|type|kind|action/i.test(key)) {
+      text += " " + String(value);
+    }
+  }
+  return text;
+}
+
+/** 列表里（currentActions）有没有正在跑的落地型动作。 */
+function landingInList(list) {
+  for (const entry of lib.asList(list)) {
+    if (!entry) continue;
+    const text = typeof entry === "string" ? entry : actionText(entry);
+    if (LANDING_ACTION_HINT.test(text)) return true;
+  }
+  return false;
+}
+
+/** 这条历史记录的 outcome 是不是「已经结束」。没有 outcome 一律当作还在跑。 */
+function settledOutcome(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  const text = String(entry.outcome || entry.status || "").toLowerCase();
+  if (text === "") return false;
+  return SETTLED_OUTCOME.test(text);
+}
+
+/**
+ * 最近两条历史记录里，有没有一条落地型动作还没结束。
+ * 现场签名是「walk 与 transfer 在同一个 tick 双双 cancelled」——
+ * 那说明它被打断了，不是正在跑，所以 cancelled 不算在飞。
+ */
+function recentLandingInFlight(raw) {
+  const state = (raw || {}).state || {};
+  const recent = lib.asList(state.recentActions);
+  const from = recent.length > RECENT_WINDOW ? recent.length - RECENT_WINDOW : 0;
+  for (let index = from; index < recent.length; index += 1) {
+    const entry = recent[index];
+    if (!entry) continue;
+    const text = typeof entry === "string" ? entry : actionText(entry);
+    if (!LANDING_ACTION_HINT.test(text)) continue;
+    if (!settledOutcome(entry)) return true;
+  }
+  return false;
+}
+
+/** control.intent 显示身体正在做落地型动作（kind / stance / params 里带名字）。 */
+function intentLanding(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  if (!intent || typeof intent !== "object") return false;
+  const params = intent.params || {};
+  const text = String(intent.kind || "") + " " + String(intent.stance || "")
+    + " " + actionText(params);
+  return LANDING_ACTION_HINT.test(text);
+}
+
+/** 这份「在飞」的指纹：同一条记录只要没换过，就不该无限期静音。 */
+function landingSignature(list) {
+  const items = lib.asList(list);
+  const from = items.length > RECENT_WINDOW ? items.length - RECENT_WINDOW : 0;
+  let text = "";
+  for (let index = from; index < items.length; index += 1) {
+    const entry = items[index];
+    if (!entry) continue;
+    if (typeof entry === "object") {
+      text += "|" + String(entry.seq || "") + ":" + String(entry.outcome || entry.status || "")
+        + ":" + actionText(entry);
+    } else {
+      text += "|" + String(entry);
+    }
+  }
+  return text;
+}
+
+/** 毫秒时钟：优先 raw.tick，取不到时用桥的 frame 折算（4Hz ≈ 250ms 一帧）。 */
+function landingClockOf(raw) {
+  const root = raw || {};
+  const tick = Number(root.tick);
+  if (Number.isFinite(tick) && tick > 0) return tick;
+  const frame = Number((root.control || {}).frame);
+  if (Number.isFinite(frame) && frame > 0) return frame * FRAME_MS;
+  return 0;
+}
+
+/**
+ * 手上是不是正有一条「搬东西 / 握武器」在落地。
+ * 带卡死保护：同一条记录挂过 LANDING_GRACE_MS 还没变，说明它自己卡死了，
+ * 这时必须放行，否则一次卡死的搬运就能让人永远不敢逃。
+ */
+function landingBusy(raw) {
+  const state = (raw || {}).state || {};
+  const current = landingInList(state.currentActions);
+  const recent = current ? false : recentLandingInFlight(raw);
+  const intent = intentLanding(raw);
+
+  if (!current && !recent && !intent) {
+    landingTrace.sig = null;
+    landingTrace.at = 0;
+    return false;
+  }
+
+  const sig = (current ? "cur:" + landingSignature(state.currentActions) : "")
+    + "|rec:" + landingSignature(state.recentActions)
+    + (intent ? "|int" : "");
+  const clock = landingClockOf(raw);
+
+  if (landingTrace.sig !== sig || !(clock > 0) || !(landingTrace.at > 0) || clock < landingTrace.at) {
+    landingTrace.sig = sig;
+    landingTrace.at = clock > 0 ? clock : 0;
+    return true;
+  }
+  if (clock - landingTrace.at > LANDING_GRACE_MS) return false;
+  return true;
+}
+
+/**
+ * 真实威胁的最近距离（格），一只都没有时 Infinity。
+ * 直接从 raw 算，不经过上面的距离判定 —— 这条保护要能扛住上层数值再出错一次。
+ */
+function realNearestHostile(raw) {
+  const state = (raw || {}).state || {};
+  let best = Infinity;
+  for (const zombie of lib.asList(state.nearestZombies)) {
+    if (!zombie) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    if (!hostile) continue;
+    const distance = Number(zombie.distance);
+    if (Number.isFinite(distance) && distance < best) best = distance;
+  }
+  return best;
+}
+
+function bodyHealthOf(raw) {
+  const state = (raw || {}).state || {};
+  const body = Number(state.bodyHealth);
+  if (Number.isFinite(body)) return body;
+  const health = Number(state.health);
+  return Number.isFinite(health) ? health : null;
+}
+
+/**
+ * 这一帧要不要为「正在落地的那件东西」闭嘴。
+ * 返回 true 就是「本帧绝不下发任何动作」，唯一例外写在下面：
+ * 真实威胁 ≤ 2.5 格且 bodyHealth ≤ 20 时，逃命优先于一次搬运。
+ */
+function landingGate(raw) {
+  if (!landingBusy(raw)) return false;
+  const nearest = realNearestHostile(raw);
+  const health = bodyHealthOf(raw);
+  if (nearest <= ESCAPE_RANGE && health !== null && health <= ESCAPE_HEALTH) return false;
+  return true;
+}
+
 export function step(view, raw, mem) {
+  // 0) 动作落地保护：搬一件东西 / 握一把武器要约 1 秒不被打断。
+  //    第 17 代的现场：连续 28 次 ISInventoryTransferAction 全部 cancelled，
+  //    人站在货架 0.18 格、手边是满耐久单手斧，却空手流到 50% 血。
+  //    这一条排在所有会返回 action 的分支之前，并且自己直接读 raw。
+  if (landingGate(raw)) return { action: null, reason: "inventory_action_in_flight" };
+
   const intent = activeIntent(raw);
 
   const nearest = nearestHostile(view, raw);
@@ -66,3 +290,9 @@ export function step(view, raw, mem) {
 
   return { action: null, reason: "path_clear" };
 }
+
+export const CONSTANTS = {
+  ESCAPE_RANGE: ESCAPE_RANGE,
+  ESCAPE_HEALTH: ESCAPE_HEALTH,
+  LANDING_GRACE_MS: LANDING_GRACE_MS
+};
