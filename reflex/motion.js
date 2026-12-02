@@ -51,7 +51,7 @@
  *   四、带 12 秒卡死保护：同一条挥砍记录挂过 12 秒还没变，就不再为它静音整个反射。
  *   五、只屏蔽「动作」，不屏蔽「有僵尸靠近」这类描述 —— 否则整段交战都被静音，那是另一种死法。
  *
- * ── 第 20 代（本次）：光着脚一样逃，但不许全速跑 ────────────────
+ * ── 第 20 代：光着脚一样逃，但不许全速跑 ────────────────
  * 现场实测：这一代从 100% 掉到 93.9%，injuries 里 Foot_L（health 90.87 / pain 7.04）
  * 与 Foot_R（health 82.95 / pain 4.52）双双 scratched = true，状态被系统标成
  * 「赤脚磨伤(只能慢走)」，而 state.shoesCondition 是 null —— 鞋根本没有。
@@ -64,6 +64,22 @@
  *      第 4/6 代那种「换了一道令、身体原地打转」绝不许重演。
  *   三、唯一例外：血量 ≤ 30（tactics / guard 同口径）时仍然全速跑。
  *      脚磨烂是慢性死，被咬到 30% 以下再慢走就是当场死。
+ *
+ * ── 第 21 代（本次）：超过 20 格的移动一律拆段，并且真的去量位移 ──────
+ * 现场实测：dist=60 的一脚 nav_head 经常**立刻回 arrived，可身体只挪了个位数格**。
+ * 桥回的 ok 只代表「意图被接受」，长距离一脚走完这条路在这台桥上根本不存在：
+ * 意图刚落地就被判到达，人站在离目标五十格的地方，下一帧又算一条新的长令，
+ * 于是每一帧都在「起跑 → 被宣告到达 → 重新起跑」，净位移接近零。
+ * → 拆段状态机（只在本文件里，不改 lib.flee 的方向与落点算法）：
+ *   一、nav_head 的 dist > 20 就拆；nav_goto 的落点直线上超过 20 格也拆。
+ *   二、每一段不超过 MAX_HOP(20) 格；第 k 段的落脚点固定在
+ *      「起点 + 朝向 × (已推进量 + 本段格数)」这条线上，**同一段内每帧算出来的一模一样**，
+ *      桥按续租处理，不会因为身体挪了两格就改道（第 20 代那条教训的同一套逻辑）。
+ *   三、一段还在跑就返回 null，绝不去顶它；租约将尽时原样重发同一段（续租）。
+ *   四、走完最后一段回读坐标验收：直线位移不到全程的 FULL_RATIO(0.6) 就重发，
+ *      重发超过 MAX_RETRIES(2) 次仍然没挪动，就把身体交还其它槽位，不再死磕。
+ *   五、本项目的问题从来不是「算得不够准」，而是「算了就算到了」——
+ *      所以这里唯一的验收判据是坐标，不是桥的回复。
  */
 
 /**
@@ -101,6 +117,265 @@ const BAREFOOT_RUN_HEALTH = 30;
  * 后者会让人在整段交战里都被静音，那是另一种死法。
  */
 const MELEE_ACTION_HINT = /zombie_at_arm|ISMeleeAttack|ISMeleeAction|ISAttackAction|MeleeAttack|critical_melee_escape/i;
+
+/* ── 长路拆段（第 21 代）─────────────────────────────────────── */
+
+/** 单次 nav_head / 单段 nav_goto 最多这么多格：超过 20 格桥常常回 arrived 却没位移。 */
+const MAX_HOP = 20;
+/** 量位移的门槛：低于它就算这一脚没挪动（与技能层同口径）。 */
+const PACE_MIN_MOVED = 0.6;
+/** 走完整趟要求的最小直线位移比例：绕路也算到了，原地打转不算。 */
+const FULL_RATIO = 0.6;
+/** 位移不足时最多重发几次；再不行就把身体交还其它槽位。 */
+const MAX_RETRIES = 2;
+/** 意图租约只剩这么多毫秒就原样重发同一段（续租，不是改道）。 */
+const LEASE_RENEW_MS = 800;
+
+/** 中文方位兼容：原语手册允许 nav_head 直接收中文，内部一律换成罗盘字母。 */
+const DIR_ALIAS = {
+  北: "N",
+  东北: "NE",
+  东: "E",
+  东南: "SE",
+  南: "S",
+  西南: "SW",
+  西: "W",
+  西北: "NW"
+};
+const COMPASS_LETTERS = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: true, NW: true };
+
+/** 导航意图的识别（判断「这一段还在跑」用）。 */
+const NAV_INTENT_HINT = /navigate|goto|head|approach|walk|move/i;
+
+/**
+ * 长路拆段的跨帧簿记。热加载会清空它，代价只是下一帧重新起算第一段。
+ * start / unit / goal 记下这条长路的几何，同一段内反复算出的落脚点因此完全一致。
+ */
+const pace = {
+  key: null,
+  kind: "",
+  dir: "",
+  start: null,
+  unit: null,
+  goal: null,
+  total: 0,
+  fromExpected: 0,
+  pending: 0,
+  retries: 0,
+  lastAction: null
+};
+
+/** 一条动作里的参数，取不到就给个空对象（绝不返回 null 让上层去 Object.assign）。 */
+function paramsOf(action) {
+  if (!action || typeof action !== "object") return {};
+  const params = action.params;
+  return params && typeof params === "object" ? params : {};
+}
+
+function posOf(raw) {
+  const state = (raw || {}).state || {};
+  const x = Number(state.x);
+  const y = Number(state.y);
+  return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+}
+
+function paceClockOf(raw) {
+  const tick = Number((raw || {}).tick);
+  return Number.isFinite(tick) && tick > 0 ? tick : 0;
+}
+
+/** 方位写法 → 罗盘字母；认不出来返回空串（空串就不拆，原样下发）。 */
+function compassOfDir(value) {
+  const text = String(value === undefined || value === null ? "" : value).trim();
+  if (text === "") return "";
+  const upper = text.toUpperCase();
+  if (COMPASS_LETTERS[upper] === true) return upper;
+  const alias = DIR_ALIAS[text];
+  return alias === undefined ? "" : alias;
+}
+
+/**
+ * 把一条移动动作读成可拆段的形状：{ kind, dir, dist, goal }。
+ * nav_head 看 dist，nav_goto 看落点；其它动作一律返回 null（拆不了就别拆）。
+ */
+function walkPlanOf(action) {
+  if (!action || typeof action !== "object") return null;
+  const name = String(action.name || "");
+  const params = paramsOf(action);
+
+  if (name === "nav_head") {
+    const dir = compassOfDir(params.dir);
+    const dist = Number(params.dist);
+    if (dir === "") return null;
+    if (!Number.isFinite(dist) || dist <= 0) return null;
+    return { kind: "head", dir: dir, dist: dist, goal: null };
+  }
+
+  if (name === "nav_goto") {
+    const x = Number(params.x);
+    const y = Number(params.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { kind: "goto", dir: "", dist: 0, goal: { x: x, y: y } };
+  }
+
+  return null;
+}
+
+function resetPace() {
+  pace.key = null;
+  pace.kind = "";
+  pace.dir = "";
+  pace.start = null;
+  pace.unit = null;
+  pace.goal = null;
+  pace.total = 0;
+  pace.fromExpected = 0;
+  pace.pending = 0;
+  pace.retries = 0;
+  pace.lastAction = null;
+}
+
+/** 同一条长路的指纹：同向的 nav_head、或同一个落点的 nav_goto，算同一条。 */
+function paceKeyOf(plan) {
+  if (plan.kind === "head") return "head:" + plan.dir;
+  return "goto:" + Math.round(plan.goal.x) + "," + Math.round(plan.goal.y);
+}
+
+/** 身体上现在跑的是不是一条导航意图（不是的话，那一段就等于已经结束了）。 */
+function navIntentLive(raw) {
+  const intent = activeIntent(raw);
+  if (!intent || typeof intent !== "object") return false;
+  const text = String(intent.kind || "") + " " + String(intent.stance || "");
+  return NAV_INTENT_HINT.test(text);
+}
+
+/** 租约将尽：这一帧必须原样重发，否则身体停在半路。 */
+function leaseLow(raw) {
+  const control = (raw || {}).control || {};
+  const lease = Number(control.leaseRemainingMs);
+  return Number.isFinite(lease) && lease <= LEASE_RENEW_MS;
+}
+
+/**
+ * 下发一段。落脚点固定在「起点 + 朝向 × (已推进量 + 本段格数)」那条线上 ——
+ * 同一段内每帧算出来一模一样，桥按续租处理，绝不会因为身体挪了两格就改道。
+ * 同时把这一段的参数记进 pace.lastAction，续租时一字不差地重发。
+ */
+function sendChunk(template, plan, raw, advanceNow, want) {
+  const params = Object.assign({}, paramsOf(template));
+  const take = Math.max(1, Math.round(want));
+
+  if (plan.kind === "head") {
+    params.dir = plan.dir;
+    params.dist = take;
+  } else {
+    const unit = pace.unit || { x: 0, y: 0 };
+    params.x = Math.round(pace.start.x + unit.x * (advanceNow + take));
+    params.y = Math.round(pace.start.y + unit.y * (advanceNow + take));
+  }
+
+  const out = { name: template.name, params: params };
+  pace.fromExpected = advanceNow;
+  pace.pending = take;
+  pace.lastAction = out;
+  return out;
+}
+
+/**
+ * 第 21 代的核心：把一条超过 MAX_HOP 格的移动拆成连续多段，逐段走、逐段量。
+ *
+ * 返回值有三种意思：
+ *   · 一个动作  → 这一帧下发这一段（新的一段，或原样重发上一段）；
+ *   · null      → 这一帧什么都不下发：要么这一段还在飞（别去顶它），要么全程已经真的走完；
+ *   · 清空簿记  → 走到一半放弃（重发也没挪动），把身体交还其它槽位。
+ */
+function chunkedWalk(action, raw) {
+  const plan = walkPlanOf(action);
+  if (!plan) {
+    resetPace();
+    return action;
+  }
+
+  const here = posOf(raw);
+
+  // 短距离：本来就该一脚走完，原样下发，顺手把长路簿记清掉。
+  if (plan.kind === "head" && plan.dist <= MAX_HOP) {
+    resetPace();
+    return action;
+  }
+
+  const spanNow = plan.kind === "head"
+    ? plan.dist
+    : lib.distanceBetween(here, plan.goal);
+  if (!(spanNow > MAX_HOP)) {
+    resetPace();
+    return action;
+  }
+
+  const key = paceKeyOf(plan);
+  if (pace.key !== key || !pace.start) {
+    // 新的一条长路：记下起点、朝向、终点与全长，从第一段开始。
+    const unit = plan.kind === "head"
+      ? lib.unitVector(plan.dir)
+      : { x: (plan.goal.x - here.x) / spanNow, y: (plan.goal.y - here.y) / spanNow };
+    pace.key = key;
+    pace.kind = plan.kind;
+    pace.dir = plan.dir;
+    pace.start = { x: here.x, y: here.y };
+    pace.unit = unit;
+    pace.total = spanNow;
+    pace.goal = plan.kind === "goto"
+      ? { x: plan.goal.x, y: plan.goal.y }
+      : { x: here.x + unit.x * spanNow, y: here.y + unit.y * spanNow };
+    pace.fromExpected = 0;
+    pace.pending = 0;
+    pace.retries = 0;
+    pace.lastAction = null;
+  }
+
+  // 沿这条长路的推进量（投影，绕路也算数）与真实直线位移。
+  const advanced = (here.x - pace.start.x) * pace.unit.x
+    + (here.y - pace.start.y) * pace.unit.y;
+  const moved = lib.distanceBetween(pace.start, here);
+
+  // 一、到头了：验收总位移。走到了就撒手；没走到就是「桥说 arrived 人却没动」，重发。
+  if (advanced >= pace.total - 1) {
+    if (moved >= pace.total * FULL_RATIO) {
+      resetPace();
+      return null;
+    }
+    if (pace.retries >= MAX_RETRIES) {
+      resetPace();
+      return null;
+    }
+    pace.retries += 1;
+    return sendChunk(action, plan, raw, Math.max(0, pace.total - MAX_HOP), MAX_HOP);
+  }
+
+  // 二、上一段还在飞：绝不顶它；只有租约将尽才原样重发（续租，不改道）。
+  const flying = pace.pending > 0
+    && (advanced - pace.fromExpected) < pace.pending - 1
+    && navIntentLive(raw);
+  if (flying) {
+    if (leaseLow(raw) && pace.lastAction) return pace.lastAction;
+    return null;
+  }
+
+  // 三、上一段结束了却没走到它该到的地方：算一次空放，别无限重试同一个起点。
+  if (advanced - pace.fromExpected < PACE_MIN_MOVED) {
+    pace.retries += 1;
+  } else {
+    pace.retries = 0;
+  }
+  if (pace.retries > MAX_RETRIES) {
+    resetPace();
+    return null;
+  }
+
+  // 四、发下一段：不超过 MAX_HOP 格。
+  const want = Math.min(MAX_HOP, pace.total - advanced);
+  return sendChunk(action, plan, raw, advanced, want);
+}
 
 /**
  * 「这条动作在飞多久了」的观测记忆。
@@ -515,8 +790,14 @@ export function step(view, raw, mem) {
     // 除非血已经掉到 ≤ 30 —— 那时被咬死的风险高过磨脚，全速跑。
     const paced = pacedFlee(raw, "threat_on_the_way");
     if (!paced.action) return { action: null, reason: "no_real_threat" };
+
+    // 第 21 代：超过 20 格的移动一律拆段，逐段量位移。
+    // 这一段还在飞、或者全程已经真的走完时，chunkedWalk 返回 null —— 什么都不下发，
+    // 绝不顶自己刚下的那一步。
+    const chunk = chunkedWalk(paced.action, raw);
+    if (!chunk) return { action: null, reason: "long_walk_paced" };
     return {
-      action: paced.action,
+      action: chunk,
       reason: paced.reason
     };
   }
@@ -532,5 +813,9 @@ export const CONSTANTS = {
   MELEE_ESCAPE_HEALTH: MELEE_ESCAPE_HEALTH,
   SURROUND_RANGE: SURROUND_RANGE,
   SURROUND_MIN: SURROUND_MIN,
-  BAREFOOT_RUN_HEALTH: BAREFOOT_RUN_HEALTH
+  BAREFOOT_RUN_HEALTH: BAREFOOT_RUN_HEALTH,
+  MAX_HOP: MAX_HOP,
+  FULL_RATIO: FULL_RATIO,
+  MAX_RETRIES: MAX_RETRIES,
+  LEASE_RENEW_MS: LEASE_RENEW_MS
 };
