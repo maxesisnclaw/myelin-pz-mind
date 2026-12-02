@@ -1,39 +1,39 @@
 /**
- * Coroutine skill: 找水源，把空容器灌满。
+ * Coroutine skill: 找水源，走过去，把空容器灌满 / 直接喝。
  *
  * 背景：口渴一直在涨，水壶 1.5L / 纸盒 1L / 马克杯 0.2L 全空。
  * 水槽、浴缸、水龙头在 PZ 里是「世界物体」，不在 containers 列表里，
  * 只能靠 interact_invoke 带坐标的世界菜单去点。
  *
- * ── 两个事故记录（这一段最值钱，别再犯）────────────────
- * 事故一：曾经逐格用 path [0] 探测，跑了 160 个菜单项，全部回 "no option at path index 0"，
- *         于是得出「附近没有水源」的错误结论。
- * 事故二：随后又做了「对照实验」，拿已知有冰箱的格子也用 [0] 探，照样是空菜单，
- *         于是更笃定地认为「按坐标的世界菜单解析不出物体，这条通道是死的」。
- *         两次错判的根子是同一个：**菜单索引 0 永远为空，是 1 起算的**（物品菜单早就验证过）。
- * 真相：换成 [1] 之后，冰箱格返回 "that entry is a submenu header"，
- *       [1,1] 读出了 "ISDisassembleMenu.disassemble / 红色冰箱"，隔壁格读出 "开门"。
- *       世界菜单一直是好的，坏的是我的索引。
+ * ── 三次事故记录（这一段最值钱，别再犯）────────────────
+ * 事故一：逐格用 path [0] 探测，160 个菜单项全回 "no option at path index 0"，
+ *         于是错判「附近没有水源」。
+ * 事故二：拿已知有冰箱的格子也同样用 [0] 探，照样空，于是更笃定地错判
+ *         「按坐标的世界菜单解析不出物体，这条通道是死的」。
+ *         两次同源：**菜单索引 0 恒为空，是 1 起算的**。
+ *         换 [1] 后立刻读到 "submenu header"，[1,1] 读到 "ISDisassembleMenu.disassemble / 红色冰箱"。
+ * 事故三：找到「饮用」并成功下发，却报「容器里还是没水」。
+ *         查 recentActions 才看清：ISTakeWaterAction 被触发但 **cancelled**，
+ *         紧跟着 ISPathFindAction 也 cancelled —— 我站在几格外凭空点菜单，人根本不在水边。
  *
- * 教训写成规则：探菜单从 index 1 开始；遇到 submenu header 就往下钻一层。
+ * 规则：1) 索引用 1 起；2) 遇到 submenu header 往下钻；3) **先走到那一格，再点菜单**；
+ *      4) 「饮用」是直接解渴，判据看口渴值；「装水/灌水」才看容器水量。
  */
 
 export const SKILL_META = {
   name: "fill_water",
-  description: "Probe nearby squares for a water source using 1-based menu paths, drill into submenus, then fill empty carried containers and verify.",
+  description: "Find a water source via 1-based world-menu probing, walk to that square first, then either drink or fill empty containers and verify the right metric.",
   params: {
     radius: "搜索半径（格），默认 4",
     maxSquares: "最多探查多少格，默认 16",
     depth: "子菜单最多往下钻几层，默认 2",
-    probes: "每层最多试几个索引，默认 5",
+    probes: "每层最多试几个索引，默认 6",
     stopThirst: "口渴低于这个值就不折腾了，默认 0.05"
   }
 };
 
-const WATER_WORDS = [
-  "water", "drink", "fill", "tap", "sink", "faucet", "rain", "well", "toilet",
-  "水", "喝", "灌", "饮", "浴缸", "水槽", "水龙头", "水坑", "清洗"
-];
+const DRINK_WORDS = ["饮用", "喝", "drink"];
+const FILL_WORDS = ["装水", "灌", "fill", "取水", "接水", "装"];
 
 const TRAP_WORDS = ["equip", "装备", "wear", "穿上", "disassemble", "拆解", "drop", "丢弃"];
 
@@ -54,16 +54,13 @@ function toResult(result) {
 
 function fluidReport(raw) {
   const items = lib.asList(((raw || {}).inventory || {}).items);
-  const empty = [];
   let total = 0;
   for (const item of items) {
     const fluid = item && item.fluid;
     if (!fluid || !(Number(fluid.capacity) > 0)) continue;
-    const amount = Number(fluid.amount) || 0;
-    total += amount;
-    if (Number(fluid.capacity) - amount > 0.01) empty.push(item.name);
+    total += Number(fluid.amount) || 0;
   }
-  return { empty: empty, total: total };
+  return total;
 }
 
 function candidateSquares(cx, cy, radius, limit) {
@@ -95,27 +92,25 @@ export function* run(params, ctx) {
   const radius = Number(options.radius) || 4;
   const maxSquares = Number(options.maxSquares) || 16;
   const maxDepth = Math.max(0, Math.round(Number(options.depth) || 2));
-  const probes = Math.max(1, Math.round(Number(options.probes) || 5));
+  const probes = Math.max(1, Math.round(Number(options.probes) || 6));
   const stopThirst = Number.isFinite(Number(options.stopThirst)) ? Number(options.stopThirst) : 0.05;
 
   const startRaw = ctx.raw() || {};
   const state = startRaw.state || {};
-  const before = fluidReport(startRaw);
-  const thirst = Number(state.thirst) || 0;
+  const thirstBefore = Number(state.thirst) || 0;
+  const waterBefore = fluidReport(startRaw);
 
-  if (before.empty.length === 0) return ctx.done("背的容器都是满的，不用找水");
-  if (thirst > 0 && thirst < stopThirst) return ctx.done("不太渴（" + thirst.toFixed(2) + "），先不折腾");
+  if (thirstBefore > 0 && thirstBefore < stopThirst && waterBefore > 0.5) {
+    return ctx.done("不渴也有水，先不折腾");
+  }
 
+  const cz = Number(state.z) || 0;
   const cx = Number(state.x) || 0;
   const cy = Number(state.y) || 0;
-  const cz = Number(state.z) || 0;
 
-  yield ctx.emit("容器全空，开始找水源", "act");
+  yield ctx.emit("开始找能喝水的世界物体", "act");
 
-  /**
-   * 从 prefix 开始逐层探，返回第一个含取水字样的 { path, fn }。
-   * 索引从 1 开始（0 恒为空），submenu header 往下一层钻。
-   */
+  /** 1 起算逐层探，返回第一个取水类选项。 */
   const findWaterOption = function* (x, y, prefix, depth) {
     for (let index = 1; index <= probes; index += 1) {
       const path = prefix.concat([index]);
@@ -133,21 +128,29 @@ export function* run(params, ctx) {
         continue;
       }
       if (hasAny(info.text, TRAP_WORDS)) continue;
-      if (!hasAny(info.text, WATER_WORDS)) continue;
-      return { path: path, fn: info.fn, label: info.label };
+      const isDrink = hasAny(info.text, DRINK_WORDS);
+      const isFill = hasAny(info.text, FILL_WORDS);
+      if (!isDrink && !isFill && !hasAny(info.text, ["water", "水", "tap", "sink"])) continue;
+      return { path: path, fn: info.fn, label: info.label, kind: isDrink && !isFill ? "drink" : "fill" };
     }
     return null;
   };
 
   for (const square of candidateSquares(cx, cy, radius, maxSquares)) {
     if (nearestZombie(ctx.raw() || {}) < 4) {
-      yield ctx.emit("有僵尸靠近，先不找水了", "warn");
+      yield ctx.emit("有僵尸靠近，先不喝水了", "warn");
       break;
     }
     const found = yield* findWaterOption(square.x, square.y, [], maxDepth);
     if (!found) continue;
 
-    yield ctx.emit("这格能取水：" + (found.label || found.fn), "gain");
+    yield ctx.emit("这格能用：" + (found.label || found.fn), "gain");
+
+    // 关键修正：人必须先站到那一格，否则 ISTakeWaterAction 会因寻路失败被取消。
+    const move = yield ctx.call("nav_goto", { x: square.x, y: square.y, z: cz, arrivalRadius: 1 });
+    if (!move || move.ok !== true) continue;
+    yield ctx.emit("已经站到水边", "act");
+
     for (const path of [found.path, found.path.concat([1]), found.path.concat([2])]) {
       const done = yield ctx.call("interact_invoke", {
         target: { kind: "world", x: square.x, y: square.y, z: cz },
@@ -155,17 +158,25 @@ export function* run(params, ctx) {
         expectFn: found.fn || undefined
       });
       if (!done || done.ok !== true) continue;
-      // 给游戏几帧把水倒进容器，再回读确认。
-      yield ctx.call("nav_goto", { x: Math.round(cx), y: Math.round(cy), z: cz, arrivalRadius: 1 });
-      const after = fluidReport(ctx.raw() || {});
-      if (after.total > before.total + 0.01) {
-        yield ctx.emit("水进来了，合计 " + after.total.toFixed(2) + " 升", "gain");
-        return ctx.done("在 " + square.x + "," + square.y + " 灌到了水，共 " + after.total.toFixed(2) + " 升");
+      yield ctx.emit("取水动作已下发，等它做完", "act");
+      // 让游戏把动作跑完（取水是有时长的），再回读。
+      yield ctx.call("nav_goto", { x: square.x, y: square.y, z: cz, arrivalRadius: 1 });
+
+      const afterState = (ctx.raw() || {}).state || {};
+      const thirstAfter = Number(afterState.thirst) || 0;
+      const waterAfter = fluidReport(ctx.raw() || {});
+      if (thirstAfter < thirstBefore - 0.005) {
+        yield ctx.emit("喝到了，口渴 " + thirstBefore.toFixed(2) + "→" + thirstAfter.toFixed(2), "gain");
+        return ctx.done("在 " + square.x + "," + square.y + " 喝到水了，口渴降到 " + thirstAfter.toFixed(2));
       }
-      return ctx.done("点到了取水项（" + (found.label || found.fn) + "），但容器里还是没水，得换个手法");
+      if (waterAfter > waterBefore + 0.01) {
+        yield ctx.emit("装到了 " + waterAfter.toFixed(2) + " 升水", "gain");
+        return ctx.done("在 " + square.x + "," + square.y + " 装到水，容器共 " + waterAfter.toFixed(2) + " 升");
+      }
+      return ctx.done("在水边点了「" + (found.label || found.fn) + "」，但口渴和水量都没变，得换手法");
     }
-    return ctx.done("发现取水项但没能执行成功");
+    return ctx.done("在水边没能执行取水动作");
   }
 
-  return ctx.done("扫了附近的格子，没找到能直接取水的世界物体");
+  return ctx.done("附近没找到能喝水的世界物体");
 }

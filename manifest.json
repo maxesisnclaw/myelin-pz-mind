@@ -87,9 +87,9 @@
       "summary": "现场：脚伤痊愈（woundInfected 转 false、疼痛归零、部位 100），但脚上还挂着 bandageLife=0 且 bandageDirty 的旧绷带，bandage() 只会回 no_wounds 无法处理。实证出换绷带的正确入口是菜单「解除装备」(ISInventoryPaneContextMen…"
     },
     "skills/fill_water.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "两次错判同源——菜单索引 0 恒为空、从 1 起算。换 [1] 立刻读到「子菜单标题」，[1,1] 读到真实 fn 与文案。技能改为 1 起算并递归钻子菜单。"
+      "summary": "ISTakeWaterAction 触发即 cancelled，紧邻 ISPathFindAction cancelled——人不在水边凭空点菜单，寻路失败动作就被取消。技能改为先走到那一格再点，并且判据区分「饮用看口渴」和「装水看容器水量」。"
     }
   }
 }
