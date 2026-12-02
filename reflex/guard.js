@@ -33,20 +33,37 @@
  *     就主动派一次 make_bandage（手上已有敷料时派 bandage），
  *     **30 秒最多一次**，并且**永远用 interrupt:false 排队** ——
  *     绝不打断正在跑的 trek / wall_follow 这类赶路技能，只安静地排在它后面。
- *     现场依据：Foot_L / Foot_R 双双 scratched + woundInfected + health:0 + bandaged:false，
- *     血 57% → 42.6%，而旧版整条处理链的门是「bleeding.length > 0」——
- *     不流血的烂脚永远走不进来，人就那么慢慢掉血掉死。
  * 21) **赤脚本身就是最高优先级，不必等脚磨出伤（第 22 代）**：
  *     只要 signals.vitals.barefoot === true（state.shoesCondition 为 null / ≤ 0），
  *     就在身体闲下来的那一帧派一次 find_shoes，**60 秒一次、interrupt:false、
  *     绝不顶掉正在跑的 nav**，reason 固定写 barefoot_no_shoes。
- *     现场依据：这一世开局 shoesCondition 全程 null，背包里从头到尾一双鞋都没有，
- *     赤脚赶路五百多格，Foot_L / Foot_R 从 scratched 走到 health:0 + woundInfected，
- *     之后每回合掉 2~3% 血，而包里 0 块布，bandage 回 untreatedForLackOfBandages，
- *     人从 100% 一路走到 0%。等「脚上有伤」才想起来找鞋，就是等伤口已经来不及。
  * 22) 赤脚且血量 > 25 时，由 guard 下发的**任何**移动都不许带 run:true
  *     （只改参数、不改动作名）；血量 ≤ 25 时逃命优先，run:true 照旧。
- *     赤脚跑步是唯一一件把「找活路」变成「加速磨穿」的事。
+ * 23) **赤脚就是硬闸门（第 23 代，本次）** —— 出口处统一执行（barefootGate）：
+ *     ① 只要 state.barefoot === true 或 state.shoesCondition === null，
+ *        **任何** run:true 的意图一律不下发；
+ *     ② 任何 dist > 20 格的 nav_head / nav_goto / nav_approach / trek 请求，
+ *        出场时被压成 ≤ 20 格的分段慢走（目标沿方位缩到 20 格，动作名不变）；
+ *     ③ 最近僵尸远于 8 格、且当前没有 find_shoes 在跑时，
+ *        60 秒派一次 find_shoes{maxDist:40, enterBuildings:true}，**interrupt 恒为 false**。
+ *     现场实测两条（第 23 代交接）：
+ *       · 第 13 代开局 barefoot:true、shoesCondition:null；穿上 Base.Socks_Heavy
+ *         （bodyLocation base:socks）成功之后，barefoot 仍是 true、shoesCondition 仍是 null
+ *         —— 袜子占袜子槽，不填鞋槽，**穿袜不等于有鞋**；
+ *       · 这栋楼三处容器（货架、垃圾桶）翻遍只有一双厚袜，没有鞋。
+ *     所以「有鞋」只认鞋槽衣物（bodyLocation 含 shoes / boots），
+ *     bodyLocation === "base:socks" 的一律剔除（见 lib/barefoot.socksOnly）。
+ * 24) 贴身逃跑（僵尸极近时撤离）与流血优先这两条硬闸门**仍然最高优先**：
+ *     barefootGate 见到 flee 的标记（threatGuard:false 且 bleedGuard:false）原样放行，
+ *     第 23 代的一个字都没动它们。
+ *
+ * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
+ *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
+ *         60 秒一次的 find_shoes（interrupt:false，只排队绝不顶人）；
+ *         僵尸贴到身上的撤离与血 ≤ 25 时的逃命（逃跑硬闸门优先）；
+ *         吃喝、换绷带、感染伤口处理。
+ *   禁止：任何 run:true；一次下发超过 20 格的 nav_head / nav_goto / nav_approach / trek；
+ *         4Hz 连派找鞋；为了找鞋顶掉正在跑的 nav / trek / 挥砍。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -58,7 +75,7 @@
  *         → 判据统一交给 lib.navFailure。
  * 第 8 代：Jared Huey 双伤流血、零敷料，guard 只在有敷料时才下令，人一直流到差点死。
  *         → 新增「零敷料 → 主动去找」。
- * 第 10 代：撤离死锁 —— 先问「撤离还走得成吗」（lib.escapeStalled）。
+ * 第 10 代：撤离死锁 —— 先问「撤离还走成吗」（lib.escapeStalled）。
  * 第 11 代：粘性窗口把自己锁死 —— 窗口只认 bleeding 布尔、且不看耐力。
  * 第 12 / 13 代：流血时的「沉默」和「空转」一起治；物理上不可能成功时直接进冷却。
  * 第 14 代：赤脚跑步把脚磨烂了 → 赤脚 + 脚伤时所有移动一律慢走。
@@ -67,19 +84,13 @@
  * 第 18 代：清点判据挂错地方（lib.dressing.xxx 是 undefined）→ 全改扁平取用。
  * 第 19 代：赤脚护脚闸门把人钉在街上 → 删除「走 40 格站定歇 5 秒」。
  * 第 21 代：整条处理链的门只认 bleeding，**不流血的感染伤口永远进不来**。
- *         Foot_L / Foot_R scratched + woundInfected + bandaged:false + health:0，
- *         血 57% → 42.6%，bandage 原语回 untreatedForLackOfBandages，而 guard 一声不吭。
- *         → 新增第 20 条：感染 / 局部见底也算「伤口敞着」，主动派一次 make_bandage，
- *           30 秒一次、interrupt:false 排队，绝不打断赶路。
- * 第 22 代（本次）：找鞋的触发条件写成了「赤脚 + 脚上已经有伤」——**太晚**。
- *         这一世开局 barefoot=true、shoesCondition=null、背包里一双鞋都没有，
- *         赤脚走了五百多格，两脚 health:0 + woundInfected 之后才开始掉血，
- *         而包里 0 块布，bandage 回 untreatedForLackOfBandages，人从 100% 走到 0%。
- *         就算派了，16 格半径在 doors=0 / containers=0 / landmarks=0 的荒地里
- *         也永远是「附近没有鞋」。
- *         → 第 21 条：赤脚即派 find_shoes，60 秒一次、interrupt:false、半径 40；
- *           第 22 条：赤脚 + 血 > 25 时禁止下发 run:true。两条硬闸门（贴身逃跑 / 濒死撤离）
- *           一个字都没动。
+ * 第 22 代：找鞋的触发条件写成了「赤脚 + 脚上已经有伤」——太晚；且 16 格半径在荒地里是 0 双。
+ *         → 赤脚即派 find_shoes（半径 40），赤脚 + 血 > 25 时禁止 run:true。
+ * 第 23 代（本次）：赤脚只是一个**软**约束（只把 run 改 false），长腿照旧一次发下去；
+ *         而且找鞋要求 bodyFree —— 长途 nav 一在飞，找鞋就永远排不上队；
+ *         更糟的是「有鞋」的口径没把袜子踢出去，穿上一双厚袜就以为有鞋了。
+ *         于是：出口处统一加赤脚硬闸门（禁 run / 压 20 格 / 60 秒一次找鞋 / interrupt 恒 false），
+ *         袜子从「有鞋」口径里彻底剔除。贴身逃跑与流血优先两道硬闸门一个字都没动。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -131,7 +142,7 @@ const HEALTH_HISTORY_MS = 12000;
 /** 样本条数上限：4Hz × 12 秒 ≈ 48，留一倍余量。 */
 const MAX_HEALTH_SAMPLES = 96;
 
-/** 耐力下限：低于这个值不许派「找布料 / 撕衣服 / 找鞋」这类要走路的活。 */
+/** 耐力下限：低于这个值不许派「找布料 / 撕衣服」这类要走路的活。 */
 const MIN_ENDURANCE = 0.15;
 
 /** 窗口内连续几次补给派发之后还没止血，就换一条完全不同的路。 */
@@ -149,29 +160,34 @@ const CLOTH_SOURCE_RADIUS = 12;
 
 /**
  * 感染 / 局部见底伤口（第 21 代）的两个数字。
- * 现场：Foot_L / Foot_R 的 health 已经是 0，bandaged:false，woundInfected:true，
- *      可它们既不流血、也没有 bleedingTime，于是旧链路的门（bleeding.length > 0）
- *      永远为假，自我保护一次都没启动。
  *   · PUTROID_LOW_HEALTH = 10 —— 部位局部 health 掉到这里就当作「必须包」；
  *   · PUTROID_RETRY_MS = 30000 —— 30 秒最多派一次，绝不 4Hz 重派；
- *   · 一律 interrupt:false 排队 —— 赶路（trek / wall_follow）比撕布重要，
- *     撕布只许安静地排在它后面，绝不许把正在走的技能顶掉。
+ *   · 一律 interrupt:false 排队 —— 赶路（trek / wall_follow）比撕布重要。
  */
 const PUTROID_LOW_HEALTH = 10;
 const PUTROID_RETRY_MS = 30000;
 
 /**
- * 找鞋（第 19 代起，第 22 代收紧）的三个数字。
- * 第 22 代现场：doors=0 / containers=0 / landmarks=0 的荒地里，16 格半径永远是
- * 「附近没有鞋」——那不是没鞋，是半径不对。赤脚走 40 格换一双鞋，
- * 比赤脚走五百格换一条命划算得多。
+ * 找鞋（第 19 代起，第 22 代收紧，第 23 代定版）的三个数字。
+ * 第 23 代的现场事实：这栋楼三处容器（货架、垃圾桶）翻遍只有一双厚袜，没有鞋；
+ * 穿上 Base.Socks_Heavy 之后 barefoot 仍是 true —— 袜子不填鞋槽。
  *   · SHOE_SEARCH_RADIUS = 40 —— 传给 find_shoes 的容器搜索半径（格）；
- *   · SHOE_RETRY_MS = 60000 —— 60 秒最多派一次，绝不 4Hz 重派、也不和赶路互相顶；
- *   · SHOE_QUIET_RANGE = 6 —— 真实威胁进了 6 米就先不谈找鞋。
+ *   · SHOE_RETRY_MS = 60000 —— 60 秒最多派一次，绝不 4Hz 重派；
+ *   · SHOE_QUIET_RANGE = 8 —— 真实威胁进 8 米内就先跑，不谈找鞋（旧版是 6 米）。
+ * 派发条件只剩两条（第 23 代）：最近僵尸 > 8 格、且当前没有 find_shoes 在跑。
+ * 刻意**不再要求 bodyFree** —— 长途 nav 一在飞，找鞋就永远排不上队（第 11 / 22 代的死因）。
  */
 const SHOE_SEARCH_RADIUS = 40;
 const SHOE_RETRY_MS = 60000;
-const SHOE_QUIET_RANGE = 6;
+const SHOE_QUIET_RANGE = 8;
+
+/**
+ * 赤脚一趟最多走这么远（格）：超过就分段（第 23 代硬闸门）。
+ * nav_head.dist、nav_goto / nav_approach 的落点、trek 的 targetX/targetY
+ * 在出口处一律缩到 20 格以内，慢走，走完再发下一段。
+ */
+const BAREFOOT_LEG_CAP = 20;
+
 /** 单帧位移超过这个值才算「真的走了一格」，噪声不算（只用来记账）。 */
 const BAREFOOT_MOVE_STEP_MIN = 0.5;
 /** 单帧位移上限：防止坐标跳变 / 传送把里程一次刷爆。 */
@@ -201,6 +217,12 @@ const SUPPLY_SKILL_HINT =
  * 这些技能正在跑的时候，感染闸门只许排队（interrupt:false），绝不许打断。
  */
 const TRAVEL_SKILL_HINT = /trek|wall_follow|march|scavenge_run|sweep_area|grid_survey|entrance_hunt/i;
+
+/**
+ * 「找鞋技能」的名字特征（第 23 代）。
+ * 已经在找鞋时绝不再派第二次 —— 60 秒的间隔不能被自己打破。
+ */
+const SHOE_SKILL_HINT = /find_shoes|findshoes|shoe_hunt|shoes_hunt|find_footwear/i;
 
 /**
  * 「落地型」动作：搬一件东西进背包、把武器握到手上。
@@ -492,7 +514,6 @@ function supplySkillRunning(raw) {
 
 /**
  * 身体此刻跑的到底是不是赶路技能（trek / wall_follow / march …）。
- * 第 21 代：感染闸门见到它在跑，就只排队、绝不打断。
  */
 function travelSkillRunning(raw) {
   const control = (raw || {}).control || {};
@@ -511,6 +532,28 @@ function travelSkillRunning(raw) {
 }
 
 /**
+ * 现在是不是已经有人在找鞋了（第 23 代）。
+ * 只看「正在跑」的意图与动作，不看历史记录 —— 一趟跑完的 find_shoes 不该封口 60 秒。
+ */
+function shoeSkillRunning(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  if (intent && typeof intent === "object") {
+    const params = intent.params || {};
+    const inner = (params.params && typeof params.params === "object") ? params.params : {};
+    const text = String(intent.kind || "") + " " + String(intent.stance || "")
+      + " " + String(params.skill || "") + " " + String(params.name || "")
+      + " " + String(inner.skill || "") + " " + String(inner.name || "");
+    if (SHOE_SKILL_HINT.test(text)) return true;
+  }
+  const state = (raw || {}).state || {};
+  for (const entry of listOf(state.currentActions)) {
+    if (SHOE_SKILL_HINT.test(actionLabel(entry))) return true;
+  }
+  return false;
+}
+
+/**
  * 手上是不是正有一条「搬东西 / 握武器」在落地。
  */
 function bodyActionInFlight(raw) {
@@ -523,7 +566,7 @@ function bodyActionInFlight(raw) {
 
 /**
  * 这一帧要不要为「正在落地的那件东西」让路。
- * 带 LANDING_GRACE_MS 卡死保护，否则一次卡死的搬运就能让人永远不敢逃。
+ * 带 LANDING_GRACE_MS 卡死保护，否则一次卡死的搬动就能让人永远不敢逃。
  */
 function bodyActionLanding(mem, clock, raw) {
   if (!bodyActionInFlight(raw)) {
@@ -873,7 +916,8 @@ function footNoteText(mem, clock) {
 
 /**
  * 找鞋：技能自己走向半径内装着鞋的容器；一个都没有时会按 sectors 进屋找（最多 2 栋）。
- * 半径 40 格是第 22 代的现场结论：荒地里 16 格永远看不到房子。
+ * 半径 40 格是第 22 / 23 代的现场结论：荒地里 16 格永远看不到房子，
+ * 而这栋楼三个容器里只有一双厚袜 —— 袜子不算鞋，得继续往外找。
  */
 function shoeSearchAction(radius) {
   return {
@@ -905,17 +949,16 @@ function shoeSearchReady(mem, clock) {
 /**
  * 赤脚的唯一下发点。返回 null 表示「这一帧不派鞋，也绝不打断任何东西」。
  *
- * 第 22 代：触发条件只剩**赤脚本身**（barefoot === true），不再要求脚上已经有伤 ——
- * 等脚磨出伤，就已经在掉血的链条上了。仍然：
- *   · interrupt:false —— 正在跑的 nav / trek 一步都不许被顶掉；
- *   · 60 秒一次 —— 绝不 4Hz 重派，免得和赶路互相取消；
- *   · 真实威胁进 6 米内不谈找鞋（先跑）。
+ * 第 23 代：触发条件只剩两条 ——
+ *   · 最近僵尸远于 8 格（进了 8 格先跑，不谈鞋）；
+ *   · 当前没有 find_shoes 在跑（否则 60 秒的间隔会被自己的技能打破）。
+ * 刻意**不再要求 bodyFree、也不再要求耐力够**：长途 nav 一在飞，找鞋就永远排不上队，
+ * 这正是第 11 / 22 代赤脚走到死的直接原因。60 秒一次的限流才是真正的刹车。
+ * 永远 interrupt:false —— 正在跑的 nav / trek 一步都不许被顶掉。
  * reason 固定写 barefoot_no_shoes，日志里一眼能看出这一帧为什么动了。
  */
-function shoeSearchStep(mem, clock, nearest, bodyFree, exhausted, feetWound) {
-  if (!bodyFree) return null;
-  // 耐力见底时只为「已经磨伤的脚」出发；脚还完好就先攒一点体力，别走两步趴下。
-  if (exhausted && !feetWound) return null;
+function shoeSearchStep(mem, clock, nearest, raw, feetWound) {
+  if (shoeSkillRunning(raw)) return null;
   if (!(nearest > SHOE_QUIET_RANGE)) return null;
   if (!shoeSearchReady(mem, clock)) return null;
   remember(mem, "shoeSearchAt", clock > 0 ? clock + SHOE_RETRY_MS : null);
@@ -923,7 +966,8 @@ function shoeSearchStep(mem, clock, nearest, bodyFree, exhausted, feetWound) {
   return {
     interrupt: false,
     action: shoeSearchAction(SHOE_SEARCH_RADIUS),
-    reason: "barefoot_no_shoes(" + footNoteText(mem, clock) + ")"
+    reason: "barefoot_no_shoes(" + footNoteText(mem, clock)
+      + (feetWound === true ? ",feet_wounded" : "") + ")"
   };
 }
 
@@ -947,6 +991,126 @@ function slowDownAction(action) {
   const next = Object.assign({}, params, { run: false });
   if (innerRuns) next.params = Object.assign({}, inner, { run: false });
   return { name: name, params: next };
+}
+
+/* ── 赤脚硬闸门（第 23 代）────────────────────────────────────── */
+
+/**
+ * 赤脚的最短判据（只读引擎字段，不猜）：
+ *   state.barefoot === true   → 引擎明说没穿鞋；
+ *   state.shoesCondition === null → 鞋槽是空的（穿袜子**不会**填这个槽）。
+ * 字段整个缺失（undefined）不算赤脚 —— 缺数据不许凭空把人降成慢走。
+ */
+function barefootFlag(raw) {
+  const state = (raw || {}).state || {};
+  if (state.barefoot === true) return true;
+  return state.shoesCondition === null;
+}
+
+/**
+ * 把落点沿方位缩到 cap 格以内；本来就在 cap 之内、或坐标不可信时返回 null。
+ */
+function clampTarget(here, targetX, targetY, cap) {
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return null;
+  const dx = targetX - here.x;
+  const dy = targetY - here.y;
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  if (!(distance > cap)) return null;
+  const ratio = cap / distance;
+  return {
+    x: Math.round(here.x + dx * ratio),
+    y: Math.round(here.y + dy * ratio)
+  };
+}
+
+/**
+ * 赤脚的「分段慢走」：把一条移动动作压进 20 格、并且不带 run:true。
+ *   · nav_head        → dist 封顶 20；
+ *   · nav_goto / nav_approach → 落点沿方位缩到 20 格以内（动作名不变）；
+ *   · run_skill(trek / march / wall_follow) → targetX/targetY 缩到 20 格以内、run:false；
+ *   · 其余 run_skill → 内层 run:false。
+ * 没动过的动作原样返回（同一个引用），省得每帧白造对象。
+ */
+function capTravelLeg(action, raw) {
+  if (!action || typeof action !== "object") return action;
+  const name = String(action.name || "");
+  if (name !== "nav_head" && name !== "nav_goto" && name !== "nav_approach" && name !== "run_skill") {
+    return action;
+  }
+  const params = action.params;
+  if (!params || typeof params !== "object") return action;
+
+  const state = (raw || {}).state || {};
+  const here = { x: Number(state.x), y: Number(state.y) };
+  const hasHere = Number.isFinite(here.x) && Number.isFinite(here.y);
+
+  let next = params;
+  let changed = false;
+  if (params.run === true) {
+    next = Object.assign({}, next, { run: false });
+    changed = true;
+  }
+
+  if (name === "nav_head") {
+    const dist = Number(params.dist);
+    if (Number.isFinite(dist) && dist > BAREFOOT_LEG_CAP) {
+      next = Object.assign({}, next, { dist: BAREFOOT_LEG_CAP });
+      changed = true;
+    }
+  } else if (hasHere && (name === "nav_goto" || name === "nav_approach")) {
+    const shortened = clampTarget(here, Number(params.x), Number(params.y), BAREFOOT_LEG_CAP);
+    if (shortened !== null) {
+      next = Object.assign({}, next, { x: shortened.x, y: shortened.y });
+      changed = true;
+    }
+  } else if (name === "run_skill") {
+    const inner = params.params;
+    if (inner && typeof inner === "object") {
+      let wrapped = inner;
+      let innerChanged = false;
+      if (inner.run === true) {
+        wrapped = Object.assign({}, wrapped, { run: false });
+        innerChanged = true;
+      }
+      const skill = String(inner.skill || params.skill || "");
+      if (hasHere && TRAVEL_SKILL_HINT.test(skill)) {
+        const goalX = inner.targetX !== undefined ? inner.targetX : inner.x;
+        const goalY = inner.targetY !== undefined ? inner.targetY : inner.y;
+        const shortened = clampTarget(here, Number(goalX), Number(goalY), BAREFOOT_LEG_CAP);
+        if (shortened !== null) {
+          wrapped = Object.assign({}, wrapped, {
+            targetX: shortened.x,
+            targetY: shortened.y,
+            run: false
+          });
+          innerChanged = true;
+        }
+      }
+      if (innerChanged) {
+        next = Object.assign({}, next, { params: wrapped });
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? { name: name, params: next } : action;
+}
+
+/**
+ * 赤脚硬闸门的出口检查（第 23 代）：guard 下发的**每一个**动作都要过这里。
+ *   · 有鞋 → 原样放行，什么都不改；
+ *   · flee（threatGuard:false 且 bleedGuard:false 的撤离）→ 原样放行：
+ *     贴身逃跑是最高优先的硬闸门，第 23 代一个字都没动它；
+ *   · 其余 → 禁掉 run:true，并把 nav_head / nav_goto / nav_approach / trek 压进 20 格。
+ * 只改参数（落点 / 步长 / run），不改动作名 —— 第 4/6 代的原地打转就是换令换出来的。
+ */
+function barefootGate(action, raw) {
+  if (!action || typeof action !== "object") return action;
+  if (!barefootFlag(raw)) return action;
+  const params = action.params;
+  if (params && typeof params === "object"
+    && params.threatGuard === false && params.bleedGuard === false) return action;
+  return capTravelLeg(action, raw);
 }
 
 /**
@@ -1096,8 +1260,7 @@ function localContainerCloth(raw, radius) {
 }
 
 /**
- * 现场布源全貌。四个数字就是「该不该派活」的全部依据：
- *   carriedDressing / carriedCloth / boxes / clothSource（0 就是一帧都不许派、不许打断）。
+ * 现场布源全貌。四个数字就是「该不该派活」的全部依据。
  * 两道独立复核：扁平取用 + 本地再数一遍背包，本地有布就绝不许报零布源。
  */
 function dressingCounts(raw) {
@@ -1435,8 +1598,6 @@ function dressingSearchFresh(searchAt, clock) {
  * 这处伤口算不算「敞着而且危险」：
  *   bandaged !== true，且满足 bleeding / bleedingTime > 0 / woundInfected / infected /
  *   局部 health ≤ PUTROID_LOW_HEALTH 之一。
- * 这是不流血也能触发自救的唯一入口 —— 旧链路只认 bleeding，
- * 于是「光脚磨伤 → 感染 → 局部 health 0 → 全身掉血」这一整条链一条闸门都没有。
  */
 function isPutridWound(wound) {
   if (!wound) return false;
@@ -1479,13 +1640,9 @@ function putridReady(mem, clock) {
  * 感染 / 局部见底伤口的闸门（第 21 代）。
  * 返回 null 表示这一帧不派；否则返回 { interrupt:false, action, reason }。
  *
- * 五条同时成立才派：
- *   · 有那种敞着的危险伤口；
- *   · 没有补给技能已经在跑（别派第二份）；
- *   · 手上真有布：现成敷料 → bandage，可撕衣物 → make_bandage；
- *     两样都没有就不派 —— 派出去只会空转，然后把正在赶路的人钉在半路；
- *   · 距上次派发 ≥ PUTROID_RETRY_MS（30 秒）；
- *   · 永远 interrupt:false：正在跑的 trek / wall_follow 一步都不许被顶掉。
+ * 五条同时成立才派：有那种敞着的危险伤口；没有补给技能已经在跑；
+ * 手上真有布（现成敷料 → bandage，可撕衣物 → make_bandage）；距上次 ≥ 30 秒；
+ * 永远 interrupt:false：正在跑的 trek / wall_follow 一步都不许被顶掉。
  */
 function putridGate(mem, clock, raw, counts) {
   const parts = putridParts(raw);
@@ -1510,7 +1667,10 @@ function putridGate(mem, clock, raw, counts) {
   };
 }
 
-export function step(view, raw, mem) {
+/**
+ * 主体：所有判据都在这里。出口处再套一层赤脚硬闸门（见文件末尾的 step）。
+ */
+function stepInner(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const pinned = pinnedNow(view, raw);
   const melee = meleeNow(raw);
@@ -1536,24 +1696,27 @@ export function step(view, raw, mem) {
   const losingByHealth = healthDropping(mem, clock, health);
   noteHealth(mem, clock, health);
 
-  // 赤脚：第 22 代起**不必等脚上出伤**。这里只判状态、只记里程，
+  // 伤口是真的还在掉血吗？bleeding 标记不算数。
+  // 第 23 代：这条挪到赤脚前闸门之前算好，用来保证「流血优先」永远压着「找鞋」。
+  const losingBlood = woundLosingBlood(view, raw) || losingByHealth;
+  const treatWorthy = bleeding.length > 0 && losingBlood;
+
+  // 赤脚：不必等脚上出伤。这里只判状态、只记里程，
   // 绝不因为磨脚停下来歇（站着歇 5 秒治不了磨伤，却会掐断正在跑的赶路 / 找鞋）。
   const feet = feetNow(view, raw);
   const barefoot = feet.barefoot === true;
-  const soreFeet = barefoot && feet.feetWound === true;
   const inDanger = pinned || melee || nearest < 2.5;
   footTravelNow(mem, raw, barefoot && !inDanger);
 
   // 第 22 条：赤脚且血还够（> 25）时，guard 下发的一切移动只改参数 run:false。
-  // 只改参数、不改动作名（第 4/6 代的原地打转就是「换了一道令」造成的）。
-  // 血 ≤ 25 时逃命优先，run:true 照旧——硬闸门一个字都没动。
+  // 第 23 条的出口闸门（barefootGate）在这个之上再补一刀：禁 run + 压 20 格。
   const runBlocked = barefoot && !(Number.isFinite(health) && health <= PANIC_HEALTH);
   const pace = (action) => (runBlocked ? slowDownAction(action) : action);
   /** 有账必留：赤脚时任何静默返回都带上这一行，但绝不据此打断谁。 */
   const footNote = () => (barefoot ? footNoteText(mem, clock) : "");
-  /** 赤脚就说一次「去找鞋」：身体闲下来那一帧才派，60 秒一次，interrupt:false。 */
+  /** 赤脚就说一次「去找鞋」：60 秒一次、interrupt:false、绝不顶掉正在跑的 nav。 */
   const shoeNow = () => (barefoot
-    ? shoeSearchStep(mem, clock, nearest, bodyFree, exhausted, feet.feetWound)
+    ? shoeSearchStep(mem, clock, nearest, raw, feet.feetWound)
     : null);
 
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
@@ -1572,8 +1735,19 @@ export function step(view, raw, mem) {
     return { interrupt: false, action: null, reason: "body_action_landing" };
   }
 
+  // ── 0.4) 赤脚前闸门（第 23 代）──────────────────────────────
+  // 赤脚是最高优先的**移动约束**，但不是最高优先的动作：
+  //   · 出血且真的在掉血（treatWorthy）时让路 —— 「流血优先」的硬闸门一个字都没动；
+  //   · 僵尸在 8 格内时让路 —— 「贴身逃跑」的硬闸门一个字都没动；
+  //   · 其余情况：僵尸远于 8 格、且没有 find_shoes 在跑，就 60 秒派一次找鞋，
+  //     永远 interrupt:false，正在跑的 nav / trek 一步都不许被顶掉。
+  // 这一步刻意放在「nav 在飞就让路」之前：找鞋必须排上队，否则长途一开就永远轮不到它。
+  if (barefoot && !treatWorthy && nearest > SHOE_QUIET_RANGE) {
+    const shoeFront = shoeSearchStep(mem, clock, nearest, raw, feet.feetWound);
+    if (shoeFront) return shoeFront;
+  }
+
   // 0.5) 身体正在跑一条 nav_* 意图：除了 pinned / meleeReachable，任何分支都不许顶掉它。
-  // 找鞋也守这条规矩：它永远 interrupt:false，只等身体闲下来的那一帧。
   if (navIntentRunning(raw) && !pinned && !melee) {
     return { interrupt: false, action: null, reason: "nav_in_flight" };
   }
@@ -1582,10 +1756,6 @@ export function step(view, raw, mem) {
   const stalled = stalledNow(raw);
   const lowHealth = Number.isFinite(health) && health <= CRITICAL_HEALTH;
   const cooling = coolingNow(mem, clock, "searchCooldownUntil");
-
-  // 伤口是真的还在掉血吗？bleeding 标记不算数。
-  const losingBlood = woundLosingBlood(view, raw) || losingByHealth;
-  const treatWorthy = bleeding.length > 0 && losingBlood;
 
   // 撤离死锁：血量见底 + 伤口真的在掉血 + 撤离连续失败 → 放弃撤离，先处理伤口。
   if (!cooling && !treatHoldActive(mem, clock) && lowHealth && treatWorthy && stalled.stalled) {
@@ -1647,7 +1817,6 @@ export function step(view, raw, mem) {
   const searchAt = recall(mem, "dressingSearchAt");
 
   // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
-  //    四条同时成立才许触发。
   const searchLive = dressingSearchFresh(searchAt, clock);
   if (bleeding.length > 0 && searchLive && supplySkillRunning(raw) && nearest <= ABORT_RANGE) {
     return paced(fleeResult(raw, false, "dressing_search_abort"), pace);
@@ -1658,7 +1827,7 @@ export function step(view, raw, mem) {
     dressingBleedFor(mem, clock);
 
     if (!rescueMaterial) {
-      // 现场撕不出布。第 22 代：这一段不再让整帧彻底静音 —— 赤脚时仍然要去找鞋
+      // 现场撕不出布。这一段不让整帧彻底静音 —— 赤脚时仍然要去找鞋
       // （找鞋本身就在减少新的伤口，而且它 interrupt:false，不会顶掉任何人）。
       const idleNote = noteDressingIdle(mem, clock, counts, "no_cloth_source");
       const shoeStep = shoeNow();
@@ -1709,21 +1878,13 @@ export function step(view, raw, mem) {
     };
   }
 
-  // ── 6.3) 赤脚 ⇒ 去找鞋（第 22 代，第 21 条）────────────────────
-  // 现场：开局 barefoot=true、shoesCondition=null，背包里一双鞋都没有；
-  // 赤脚赶路五百多格，Foot_L / Foot_R 从 scratched 走到 health:0 + woundInfected，
-  // 之后每回合掉 2~3% 血，包里 0 块布，bandage 回 untreatedForLackOfBandages，人从 100% 到 0%。
-  // 所以触发条件只剩「赤脚」本身：60 秒派一次 find_shoes（半径 40，找不到就按 sectors 进屋，
-  // 最多 2 栋），永远 interrupt:false —— 正在跑的 nav / trek 一步都不许被顶掉。
+  // ── 6.3) 赤脚 ⇒ 去找鞋（第 21 条，第 23 代收紧口径）─────────────
+  // 现场：开局 barefoot=true、shoesCondition=null；这栋楼三处容器只有一双厚袜，
+  // 而袜子（bodyLocation base:socks）穿上之后 barefoot 仍是 true —— 它不填鞋槽。
   const shoeStep = shoeNow();
   if (shoeStep) return shoeStep;
 
   // ── 6.4) 感染 / 局部见底的伤口（第 21 代，第 20 条）──────────────
-  // 现场：Foot_L / Foot_R scratched + woundInfected + bandaged:false + health:0，
-  // 不流血、也没有 bleedingTime，于是上面所有以 bleeding 为门的规则全都不成立，
-  // 人就那么从 57% 掉到 42.6%。这一条把「不流血的烂伤口」也当成必须处理的伤口：
-  // 手上真有布（现成敷料或可撕衣物）时，30 秒派一次 make_bandage，
-  // **永远 interrupt:false**，正在跑的 trek / wall_follow 一步都不许被顶掉。
   const putrid = putridGate(mem, clock, raw, counts);
   if (putrid) return putrid;
 
@@ -1761,6 +1922,19 @@ export function step(view, raw, mem) {
   return { interrupt: false, action: null };
 }
 
+/**
+ * 对外的 step：先跑主体，再把动作过一遍赤脚硬闸门（第 23 代）。
+ * 这一层是「不管哪个分支派了什么，赤脚下都别想带 run:true、别想一趟走超 20 格」的保证。
+ * interrupt / reason / log 一个字都不改。
+ */
+export function step(view, raw, mem) {
+  const result = stepInner(view, raw, mem);
+  if (!result || !result.action) return result;
+  const gated = barefootGate(result.action, raw);
+  if (gated === result.action) return result;
+  return Object.assign({}, result, { action: gated });
+}
+
 export const CONSTANTS = {
   TREAT_RANGE: TREAT_RANGE,
   ABORT_RANGE: ABORT_RANGE,
@@ -1792,5 +1966,6 @@ export const CONSTANTS = {
   SHOE_SEARCH_RADIUS: SHOE_SEARCH_RADIUS,
   SHOE_RETRY_MS: SHOE_RETRY_MS,
   SHOE_QUIET_RANGE: SHOE_QUIET_RANGE,
+  BAREFOOT_LEG_CAP: BAREFOOT_LEG_CAP,
   BAREFOOT_RUN_MIN_HEALTH: PANIC_HEALTH
 };
