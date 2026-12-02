@@ -1,6 +1,6 @@
 /**
  * Nothing to do. 这个反射的职责是「待着不动」：不搬东西、不开门、更不关门。
- * 它主动做的事只有三类：一口吃喝、一觉，以及（本版新增）受伤之前先把布备好。
+ * 它主动做的事只有四类：一口吃喝、一趟搜刮、（本版新增之外的）一觉，以及受伤之前先把布备好。
  *
  * ── 第 8 代死因铁证（本文件最重要的一条规则）───────────────────────
  * 现场：站在建筑 26 的北墙外 1 米（室外、四周都堵），连续 3 次 door_toggle open
@@ -37,6 +37,34 @@
  *                          而且重试间隔拉长到 60 秒。
  *     两条都有冷却（吃喝 5 秒、睡觉 20 秒），且只在本帧 bodyFree 时下发，
  *     绝不顶掉 guard 正在跑的包扎 / 找敷料 / 导航。
+ *
+ * ── 第 18 代死因：饿到过线但包里空空 → supplyStep 什么都不派 → 站在冰箱旁饿死 ──
+ * 现场铁证：人站在 livingroom，4 格外的冰箱 obj:2156,6089,0:2:0 是满的
+ *   （火腿 1560 卡、橘子酱、桃子、牛奶、巧克力奶），而背包食 0 水 0。
+ *   第 7 代那条「没有就一件都不派」的规矩本意是对的（别拿空转顶掉真活），
+ *   但它只堵住了「乱派」，没堵住反面：**包里的东西吃完以后，整仓再没有任何槽位
+ *   会主动去把吃的找回来。** 于是饥饿一路涨过线，人守着冰箱饿死。
+ * → 生存补给新增「一·补」这一块 scroungeStep()：数值真的过线、而包里的东西
+ *   对这次的需求**一口都没有**时，主动跑去搜刮。放行条件（全部满足才派）：
+ *     · 已经过了 step 开头的 6 格威胁闸门，且没有意图、手上没有活（和吃喝同一把闸门）；
+ *     · hunger > HUNGER_TRIGGER 或 thirst > THIRST_TRIGGER —— 正常帧到此为止，
+ *       一个容器都不扫；
+ *     · stockOf（**继续复用 drinkableOf / fillingOf，绝不另写一套判据**）判定
+ *       背包里对过线的那一半确实没有东西：饿了没干粮、渴了没液体，任意一半有就交给「一」；
+ *     · control.armed === true 且 control.paused !== true —— 桥没接管时一律静音。
+ *       这是现场那一条：armed=false / paused=true 是常态，不静音的话每帧都会派一个
+ *       注定 intent_lost 的技能，把 recentActions 刷满、把真活顶掉；
+ *     · 快照里真的有一个值得跑一趟的容器（lootNearby：distance 是有限数字且 <= 12 格、
+ *       itemCount > 0、同一层、不是床），一个都没有就一件都不派，绝不空转；
+ *     · 60 秒冷却，键名 supplyScavengeAt（**不复用** supplyEatAt / supplySleepAt，
+ *       免得搜刮把「等会儿再吃一口」的窗口顶掉）；重发前的等待一律走现有
+ *       readyToSend / recallAt / rememberAt，和三块老补给同一套口径。
+ *   派的是 skills/scavenge_run，**参数用技能自己的默认值**：威胁线、最多几栋楼、
+ *   负重比例全部交给技能判，反射这一层绝不放宽任何一条安全线。
+ *   次序：排在「一、吃/喝」之后、「二、睡觉」之前 —— 包里但凡有一口能吃的，
+ *   当然先把那一口吃掉（零成本）；而搜刮是一趟出门跑很久的活，睡一觉不会让饥饿变好，
+ *   只会让它继续涨，所以饿着的人应该先去把饭找回来，而不是先躺下。
+ *   只有「纯疲劳、不饿不渴」的帧才会绕过这一块，落到底下原来的睡觉分支上，行为不变。
  *
  * ── 第 17 代死因：等到流血才想起布，那时候已经晚了 ──────────────────
  * 现场铁证：整整 4 分钟的摘要dòng一直写着「无敷料(撕不出布)」。
@@ -81,6 +109,19 @@ const BED_RADIUS = 12;
 const FRAME_MS = 250;
 /** 床类家具的线索词（lib.menuBedTargets 不可用时的本地副本）。 */
 const BED_HINT = /bed|bedding|床/i;
+
+/* ── 搜刮（第 18 代死因）────────────────────────────────────────── */
+
+/**
+ * 快照里多远以内的容器才值得为它跑一趟（格）。
+ * 12 格是「走一趟还能回来」的尺度；再远就是另一次出门，不该由待机反射决定。
+ */
+const SCROUNGE_RADIUS = 12;
+/**
+ * 搜刮的重试间隔：搜一趟是几百帧的活，60 秒一次足够。
+ * 键名单独一个（supplyScavengeAt），绝不和 supplyEatAt / supplySleepAt 共用。
+ */
+const SCROUNGE_RETRY_MS = 60000;
 
 /* ── 备布（第 17 代死因）────────────────────────────────────────── */
 
@@ -182,6 +223,21 @@ function hasIntent(raw) {
   return Boolean(control.intent);
 }
 
+/**
+ * 桥现在接管着身体吗（第 18 代）。
+ * 只有 control.armed === true 且 control.paused !== true 才算接管：
+ * 这种局面下派出去的每一个意图都只会回 intent_lost，一帧一个，
+ * 把 recentActions 刷满、把 guard 的真活顶掉。
+ * armed 缺失 / 不是 true 一律按「没接管」处理（严格口径，宁可静音）。
+ */
+function bridgeReady(raw) {
+  const control = (raw || {}).control;
+  if (!control || typeof control !== "object") return false;
+  if (control.armed !== true) return false;
+  if (control.paused === true) return false;
+  return true;
+}
+
 /** 身体手上有没有活（走路、包扎、撕衣服都算）。 */
 function busyDoing(raw) {
   const state = (raw || {}).state || {};
@@ -263,8 +319,15 @@ function noteDoors(view, raw, mem, now) {
 /**
  * mem 不保证持久（见文件头），所以模块级再留一份兜底：
  * 热加载丢一次最多多发一次，绝不会退化成每帧重下。
+ * supplyScavengeAt 是第 18 代搜刮自己的键，绝不和吃喝 / 睡觉共用 ——
+ * 共用会让搜刮把「等 5 秒再吃一口」的窗口顶掉，也会让一次搜刮把睡觉静音 60 秒。
  */
-const supplyTrace = { supplyEatAt: null, supplySleepAt: null, dressingPrepAt: null };
+const supplyTrace = {
+  supplyEatAt: null,
+  supplySleepAt: null,
+  supplyScavengeAt: null,
+  dressingPrepAt: null
+};
 
 /** 毫秒时钟：优先 raw.tick，取不到时用桥的 frame 折算。 */
 function clockOf(raw) {
@@ -299,7 +362,7 @@ function readyToSend(mem, key, now, windowMs) {
   return now - last >= windowMs;
 }
 
-/* ── 生存补给（第 7 代死因）──────────────────────────────────────── */
+/* ── 生存补给（第 7 代死因 + 第 18 代补上的那一半）──────────────── */
 
 /** 这瓶东西现在能不能喝：有量、不是毒、不是握在手上。 */
 function drinkableOf(item) {
@@ -329,6 +392,7 @@ function fillingOf(item) {
 /**
  * 背包里到底有没有能吃喝的东西。没有就一件都不派——空转不是努力。
  * wantEat / wantDrink 只查需要的那一半：背包为空时一秒就返回，不白扫。
+ * 第 18 代的搜刮分支判「包里确实没有」用的就是这一份结论，绝不另写一套判据。
  */
 function stockOf(raw, wantFood, wantDrink) {
   let food = false;
@@ -362,6 +426,40 @@ function bedNearby(raw) {
   return false;
 }
 
+/** 脚下这一层的 z；取不到时返回 null（绝不悄悄当成 0 层）。 */
+function floorOf(raw) {
+  const z = Number(((raw || {}).state || {}).z);
+  return Number.isFinite(z) ? z : null;
+}
+
+/**
+ * 快照里有没有一个「值得为它跑一趟」的容器（第 18 代）。
+ * 判据四条，一条不满足就跳过：
+ *   · distance 是有限数字且 <= SCROUNGE_RADIUS（12 格）—— 太远的等于没有；
+ *   · itemCount > 0 —— 空柜子搜了也是白跑；
+ *   · 同一层（z 两边都拿得到时才比）—— 隔一层楼的柜子直线只有 4 格也走不过去；
+ *   · 不是床 —— 床归 sleep_bed，搜刮别往床上跑。
+ * 一个都没有就返回 false：这一帧一条都不派，绝不拿空转顶掉真活。
+ *
+ * 调用位置很关键：只在「数值真的过线、且包里一口都没有」之后才进这里，
+ * 所以正常帧（不饿不渴）根本不会走到这一圈的遍历上，每帧开销仍然是零。
+ */
+function lootNearby(raw) {
+  const floor = floorOf(raw);
+  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+    if (!box) continue;
+    const distance = Number(box.distance);
+    if (!Number.isFinite(distance) || distance > SCROUNGE_RADIUS) continue;
+    if (!(Number(box.itemCount) > 0)) continue;
+    const boxZ = Number(box.z);
+    if (floor !== null && Number.isFinite(boxZ) && boxZ !== floor) continue;
+    const text = String(box.type || "") + " " + String(box.sprite || "") + " " + String(box.name || "");
+    if (BED_HINT.test(text)) continue;
+    return true;
+  }
+  return false;
+}
+
 function eatDrinkAction(wantEat, wantDrink) {
   const mode = wantEat && wantDrink ? "both" : (wantDrink ? "drink" : "eat");
   return {
@@ -378,6 +476,19 @@ function eatDrinkAction(wantEat, wantDrink) {
   };
 }
 
+/**
+ * 搜刮那一趟（第 18 代）。
+ * **参数用技能自己的默认值**：威胁线（abortOnThreat）、最多几栋楼、
+ * 负重比例、lootRadius 全部由 skills/scavenge_run 自己判，
+ * 反射这一层绝不放宽任何一条安全线 —— 它只负责「该出门了」这一个判断。
+ */
+function scroungeAction() {
+  return {
+    name: "run_skill",
+    params: { skill: "scavenge_run", params: {} }
+  };
+}
+
 function sleepAction() {
   return {
     name: "run_skill",
@@ -391,10 +502,42 @@ function sleepAction() {
 }
 
 /**
+ * 搜刮补给（第 18 代）。返回 { action, reason } 或 null。
+ *
+ * 一句话：**包里一口都没有的时候，主动去把吃的找回来。**
+ * 现场是站在 livingroom、4 格外一台满冰箱（火腿 1560 卡、橘子酱、桃子、牛奶），
+ * 而背包食 0 水 0 —— 第 7 代的「没有就一件都不派」堵住了乱派，却没堵住反面：
+ * 包里的东西吃完以后，整仓再没有任何槽位会去搜刮，于是守着冰箱饿死。
+ *
+ * 放行条件（全部满足才派，一条不满足就返回 null）：
+ *   · 桥接管着身体（bridgeReady：armed === true 且 paused !== true）——
+ *     否则每帧都会派一个注定 intent_lost 的技能，把 recentActions 刷满；
+ *   · 快照里真的有一个值得跑一趟的容器（lootNearby）；
+ *   · 60 秒冷却（supplyScavengeAt）。
+ * 「数值过线」和「包里确实没有」这两条由调用方 supplyStep 判完再进来，
+ * 这里的每条判断都只读快照、不碰身体，绝不会顶掉 guard 的活。
+ */
+function scroungeStep(raw, mem, now) {
+  if (!bridgeReady(raw)) return null;
+  if (!lootNearby(raw)) return null;
+  if (!readyToSend(mem, "supplyScavengeAt", now, SCROUNGE_RETRY_MS)) return null;
+  rememberAt(mem, "supplyScavengeAt", now);
+  return { action: scroungeAction(), reason: "supply_scavenge" };
+}
+
+/**
  * 生存补给。返回 { action, reason } 或 null（这一帧不派）。
  *
- * 顺序按紧急程度：先吃/喝，再睡。两者都只在本帧 bodyFree 时下发，
- * 所以绝不顶掉 guard 正在跑的包扎、找敷料、导航——
+ * 顺序按紧急程度：
+ *   一、   吃/喝  —— 包里真有东西，零成本，先吃掉；
+ *   一·补、搜刮  —— 包里的东西对这次的需求一口都没有，就去最近那个柜子把饭找回来；
+ *   二、   睡觉  —— 疲劳过线、且有床（或疲劳绝望到要赌技能兜底床）。
+ *
+ * 为什么搜刮排在睡觉前面：睡一觉不会让饥饿变好，只会让它继续涨；
+ * 饿着的人应该先出门把饭找回来，再躺下。只有「纯疲劳、不饿不渴」的帧
+ * 才会绕过搜刮直接落到睡觉分支上，老行为一点没变。
+ *
+ * 三块都只在本帧 bodyFree 时下发，所以绝不顶掉 guard 正在跑的包扎、找敷料、导航——
  * 伤口处理归 guard，idle 只在 guard 完全没动作时才补这一口饭、这一口水、这一觉。
  *
  * 性能：4Hz × 5ms 预算。背包与容器只在「数值真的过线」时才扫，
@@ -423,12 +566,22 @@ function supplyStep(view, raw, mem) {
     const stock = stockOf(raw, hungry, thirsty);
     const wantEat = hungry && stock.food;
     const wantDrink = thirsty && stock.drink;
+
     if ((wantEat || wantDrink) && readyToSend(mem, "supplyEatAt", now, SUPPLY_RETRY_MS)) {
       rememberAt(mem, "supplyEatAt", now);
       return {
         action: eatDrinkAction(wantEat, wantDrink),
         reason: wantEat && wantDrink ? "supply_eat_drink" : (wantDrink ? "supply_drink" : "supply_eat")
       };
+    }
+
+    // 一·补、搜刮（第 18 代）：包里的东西对「这次过线的那一半」一口都没有时，
+    //     主动去值得跑一趟的柜子把吃的喝的找回来。上面的 stockOf 结论直接复用到这里的
+    //     判据上（饿了没干粮、渴了没液体），绝不另写一套。
+    //     注意：包里**有**东西、只是吃喝那条的冷却还没到时，这里一律不动 —— 让位给「等会儿再吃」。
+    if (!wantEat && !wantDrink) {
+      const scrounge = scroungeStep(raw, mem, now);
+      if (scrounge) return scrounge;
     }
   }
 
@@ -526,7 +679,8 @@ export function step(view, raw, mem) {
   }
 
   // 生存补给排在最前面（威胁闸门之后）：饿、渴、累是三件会真的把人弄死的事。
-  // 这里已经过了 6 格威胁闸门，函数内部还要求没有意图、手上没有活。
+  // 这里已经过了 6 格威胁闸门，函数内部还要求没有意图、手上没有活；
+  // 包里没东西时它还会（在自己那一套闸门之后）派一趟搜刮，见第 18 代那一段。
   const supply = supplyStep(view, raw, mem);
   if (supply) return supply;
 
@@ -580,6 +734,8 @@ export const CONSTANTS = {
   SLEEP_RETRY_MS: SLEEP_RETRY_MS,
   DESPERATE_SLEEP_RETRY_MS: DESPERATE_SLEEP_RETRY_MS,
   BED_RADIUS: BED_RADIUS,
+  SCROUNGE_RADIUS: SCROUNGE_RADIUS,
+  SCROUNGE_RETRY_MS: SCROUNGE_RETRY_MS,
   PREP_HEALTH_MIN: PREP_HEALTH_MIN,
   PREP_MIN: PREP_MIN,
   DRESSING_PREP_MS: DRESSING_PREP_MS,
