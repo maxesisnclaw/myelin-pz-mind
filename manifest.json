@@ -112,9 +112,9 @@
       "summary": "贴身逃跑的方位与距离都写在 guard 里，且只认直线距离：两只僵尸挤在东侧时平均向量指西，而西面 3 格是矮栏，于是每帧退 6 格、被反复抓住。把逃生策略收进 threats：escapePlan 按多数投票选方位、核对扇区净空（投票方向被墙或栅栏顶住就改走 clearDist 最大的扇区）、默认要跑 16 格；e…"
     },
     "lib/flee.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "补齐同线续租的险情例外：guard 在「最近威胁 < 2.5 格」这一段给的是 interrupt:true，若这一帧拿到空动作就等于把身体按在原地，反而不如带着动作回去。因此 stressed 判据加入 nearestOf(raw) <= CLOSE_RANGE(2.5)，与 guard 的贴身线同口径；重发时仍走…"
+      "summary": "现场 S 方向 sectors 写着 clearDist=20 / doorDist=5 / doorState=\"door_openable\"，而同一帧 doors 快照里 door:2152,6094,0:3 是 locked:true、背包没有对得上的钥匙。clearDist 只算墙体不算锁门，goalOf 于…"
     },
     "lib/weapon.js": {
       "version": 2,
