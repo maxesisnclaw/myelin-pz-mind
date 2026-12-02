@@ -12,9 +12,9 @@
       "summary": "readThreats 在无真实威胁时输出 hostileNearest=null，而 reflex/tactics.js 与 reflex/motion.js 用 Number(threats.hostileNearest) 读取，Number(null)===0 是有限数，被误判为「僵尸在 0 米」，每 250m…"
     },
     "reflex/guard.js": {
-      "version": 20,
+      "version": 21,
       "revertCount": 3,
-      "summary": "新旧版本里新增的「流血自救」闸门每 4 秒无条件下发 make_bandage 并打断一切，但身边 12 格内没有任何布源，技能必然空转；实测它反复打断赶路和战斗，血从 100% 流到 64.8%，人还被追着往反方向跑了 75 格，战斗姿态被改成 peel_retreat、swings 恒为 0。先回滚到没有这条闸门…"
+      "summary": "第 17 代：guard 的流血自救闸门每 4 秒无条件下发 make_bandage 并 interrupt，但现场 12 格内没有任何布源（真正的布在 75 格外的洗衣房 obj:2159,6086,0:2:0），技能每次只回「附近没有能撕成布条的衣服」；实测血 100%→65.8%，右臂 UpperArm_R …"
     },
     "reflex/tactics.js": {
       "version": 9,

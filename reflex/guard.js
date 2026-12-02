@@ -25,6 +25,9 @@
  * 16) **引擎自己正在挥砍时，这一帧绝不许开口**：currentActions / recentActions 最近 2 条里
  *     出现 zombie_at_arm / ISMeleeAction / ISAttackAction / critical_melee_escape 且 outcome
  *     未结束 → 只返回 { interrupt:false, action:null }，绝不发 nav_* 或 combat_stance。
+ * 17) 派补给动作之前必须先问「现场真的还有布可拿」：lib.dressing.clothSourceCount(raw, {radius: 12})
+ *     与 lib.dressing.carriedDressingCount(raw) 都是 0 时，一帧都不许派、不许打断，
+ *     只把带数字的原因写进 reason / log（第 17 代）。手里已有现成敷料时，第一个动作就是 bandage。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -110,7 +113,7 @@
  *      带 LANDING_GRACE_MS 卡死保护：一条动作挂过 12 秒还没完，说明它自己卡死了，
  *      不能再为它把整个 guard 静音（否则一次卡死的搬运就能让人永远不敢逃）。
  *
- * ── 第 16 代（本次改的）：斧头挥到一半就被自己人拉走 ──────────────
+ * ── 第 16 代：斧头挥到一半就被自己人拉走 ──────────────
  * 第 7 代铁证：单手斧 10/10 在手上整整 60 分钟，zombieKills = 0，一次都没挥出去。
  * 现场签名：僵尸距离在 0.54m 到 6.85m 之间反复摆动 15 分钟却始终不死 ——
  * 那就是「挥到一半被拉走」的签名：引擎自己已经发起了 zombie_at_arm /
@@ -129,6 +132,32 @@
  *      说明它自己卡住了，不能再为它把整个 guard 静音。
  *   四、只屏蔽「动作」，不屏蔽状态：不把「僵尸在靠近」这类描述算进来，
  *      否则整段交战都会被静音，那是另一种死法。
+ *
+ * ── 第 17 代（本次改的）：身边的人被「自救」追着跑了 75 格 ──────────
+ * 现场遥测：Elbert Daugherty，健康 100% → 65.8%，右臂 UpperArm_R 流血、已感染，
+ * 打断记录里连续多次 bleed_self_rescue_make_bandage，而 make_bandage 每次都只回
+ * 「附近没有能撕成布条的衣服」——因为真正的布在 **75 格外的洗衣房**
+ * obj:2159,6086,0:2:0（三件 rippable="RipClothing"），12 格内一份布都没有。
+ * 也就是说这条自救线在物理上不可能成功，却每 4 秒无条件下发一次、每次 interrupt，
+ * 把正在跑的赶路和正在打的战斗姿态一次次顶掉：人一路流着血被追着往反方向跑了 75 格，
+ * 战斗姿态被改成 peel_retreat，挥砍数恒为 0。
+ * 病因有两处：一、下发之前没人问「现场真的还有布吗」；二、nextTreatAction 在
+ * 「身上没有可撕衣物、身边也没有装着布的容器」时仍然兜底派 make_bandage，
+ * 那一趟注定空手而归 —— 空转不是努力，空转是拿命换。
+ * → 一、新增唯一闸门 dressingCounts()：布源清点只走 lib.dressing 的两个权威口径
+ *      clothSourceCount(raw, {radius: 12}) 与 carriedDressingCount(raw)（拿不到时用同口径本地副本）。
+ *      两者都是 0 → 本帧不派动作、不打断，只把「为什么什么都没做」写进 reason
+ *      （bleeding_no_cloth_source(clothSource=0,carriedDressing=0,radius=12)）并留一份 log 明细，
+ *      静默必须有账，不许再无声无息。
+ *   二、只有「存在布源」或「手里已有现成敷料」时才真正下发；手里有敷料时第一个动作就是
+ *      bandage，绝不绕去撕衣服或翻箱子。
+ *   三、make_bandage 只在身上真有可撕衣物时才派；布在附近容器里就派 find_dressing，
+ *      每三轮换一次 house_raid —— 不再用一条注定失败的路线顶替另一条。
+ *   四、重派间隔从 4 秒改成 12 秒（TREAT_RETRY_MS / RETRY_MIN_MS），15 秒卡死保护
+ *      （SEARCH_ESCALATE_MS）原样保留：允许继续努力，但不许连续顶掉正在进行的动作。
+ *   五、没有布可拿时，粘性处理窗口立即作废：它不许再挡着逃跑。
+ *   六、绝不为了找布去顶掉一条正在打的战斗意图（combat_stance 这类）。
+ *   七、布源清点半径 8 → 12 格：和调用处的口径对齐，也把「十几格外那件能撕的衣服」算进来。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -142,15 +171,21 @@ const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
 
-/** 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。 */
-const RETRY_MIN_MS = 2500;
-/** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来。 */
+/**
+ * 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。
+ * 第 17 代：4 秒 → 12 秒。4 秒的重派就是在「连续顶掉正在进行的动作」。
+ */
+const RETRY_MIN_MS = 12000;
+/** 流血且零敷料持续这么久、身体又被别人占着，才值得把它抢过来（15 秒卡死保护，保留）。 */
 const SEARCH_ESCALATE_MS = 15000;
 
 /** 粘性处理窗口：一旦判定撤离走不通，这么久之内不许任何撤离令把处理令顶掉。 */
 const STICKY_TREAT_MS = 18000;
-/** 窗口内重新下发处理令的最小间隔（身体必须是空的，否则不动）。 */
-const TREAT_RETRY_MS = 4000;
+/**
+ * 窗口内重新下发处理令的最小间隔（身体必须是空的，否则不动）。
+ * 第 17 代：4 秒 → 12 秒，和 RETRY_MIN_MS 同口径。
+ */
+const TREAT_RETRY_MS = 12000;
 /** 只有血量掉到这个值以下、并且僵尸真的够得到，才允许抢回身体逃跑。 */
 const ESCAPE_OVERRIDE_HEALTH = 15;
 
@@ -191,12 +226,21 @@ const MIN_ENDURANCE = 0.15;
 const SEARCH_FAIL_LIMIT = 2;
 /** 派发这条路走不通之后的冷却：这么久之内不再重派同一类搜索，也不许抢身体。 */
 const SEARCH_COOLDOWN_MS = 45000;
+/**
+ * 现场明明还有布、只是这一轮没奏效时的短冷却（第 17 代）。
+ * 45 秒的静默是给「物理上不可能」准备的；手里真有布的时候静默 45 秒等于放任流血。
+ */
+const MATERIAL_RETRY_COOLDOWN_MS = 12000;
 /** 主动进屋搜刮的最小间隔：最后的补给路线，绝不能被 4Hz 重启。 */
 const LOOT_RETRY_MS = 25000;
 /** 判定「身边有没有可翻的容器」用的半径（格）。 */
 const CONTAINER_RADIUS = 8;
-/** 数「现场还能不能弄到布」时，容器只算这个半径以内的（格），与 lib.dressing 同口径。 */
-const CLOTH_SOURCE_RADIUS = 8;
+/**
+ * 数「现场还能不能弄到布」时容器只算这个半径以内的（格），与 lib.dressing 同口径。
+ * 第 17 代：8 → 12。75 格外的洗衣房仍然不算「现在能拿到的布」，但十几格外那件能撕的
+ * 衣服应该算进来——之前它既不算布源、技能也够不着，等于白扔。
+ */
+const CLOTH_SOURCE_RADIUS = 12;
 
 /**
  * 赤脚护栏的三个数字。
@@ -221,6 +265,12 @@ const FOOT_WOUND_FLAGS = ["scratched", "cut", "bitten", "deepWounded", "woundInf
 
 /** nav_* 意图的识别：kind / stance / 锚点任一像导航，就算身体正在走路。 */
 const NAV_INTENT_HINT = /nav|goto|head|approach|enter|room|walk|move|flee|escape|travel|patrol/i;
+
+/**
+ * 「战斗意图」的识别（第 17 代）：身体正在打的仗，不许为「去找布」让路。
+ * 注意它刻意不覆盖 nav_*（那是另一条让路规则），只认姿态 / 攻击类。
+ */
+const COMBAT_INTENT_HINT = /combat|melee|attack|stance|fight|swing|defend|peel|aim/i;
 
 /**
  * 「补给类技能」的名字特征。第 15 代：dressing_search_abort 只有在
@@ -264,7 +314,10 @@ const fallbackMemory = {
   healthPrev: null,
   barefootTravel: 0,
   barefootRestUntil: null,
-  bodyActionSince: null
+  bodyActionSince: null,
+  dressingIdleAt: null,
+  dressingIdleCloth: null,
+  dressingIdleDressing: null
 };
 
 /**
@@ -289,6 +342,21 @@ const meleeTrace = { sig: null, at: 0 };
 
 /** 进冷却的原因，只用来写 reason（mem 只存数字）。 */
 let cooldownReason = "";
+
+/**
+ * 最近一次「因为现场没有布而什么都没做」的账（第 17 代）。
+ * 静默本身不是问题，无声无息才是问题：这份明细会跟 reason 一起交给日志。
+ */
+let dressingIdle = {
+  gate: "dressing_self_rescue",
+  at: 0,
+  clothSource: 0,
+  carriedDressing: 0,
+  carriedCloth: 0,
+  boxes: 0,
+  radius: CLOTH_SOURCE_RADIUS,
+  reason: ""
+};
 
 function recall(mem, key) {
   if (mem && typeof mem === "object") {
@@ -379,6 +447,25 @@ function navIntentRunning(raw) {
   const anchor = intent.anchor || {};
   if (anchor.dir !== undefined && anchor.dir !== null) return true;
   if (Number.isFinite(Number(anchor.x)) && Number.isFinite(Number(anchor.y))) return true;
+  return false;
+}
+
+/**
+ * 身体此刻是不是正跑着一条战斗意图（combat_stance / 挥砍姿态 / 瞄准）。
+ * 第 17 代：为了「去找布」把正在打的仗顶掉，是最亏的一笔交易。
+ */
+function combatIntentRunning(raw) {
+  const control = (raw || {}).control || {};
+  const intent = control.intent;
+  if (!intent || typeof intent !== "object") return false;
+  const kind = String(intent.kind || "");
+  const stance = String(intent.stance || "");
+  if (COMBAT_INTENT_HINT.test(kind) || COMBAT_INTENT_HINT.test(stance)) return true;
+  const params = intent.params;
+  if (params && typeof params === "object") {
+    if (COMBAT_INTENT_HINT.test(String(params.stance || ""))) return true;
+    if (COMBAT_INTENT_HINT.test(String(params.skill || ""))) return true;
+  }
   return false;
 }
 
@@ -881,79 +968,178 @@ function supplyOf(raw) {
   return { food: food, drink: drink, dressing: dressing };
 }
 
-/**
- * 身上有没有能直接用来包扎的东西。
- * 优先用感知层的统一投影（signals.supply，名字特征也算），取不到时才退回本地判断。
- */
-function dressingAvailable(view, raw) {
-  const supply = view && view.signals && view.signals.supply;
-  if (supply && typeof supply.dressing === "number") return supply.dressing > 0;
-  return supplyOf(raw).dressing;
-}
+/* ── 敷料清点（第 17 代：唯一闸门）─────────────────────────────
+ * 「现场到底还有没有布可拿」必须是可计算的事实，而且只能有一个口径：
+ * lib.dressing.clothSourceCount(raw, {radius}) 与 lib.dressing.carriedDressingCount(raw)。
+ * 这里只负责把它们取出来 + 在 lib 还没注册时用同规则本地副本兜底，绝不另立一套判据。
+ * ─────────────────────────────────────────────────────────────── */
 
-/** 有几件能撕成布条的衣物（find_dressing / make_bandage 的次优路径）。 */
-function clothAvailable(view) {
-  const supply = view && view.signals && view.signals.supply;
-  if (supply && typeof supply.cloth === "number") return supply.cloth > 0;
-  return false;
-}
-
-/** 本地兜底：这件东西算不算「能拿到的一份布」（现成敷料或可撕衣物）。 */
-function localClothPiece(item) {
-  if (!item) return false;
-  const medical = item.medical;
-  if (medical && medical.canBandage === true) return true;
-  if (item.rippable === true) return true;
-  if (String(item.rippable || "") === "RipClothing") return true;
-  const text = String(item.fullType || "") + " " + String(item.name || "");
-  return CLOTH_DRESSING_HINT.test(text);
-}
-
-/**
- * 本地兜底的敷料来源清点：背包全算，容器只算 CLOTH_SOURCE_RADIUS 以内。
- * 与 lib.dressing.clothSourceCount 同口径，只为「lib 还没注册」这一种情形存在。
- */
-function localClothSource(raw) {
+/** 本地兜底：背包里几件现成敷料（引擎 canBandage 或名字像绷带 / 纱布 / 碎布）。 */
+function localDressingCount(raw) {
   let count = 0;
   for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
-    if (localClothPiece(item)) count += 1;
-  }
-  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
-    if (!box) continue;
-    const distance = Number(box.distance);
-    if (Number.isFinite(distance) && distance > CLOTH_SOURCE_RADIUS) continue;
-    for (const item of lib.asList(box.items)) {
-      if (localClothPiece(item)) count += 1;
+    if (!item) continue;
+    const medical = item.medical;
+    if (medical && medical.canBandage === true) {
+      count += 1;
+      continue;
     }
+    if (CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""))) count += 1;
   }
   return count;
 }
 
-/**
- * 现场还能弄到几份布：背包里的可撕衣物 + 附近容器里的可撕衣物 / 绷带 / 纱布。
- * 0 就是「这人根本撕不出布」——任何找布、撕布的派发都注定空转。
- */
-function clothSourceNow(view, raw) {
-  const supply = view && view.signals && view.signals.supply;
-  if (supply && typeof supply.clothSource === "number" && Number.isFinite(supply.clothSource)) {
-    return Math.max(0, Math.round(supply.clothSource));
+/** 本地兜底：背包里几件可撕成布条的衣物（引擎显式说能撕的才算，穿在身上的不算）。 */
+function localCarriedClothCount(raw) {
+  let count = 0;
+  for (const item of lib.asList(((raw || {}).inventory || {}).items)) {
+    if (!item || item.equipped === true) continue;
+    if (item.rippable === true || String(item.rippable || "") === "RipClothing") count += 1;
   }
-  const shared = lib.dressing;
-  if (shared && typeof shared.clothSourceCount === "function") {
-    const value = Number(shared.clothSourceCount(raw));
-    if (Number.isFinite(value)) return Math.max(0, Math.round(value));
-  }
-  return localClothSource(raw);
+  return count;
 }
 
-/** 到底有没有可能弄到敷料（现成的，或者现场还有一份布可撕可捡）。 */
-function obtainableNow(view, raw) {
-  if (dressingAvailable(view, raw)) return true;
-  const shared = lib.dressing;
-  if (shared && typeof shared.canObtainDressing === "function") {
-    if (shared.canObtainDressing(raw) === true) return true;
+/** 本地兜底：半径内装着布或敷料的容器有几个、里面各有多少件。 */
+function localContainerCloth(raw, radius) {
+  let cloth = 0;
+  let dressing = 0;
+  let boxes = 0;
+  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+    if (!box) continue;
+    const distance = Number(box.distance);
+    if (Number.isFinite(distance) && distance > radius) continue;
+    let hit = false;
+    for (const item of lib.asList(box.items)) {
+      if (!item) continue;
+      const medical = item.medical;
+      if ((medical && medical.canBandage === true)
+        || CLOTH_DRESSING_HINT.test(String(item.fullType || "") + " " + String(item.name || ""))) {
+        dressing += 1;
+        hit = true;
+        continue;
+      }
+      if (item.rippable === true || String(item.rippable || "") === "RipClothing") {
+        cloth += 1;
+        hit = true;
+      }
+    }
+    if (hit) boxes += 1;
   }
-  return clothSourceNow(view, raw) > 0;
+  return { cloth: cloth, dressing: dressing, boxes: boxes };
+}
+
+/**
+ * 现场布源全貌。返回的四个数字就是「该不该派活」的全部依据：
+ *   carriedDressing —— 手里现成能包的件数（> 0 就直接 bandage，别绕）；
+ *   carriedCloth    —— 身上能撕的衣物（> 0 才派 make_bandage）；
+ *   boxes           —— 附近容器里真有布的容器数（> 0 才派 find_dressing）；
+ *   clothSource     —— 上面全部加起来（0 就是一帧都不许派、不许打断）。
+ */
+function dressingCounts(raw) {
+  const shared = lib.dressing || {};
+  const radius = CLOTH_SOURCE_RADIUS;
+  const options = { radius: radius };
+
+  let carriedDressing = null;
+  let carriedCloth = null;
+  let containerCloth = 0;
+  let containerDressing = 0;
+  let boxes = 0;
+
+  if (typeof shared.carriedDressingCount === "function") {
+    const value = Number(shared.carriedDressingCount(raw));
+    if (Number.isFinite(value)) carriedDressing = Math.max(0, Math.round(value));
+  }
+  if (typeof shared.carriedClothCount === "function") {
+    const value = Number(shared.carriedClothCount(raw));
+    if (Number.isFinite(value)) carriedCloth = Math.max(0, Math.round(value));
+  }
+  if (typeof shared.containerSources === "function") {
+    const info = shared.containerSources(raw, options);
+    if (info && typeof info === "object") {
+      const cloth = Number(info.cloth);
+      const dressing = Number(info.dressing);
+      const boxCount = Number(info.boxes);
+      if (Number.isFinite(cloth)) containerCloth = Math.max(0, Math.round(cloth));
+      if (Number.isFinite(dressing)) containerDressing = Math.max(0, Math.round(dressing));
+      if (Number.isFinite(boxCount)) boxes = Math.max(0, Math.round(boxCount));
+    }
+  } else {
+    const local = localContainerCloth(raw, radius);
+    containerCloth = local.cloth;
+    containerDressing = local.dressing;
+    boxes = local.boxes;
+  }
+  if (carriedDressing === null) carriedDressing = localDressingCount(raw);
+  if (carriedCloth === null) carriedCloth = localCarriedClothCount(raw);
+
+  let clothSource = -1;
+  if (typeof shared.clothSourceCount === "function") {
+    const value = Number(shared.clothSourceCount(raw, options));
+    if (Number.isFinite(value)) clothSource = Math.max(0, Math.round(value));
+  }
+  if (clothSource < 0) clothSource = carriedCloth + containerCloth + containerDressing;
+
+  return {
+    clothSource: clothSource,
+    carriedDressing: carriedDressing,
+    carriedCloth: carriedCloth,
+    containerCloth: containerCloth,
+    containerDressing: containerDressing,
+    boxes: boxes,
+    radius: radius
+  };
+}
+
+/** 现场还有没有值得派活的东西：布源（含附近容器）或者手里现成的敷料。 */
+function hasRescueMaterial(counts) {
+  if (!counts) return false;
+  return counts.carriedDressing > 0 || counts.clothSource > 0;
+}
+
+/**
+ * 「这一帧什么都没做」的账（第 17 代）。
+ * 静默是允许的，无声无息不允许：把带数字的原因写进 reason，明细留一份给日志。
+ */
+function noteDressingIdle(mem, clock, counts, why) {
+  const reason = String(why || "no_cloth_source");
+  dressingIdle = {
+    gate: "dressing_self_rescue",
+    at: Number.isFinite(clock) ? clock : 0,
+    clothSource: counts ? counts.clothSource : 0,
+    carriedDressing: counts ? counts.carriedDressing : 0,
+    carriedCloth: counts ? counts.carriedCloth : 0,
+    boxes: counts ? counts.boxes : 0,
+    radius: counts ? counts.radius : CLOTH_SOURCE_RADIUS,
+    reason: reason
+  };
+  remember(mem, "dressingIdleAt", dressingIdle.at);
+  remember(mem, "dressingIdleCloth", dressingIdle.clothSource);
+  remember(mem, "dressingIdleDressing", dressingIdle.carriedDressing);
+  if (mem && typeof mem === "object") mem.dressingIdleReason = reason;
+  // 冷却线也算「还在等」：别让 45 秒冷却把原因盖成一句空话。
+  if (reason !== "") cooldownReason = reason;
+  return "bleeding_no_cloth_source(clothSource=" + dressingIdle.clothSource
+    + ",carriedDressing=" + dressingIdle.carriedDressing
+    + ",radius=" + dressingIdle.radius + ")";
+}
+
+/** 给静默返回附上那份明细（只做旁观日志，不改变动作语义）。 */
+function idleResult(reason) {
+  return {
+    interrupt: false,
+    action: null,
+    reason: reason,
+    log: {
+      gate: dressingIdle.gate,
+      at: dressingIdle.at,
+      clothSource: dressingIdle.clothSource,
+      carriedDressing: dressingIdle.carriedDressing,
+      carriedCloth: dressingIdle.carriedCloth,
+      boxes: dressingIdle.boxes,
+      radius: dressingIdle.radius
+    }
+  };
 }
 
 /** 已经包上、但快要失效的绷带。 */
@@ -969,22 +1155,9 @@ function fadingBandage(raw) {
   return null;
 }
 
-/**
- * 身边有几件「装着东西、还能翻」的容器。
- * 这是第 6 代最贵的一课：现场 containers.count = 0 时，find_dressing 每一步都注定失败，
- * 派它出去等于把人钉在原地。有没有容器，决定该走哪条路。
- */
-function stockedContainers(raw, radius) {
-  const box = (raw && raw.containers) || {};
-  const list = lib.asList(box.containers);
-  let count = 0;
-  for (const container of list) {
-    if (!container) continue;
-    const distance = Number(container.distance);
-    if (Number.isFinite(distance) && distance > radius) continue;
-    if (lib.asList(container.items).length > 0) count += 1;
-  }
-  return count;
+/** 直接包：手上已经有现成敷料时的第一个动作，别绕。 */
+function bandageAction() {
+  return { name: "bandage", params: { emergency: true } };
 }
 
 /** 找敷料：先包里找、再翻附近容器、最后兜一圈。 */
@@ -998,7 +1171,7 @@ function searchDressingAction() {
   };
 }
 
-/** 撕衣服做布条：唯一不依赖容器的补给路线。 */
+/** 撕衣服做布条：唯一不依赖容器的补给路线（身上必须真有可撕衣物才配得上它）。 */
 function makeBandageAction() {
   return {
     name: "run_skill",
@@ -1021,27 +1194,26 @@ function houseRaidAction() {
 }
 
 /**
- * 流血且没有敷料时，这一帧该派哪条补给路线。
- * 判据是**现场有没有布**，不是「上次派过什么」：
- *   · 有敷料 → 直接包；
- *   · 现场一份布都弄不到 → 返回 null（调用方据此进冷却，不许空转）；
- *   · 有可撕衣物 → 撕了再包；
- *   · 身边有装着东西的容器 → 翻箱（find_dressing），每三轮换一次进屋搜刮。
+ * 流血且没有现成敷料时，这一帧该派哪条补给路线。
+ * 判据是**现场有没有布、布在哪里**，不是「上次派过什么」：
+ *   · 手里有现成敷料 → 直接 bandage（调用方一般已经先问过了）；
+ *   · 现场一份布都弄不到 → 返回 null（调用方据此闭嘴，不许空转）；
+ *   · 身上有可撕衣物 → make_bandage（撕了再包）；布在附近容器里 → find_dressing。
+ * 第 17 代：绝不再用「身上没衣服可撕」时兜底派 make_bandage ——
+ * 那一趟每次都只回「附近没有能撕成布条的衣服」，是纯粹的 4 秒一次的空转。
  */
-function nextTreatAction(view, raw, attempts) {
-  if (dressingAvailable(view, raw)) {
-    return { name: "bandage", params: { emergency: true } };
-  }
-  if (!obtainableNow(view, raw)) return null;
-  if (clothAvailable(view)) return makeBandageAction();
+function nextTreatAction(raw, counts, attempts) {
+  const info = counts || dressingCounts(raw);
+  if (info.carriedDressing > 0) return bandageAction();
+  if (!hasRescueMaterial(info)) return null;
   const round = Number.isFinite(Number(attempts)) ? Number(attempts) : 0;
-  const stocked = stockedContainers(raw, CONTAINER_RADIUS);
-  if (stocked > 0) {
-    if (round > 0 && round % 3 === 2) return houseRaidAction();
-    return searchDressingAction();
-  }
-  if (round > 0 && round % 3 === 2) return houseRaidAction();
-  return makeBandageAction();
+  const rotate = round > 0 && round % 3 === 2;
+  // 身上就有能撕的衣服：直接撕，别绕去翻箱子。
+  if (info.carriedCloth > 0) return makeBandageAction();
+  // 布在附近容器里：翻箱；每三轮换一次进屋搜刮。
+  if (info.boxes > 0) return rotate ? houseRaidAction() : searchDressingAction();
+  // 12 格内确实有布，却既不在身上也不在任何附近容器里：只剩「走过去找」这一条。
+  return searchDressingAction();
 }
 
 /** 粘性处理窗口还有效吗。 */
@@ -1082,9 +1254,12 @@ function coolingNow(mem, clock, key) {
 /**
  * 进冷却：这么久之内这条线只许返回 { interrupt:false, action:null }。
  * 第 6 代的死法就是「派不出去的活还在派」——冷却不是放弃，是别再自己顶自己。
+ * 第 17 代：冷却时长由调用方给 —— 物理上不可能才配 45 秒，手里有布只该等 12 秒。
  */
-function startCooldown(mem, clock, why) {
-  remember(mem, "searchCooldownUntil", clock > 0 ? clock + SEARCH_COOLDOWN_MS : null);
+function startCooldown(mem, clock, why, durationMs) {
+  const asked = Number(durationMs);
+  const span = Number.isFinite(asked) && asked > 0 ? asked : SEARCH_COOLDOWN_MS;
+  remember(mem, "searchCooldownUntil", clock > 0 ? clock + span : null);
   remember(mem, "searchFail", 0);
   remember(mem, "treatDispatchCount", 0);
   remember(mem, "treatRetryAt", null);
@@ -1121,19 +1296,36 @@ function dressingBleedFor(mem, now) {
  *   · dressingSearchAt / dressingAttempts —— 下一次该走哪条路、什么时候允许再派；
  *   · treatDispatchCount —— 本轮粘性窗口里已经下发了几次（≥2 次就该怀疑这条路）；
  *   · searchFail / searchCooldownUntil —— 连续派了几次还没止血。
- * 返回 null 表示「这一帧不许派」：调用方必须闭嘴，不许发 run_skill、不许抢身体。
- * 记账两边都写，热加载丢了最多多试一次。
+ * 返回对象的 action 为 null 表示「这一帧什么都不许派」：调用方必须闭嘴，
+ * 不许发 run_skill、不许抢身体。
+ *
+ * 第 17 代的两条硬规矩（都在这里落地，谁也绕不过去）：
+ *   一、现场既没有布源、也没有现成敷料 → 一份都不许派，只留一条带数字的日志；
+ *   二、已经拿着现成敷料 → 第一个动作就是 bandage，绝不再绕去撕衣服 / 翻箱子。
  */
-function treatDispatch(mem, clock, view, raw, bodyFree, losingByHealth) {
+function treatDispatch(mem, clock, counts, bodyFree, losingByHealth) {
+  const info = counts || dressingCounts({});
+
+  // 一、闸门：现场真的没有布可拿。不派、不打断，只记账。
+  if (!hasRescueMaterial(info)) {
+    const why = noteDressingIdle(mem, clock, info, "no_cloth_source");
+    return { interrupt: false, action: null, reason: why, silent: true };
+  }
+
+  // 二、手里已有现成敷料：直接包，别绕（也不用动搜索账本）。
+  if (info.carriedDressing > 0) {
+    remember(mem, "dressingSearchAt", clock);
+    remember(mem, "treatRetryAt", clock);
+    return { interrupt: false, action: bandageAction(), reason: "bleeding_bandage_direct" };
+  }
+
   const attempts = recall(mem, "dressingAttempts");
   const round = Number.isFinite(attempts) ? attempts : 0;
-  const obtainable = obtainableNow(view, raw);
-  const action = obtainable ? nextTreatAction(view, raw, round) : null;
-
+  const action = nextTreatAction(null, info, round);
   if (action === null) {
-    // 物理上撕不出布 / 没有一条能翻出布的路：派出去只会空转，直接进冷却。
-    startCooldown(mem, clock, obtainable ? "no_route" : "no_cloth_source");
-    return null;
+    // 理论上到不了这里（闸门已经挡过），但宁可闭嘴也不许发一道注定失败的令。
+    startCooldown(mem, clock, "no_cloth_source", SEARCH_COOLDOWN_MS);
+    return { interrupt: false, action: null, reason: noteDressingIdle(mem, clock, info, "no_route"), silent: true };
   }
 
   remember(mem, "dressingSearchAt", clock);
@@ -1147,27 +1339,19 @@ function treatDispatch(mem, clock, view, raw, bodyFree, losingByHealth) {
   const next = (Number.isFinite(fails) ? fails : 0) + 1;
   remember(mem, "searchFail", next);
 
-  // 本轮窗口里已经下发 ≥2 次，而且（a）最近 10 秒血量还在掉，或（b）现场根本没有布：
-  // 这条路走不通，进冷却。第 6 代就是在这里把血从 100% 流到 0 的。
-  if (dispatched >= SEARCH_FAIL_LIMIT && (losingByHealth || !obtainable || !hasClothSources(view, raw))) {
-    startCooldown(mem, clock, losingByHealth ? "health_still_dropping" : "no_cloth_source");
+  // 本轮窗口里已经下发 ≥2 次、而且血量还在掉：换一条路，但只停 12 秒（手里有布，
+  // 静默 45 秒就是放任流血）。物理上不可能的路线早在闸门那里就被挡掉了。
+  if (dispatched >= SEARCH_FAIL_LIMIT && losingByHealth) {
+    startCooldown(mem, clock, "health_still_dropping", MATERIAL_RETRY_COOLDOWN_MS);
   } else if (next >= SEARCH_FAIL_LIMIT && losingByHealth) {
-    startCooldown(mem, clock, "health_still_dropping");
+    startCooldown(mem, clock, "health_still_dropping", MATERIAL_RETRY_COOLDOWN_MS);
   }
 
   return {
     interrupt: !bodyFree,
-    reason: dressingAvailable(view, raw)
-      ? "hold_bandage_wound"
-      : (bodyFree ? "bleeding_search_dressing" : "bleeding_search_dressing_urgent"),
+    reason: info.carriedCloth > 0 ? "bleeding_tear_cloth" : "bleeding_search_dressing",
     action: action
   };
-}
-
-/** 现场到底有没有布（容器里的也算）。这就是条件 (b)。 */
-function hasClothSources(view, raw) {
-  if (dressingAvailable(view, raw)) return true;
-  return clothSourceNow(view, raw) > 0;
 }
 
 /**
@@ -1198,6 +1382,11 @@ export function step(view, raw, mem) {
 
   const endurance = enduranceOf(view, raw);
   const exhausted = endurance !== null && endurance < MIN_ENDURANCE;
+
+  // 第 17 代：这一帧的敷料家底只清点一次，后面所有分岔都读同一份数字。
+  const counts = dressingCounts(raw);
+  const dressed = counts.carriedDressing > 0;
+  const rescueMaterial = hasRescueMaterial(counts);
 
   // 先把「还在不在掉血」判出来，再记本帧样本（自己不能算进自己的历史）。
   const losingByHealth = healthDropping(mem, clock, health);
@@ -1272,17 +1461,22 @@ export function step(view, raw, mem) {
     if (!treatWorthy) {
       // 伤口不再流血（或已经处理干净）：窗口使命完成，当帧就让路，回到正常秩序。
       clearTreatHold(mem);
+    } else if (!rescueMaterial) {
+      // 第 17 代：现场根本没有布可拿，这条窗口救不了任何人，却会挡住逃跑。
+      // 当场作废，记一笔账，然后继续往下走正常逻辑（该跑就跑，该走路就走路）。
+      clearTreatHold(mem);
+      noteDressingIdle(mem, clock, counts, "treat_hold_no_cloth_source");
+    } else if (dressed && !busy) {
+      // 手里已经有现成敷料：直接包。任何冷却都不许挡住这一步。
+      remember(mem, "treatRetryAt", clock);
+      return {
+        interrupt: false,
+        reason: "treat_hold_bandage_direct",
+        action: bandageAction()
+      };
     } else {
       // 冷却期：只返回空动作。绝不抢身体、绝不发 run_skill。
-      // （唯一例外：手上真有敷料，包扎是不用走路的原子动作，别让绷带攥在手里流血。）
       if (cooling) {
-        if (dressingAvailable(view, raw) && !busy && nearest > TREAT_RANGE) {
-          return {
-            interrupt: false,
-            reason: "treat_hold_cooling_bandage",
-            action: { name: "bandage", params: { emergency: true } }
-          };
-        }
         return { interrupt: false, action: null, reason: "treat_hold_cooling" };
       }
       // 手上的活还没干完就绝不下新令——包扎、撕衣服都在这条线上被顶掉过。
@@ -1298,9 +1492,9 @@ export function step(view, raw, mem) {
         return { interrupt: false, action: null, reason: "treat_hold_cooldown" };
       }
       remember(mem, "treatRetryAt", clock);
-      const dispatchedNow = treatDispatch(mem, clock, view, raw, bodyFree, losingByHealth);
-      if (dispatchedNow === null) {
-        return { interrupt: false, action: null, reason: "treat_hold_search_cooling" };
+      const dispatchedNow = treatDispatch(mem, clock, counts, bodyFree, losingByHealth);
+      if (!dispatchedNow.action) {
+        return idleResult(dispatchedNow.reason);
       }
       return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
     }
@@ -1334,11 +1528,11 @@ export function step(view, raw, mem) {
   if (soreFeet) {
     if (barefootResting(mem, clock)) {
       // 歇脚期间不走任何路；顺手包扎是唯一例外——反正站着不动，正好处理伤口。
-      if (bleeding.length > 0 && dressingAvailable(view, raw) && !busy && nearest > TREAT_RANGE) {
+      if (bleeding.length > 0 && dressed && !busy && nearest > TREAT_RANGE) {
         return {
           interrupt: false,
           reason: "barefoot_rest_bandage",
-          action: { name: "bandage", params: { emergency: true } }
+          action: bandageAction()
         };
       }
       return { interrupt: false, action: null, reason: "barefoot_feet_resting" };
@@ -1350,8 +1544,6 @@ export function step(view, raw, mem) {
   }
 
   const supply = supplyOf(raw);
-  const dressed = dressingAvailable(view, raw);
-
   const searchAt = recall(mem, "dressingSearchAt");
 
   // 3) 正在找敷料、真实威胁却进了 4 米：这条搜索当场作废，先跑。
@@ -1375,19 +1567,21 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 4) 流血 + 一件敷料都没有 → 必须有一条真正能拿到布的路线在走。
-  //    但「物理上撕不出布」不算路线：那种情况下派活就是空转，直接进冷却并闭嘴。
+  // 4) 流血 + 一件现成敷料都没有 → 必须有一条真正能拿到布的路线在走。
+  //    第 17 代：先过闸门。现场既没有布源、也没有现成敷料时，一帧都不许派、不许打断，
+  //    只把「为什么什么都没做」写进 reason（带数字，日志里看得见）。
+  //    这里就是「每 4 秒无条件下发 make_bandage 并打断一切」那条死路的封口处。
   if (bleeding.length > 0 && !dressed) {
     dressingBleedFor(mem, clock);
+
+    if (!rescueMaterial) {
+      return idleResult(noteDressingIdle(mem, clock, counts, "no_cloth_source"));
+    }
+
+    // 布在手上（现成敷料）这条已经在 !dressed 里被排除；下面只剩「有布源」的情况。
     if (cooling) {
       // 冷却期：这条线只返回空动作。绝不抢身体、绝不发 run_skill。
       return { interrupt: false, action: null, reason: "dressing_search_cooling" };
-    }
-    if (!hasClothSources(view, raw)) {
-      // 第 6 代：背包只有身份证和钥匙圈、货架上只有木板钉子、半径 4 格零容器。
-      // make_bandage 与 find_dressing 在物理上不可能成功，派出去只是把人钉在原地。
-      startCooldown(mem, clock, "no_cloth_source");
-      return { interrupt: false, action: null, reason: "dressing_no_cloth_source" };
     }
     const lootCooling = coolingNow(mem, clock, "lootAt");
     const sinceDispatch = searchAt !== null && clock > 0 ? clock - searchAt : Infinity;
@@ -1397,9 +1591,13 @@ export function step(view, raw, mem) {
       if (exhausted) {
         return { interrupt: false, action: null, reason: "exhausted_hold_for_endurance" };
       }
-      const dispatchedNow = treatDispatch(mem, clock, view, raw, bodyFree, losingByHealth);
-      if (dispatchedNow === null) {
-        return { interrupt: false, action: null, reason: "dressing_search_cooling" };
+      // 第 17 代：绝不为了找布去顶掉一条正在打的仗。等它打完，再谈撕衣服。
+      if (!bodyFree && combatIntentRunning(raw)) {
+        return { interrupt: false, action: null, reason: "bleeding_search_wait_combat" };
+      }
+      const dispatchedNow = treatDispatch(mem, clock, counts, bodyFree, losingByHealth);
+      if (!dispatchedNow.action) {
+        return idleResult(dispatchedNow.reason);
       }
       return Object.assign({}, dispatchedNow, { action: pace(dispatchedNow.action) });
     }
@@ -1413,7 +1611,7 @@ export function step(view, raw, mem) {
     return {
       interrupt: false,
       reason: "bleeding_safe_to_treat",
-      action: { name: "bandage", params: { emergency: true } }
+      action: bandageAction()
     };
   }
 
@@ -1423,7 +1621,7 @@ export function step(view, raw, mem) {
     return {
       interrupt: false,
       reason: "bandage_failing_rewrap",
-      action: { name: "bandage", params: { emergency: true } }
+      action: bandageAction()
     };
   }
 
@@ -1475,6 +1673,7 @@ export const CONSTANTS = {
   MIN_ENDURANCE: MIN_ENDURANCE,
   SEARCH_FAIL_LIMIT: SEARCH_FAIL_LIMIT,
   SEARCH_COOLDOWN_MS: SEARCH_COOLDOWN_MS,
+  MATERIAL_RETRY_COOLDOWN_MS: MATERIAL_RETRY_COOLDOWN_MS,
   LOOT_RETRY_MS: LOOT_RETRY_MS,
   CONTAINER_RADIUS: CONTAINER_RADIUS,
   CLOTH_SOURCE_RADIUS: CLOTH_SOURCE_RADIUS,
