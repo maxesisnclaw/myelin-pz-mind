@@ -12,9 +12,9 @@
       "summary": "现场沿 y≈5800 往东走 300 多格，doors/containers 全程 0，观众无法从摘要分辨「这一带真没入口」和「有入口但我没走过去」。把门窗与容器清点合并成一次遍历（readOpenings），summaryText 追加「门 N 个(最近 Xm) 容器 K 个」；只读已有字段、不加 IO，遍历次数比…"
     },
     "reflex/guard.js": {
-      "version": 26,
+      "version": 27,
       "revertCount": 3,
-      "summary": "把「赤脚不许跑长途」做成 guard 出口处的硬闸门：凡是 state.barefoot === true 或 shoesCondition === null，任何动作都禁掉 run:true，nav_head/nav_goto/nav_approach/trek 一律压进 20 格分段慢走；最近僵尸远于 8 格且没…"
+      "summary": "第 13 代死因：赤脚 + 血 86%→66% 期间 runBlocked = barefoot && health > 25 恒真，所有 flee 结果都过 paced() 被降成慢走，僵尸恒定 4–6 米吊着反复打断动作，最后 4 只贴身致死。改为：① 真实威胁 ≤ 14 格时 runBlocked 一律 fal…"
     },
     "reflex/tactics.js": {
       "version": 9,

@@ -37,9 +37,10 @@
  *     只要 signals.vitals.barefoot === true（state.shoesCondition 为 null / ≤ 0），
  *     就在身体闲下来的那一帧派一次 find_shoes，**60 秒一次、interrupt:false、
  *     绝不顶掉正在跑的 nav**，reason 固定写 barefoot_no_shoes。
- * 22) 赤脚且血量 > 25 时，由 guard 下发的**任何**移动都不许带 run:true
- *     （只改参数、不改动作名）；血量 ≤ 25 时逃命优先，run:true 照旧。
- * 23) **赤脚就是硬闸门（第 23 代，本次）** —— 出口处统一执行（barefootGate）：
+ * 22) 赤脚且**附近没有真实威胁**、血量又 > 25 时，由 guard 下发的移动才降成慢走；
+ *     只要真实威胁进了 ESCAPE_RUN_RANGE（14 格），runBlocked 一律为 false ——
+ *     赤脚也允许跑，磨脚远不如被咬致命（第 24 代）。
+ * 23) **赤脚就是硬闸门（第 23 代）** —— 出口处统一执行（barefootGate）：
  *     ① 只要 state.barefoot === true 或 state.shoesCondition === null，
  *        **任何** run:true 的意图一律不下发；
  *     ② 任何 dist > 20 格的 nav_head / nav_goto / nav_approach / trek 请求，
@@ -54,16 +55,22 @@
  *     所以「有鞋」只认鞋槽衣物（bodyLocation 含 shoes / boots），
  *     bodyLocation === "base:socks" 的一律剔除（见 lib/barefoot.socksOnly）。
  * 24) 贴身逃跑（僵尸极近时撤离）与流血优先这两条硬闸门**仍然最高优先**：
- *     barefootGate 见到 flee 的标记（threatGuard:false 且 bleedGuard:false）原样放行，
- *     第 23 代的一个字都没动它们。
+ *     barefootGate 见到 flee 的标记（threatGuard:false 且 bleedGuard:false）原样放行。
+ * 25) **撤离令永不被「护脚」降速（第 24 代，本次）**：
+ *     任何带 threatGuard:false 且 bleedGuard:false 的动作，pace() / slowDownAction 一律原样放行，
+ *     绝不把 run 改成 false。第 13 代的死因就是这条：血 86%→66% 的 8 分钟里每一次撤离
+ *     都被降成慢走，僵尸以同样速度恒定吊在 4–6 米外反复打断动作，最后 4 只一起贴身致死；
+ *     手动发 run:true 的两次距离立刻从 5.35m 拉到 9.3m —— 只要允许跑就能甩开。
  *
  * ── 赤脚时允许什么、禁止什么（一句话速查）──────────────────────
  *   允许：慢走（run:false）≤ 20 格一段的分段赶路；进屋 / 翻箱 / 撕布 / 包扎；
  *         60 秒一次的 find_shoes（interrupt:false，只排队绝不顶人）；
+ *         **真实威胁 14 格内时全力跑**，包括每次撤离（flee 标记的动作用 run:true 原样放行）；
  *         僵尸贴到身上的撤离与血 ≤ 25 时的逃命（逃跑硬闸门优先）；
  *         吃喝、换绷带、感染伤口处理。
- *   禁止：任何 run:true；一次下发超过 20 格的 nav_head / nav_goto / nav_approach / trek；
- *         4Hz 连派找鞋；为了找鞋顶掉正在跑的 nav / trek / 挥砍。
+ *   禁止：14 格内没有任何真威胁时还带 run:true；一次下发超过 20 格的
+ *         nav_head / nav_goto / nav_approach / trek；4Hz 连派找鞋；
+ *         为了找鞋顶掉正在跑的 nav / trek / 挥砍。
  *
  * ── 血债记录 ────────────────────────────────────────────────
  * 第 3 代：贴身 8 分钟被啃死。每帧下的逃跑令都不同（6 / 16 / 4 格，方向算法三套），
@@ -86,11 +93,19 @@
  * 第 21 代：整条处理链的门只认 bleeding，**不流血的感染伤口永远进不来**。
  * 第 22 代：找鞋的触发条件写成了「赤脚 + 脚上已经有伤」——太晚；且 16 格半径在荒地里是 0 双。
  *         → 赤脚即派 find_shoes（半径 40），赤脚 + 血 > 25 时禁止 run:true。
- * 第 23 代（本次）：赤脚只是一个**软**约束（只把 run 改 false），长腿照旧一次发下去；
+ * 第 23 代：赤脚只是一个**软**约束（只把 run 改 false），长腿照旧一次发下去；
  *         而且找鞋要求 bodyFree —— 长途 nav 一在飞，找鞋就永远排不上队；
  *         更糟的是「有鞋」的口径没把袜子踢出去，穿上一双厚袜就以为有鞋了。
  *         于是：出口处统一加赤脚硬闸门（禁 run / 压 20 格 / 60 秒一次找鞋 / interrupt 恒 false），
  *         袜子从「有鞋」口径里彻底剔除。贴身逃跑与流血优先两道硬闸门一个字都没动。
+ * 第 24 代（本次）：**护脚把逃生也一起护没了**。血 86%→66% 的 8 分钟里，
+ *         runBlocked = barefoot && health > 25 恒真，每一次 flee 结果都过 paced() 被降成慢走；
+ *         僵尸以同样速度恒定吊在 5–6 米外，4Hz 反复打断每一条动作，最后 4 只一起贴身致死。
+ *         手动发 run:true 的两次，距离立刻 5.35m → 9.3m。
+ *         → ① 真实威胁 ≤ 14 格时 runBlocked 一律 false（赤脚也允许跑）；
+ *           ② 带 threatGuard:false 且 bleedGuard:false 的撤离动作，pace() / slowDownAction
+ *              一律原样放行，绝不 slowDownAction；
+ *           ③ barefootGate 对撤离动作的放行、以及第 23 代其余闸门，一个字都没动。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -103,6 +118,13 @@ const CRITICAL_HEALTH = 40;
 const PANIC_HEALTH = 25;
 /** 撤离被驳回多久之内算「刚刚撞过墙」，这时改换姿态而不是重复同一个动作。 */
 const REJECT_WINDOW_MS = 2500;
+
+/**
+ * 逃生线（第 24 代）：真实威胁进到这个距离内，赤脚也不许被降成慢走。
+ * 14 格是「已经在被追」的尺度：僵尸以人同速吊在 5–6 米外时，唯一能拉开距离的手段就是跑。
+ * 磨脚远不如被咬致命；血掉到 25 以下才放开跑已经太晚（第 13 代就是那样死的）。
+ */
+const ESCAPE_RUN_RANGE = 14;
 
 /** 上一次下发补给动作之后，这么久之内不重复下发（身体忙时才算数）。 */
 const RETRY_MIN_MS = 12000;
@@ -397,6 +419,19 @@ function fleeResult(raw, rejected, reason) {
   const action = fleeAction(raw);
   if (!action) return { interrupt: false, action: null, reason: reason + "_leg_in_flight" };
   return { interrupt: true, reason: reason, action: action };
+}
+
+/**
+ * 这一条动作是不是一条撤离（第 24 代）。
+ * 唯一的标记就是那两个被关掉的导航护栏：threatGuard:false 且 bleedGuard:false ——
+ * lib/flee.js 的 fleesTo() 与本地 fleeNavTo() 都这么写，第 4 代就是这么定的。
+ * 只要见到它，就说明「这一条是拿来逃命的」，护脚的慢走约束一律让路。
+ */
+function isFleeAction(action) {
+  if (!action || typeof action !== "object") return false;
+  const params = action.params;
+  if (!params || typeof params !== "object") return false;
+  return params.threatGuard === false && params.bleedGuard === false;
 }
 
 /** 把结果里的动作过一遍 pace（赤脚慢走），其余字段原样保留。 */
@@ -974,9 +1009,14 @@ function shoeSearchStep(mem, clock, nearest, raw, feetWound) {
 /**
  * 把一条移动动作降成慢走：nav_* 与 run_skill 的 run 强制为 false。
  * 只改参数、不改动作名——第 4/6 代的原地打转就是「换了一道令」造成的。
+ *
+ * 第 24 代：**撤离动作永远不进这里**。带 threatGuard:false 且 bleedGuard:false 的
+ * 动作是拿来逃命的，把它降成慢走等于让人在原地被吊着啃（第 13 代的死法）。
+ * 这里做第二道保险（pace 是第一道）：谁绕过 pace 直接调它，也伤不到撤离令。
  */
 function slowDownAction(action) {
   if (!action || typeof action !== "object") return action;
+  if (isFleeAction(action)) return action;
   const name = String(action.name || "");
   const isNav = /^nav_/.test(name);
   const isSkill = name === "run_skill";
@@ -1100,7 +1140,7 @@ function capTravelLeg(action, raw) {
  * 赤脚硬闸门的出口检查（第 23 代）：guard 下发的**每一个**动作都要过这里。
  *   · 有鞋 → 原样放行，什么都不改；
  *   · flee（threatGuard:false 且 bleedGuard:false 的撤离）→ 原样放行：
- *     贴身逃跑是最高优先的硬闸门，第 23 代一个字都没动它；
+ *     贴身逃跑是最高优先的硬闸门，第 23 / 24 代一个字都没动它；
  *   · 其余 → 禁掉 run:true，并把 nav_head / nav_goto / nav_approach / trek 压进 20 格。
  * 只改参数（落点 / 步长 / run），不改动作名 —— 第 4/6 代的原地打转就是换令换出来的。
  */
@@ -1708,10 +1748,18 @@ function stepInner(view, raw, mem) {
   const inDanger = pinned || melee || nearest < 2.5;
   footTravelNow(mem, raw, barefoot && !inDanger);
 
-  // 第 22 条：赤脚且血还够（> 25）时，guard 下发的一切移动只改参数 run:false。
-  // 第 23 条的出口闸门（barefootGate）在这个之上再补一刀：禁 run + 压 20 格。
-  const runBlocked = barefoot && !(Number.isFinite(health) && health <= PANIC_HEALTH);
-  const pace = (action) => (runBlocked ? slowDownAction(action) : action);
+  // 第 22 条：赤脚且**附近没有真实威胁**、血还够（> 25）时，guard 下发的移动只改参数 run:false。
+  // 第 24 代（本次）：只要真实威胁进了 ESCAPE_RUN_RANGE（14 格），runBlocked 一律为 false ——
+  //   赤脚也允许跑。第 13 代的死法就是这条线定得太高：血 86%→66% 的 8 分钟里每一帧撤离都被降成
+  //   慢走，僵尸以同样速度恒定吊在 5–6 米外反复打断动作，最后 4 只一起贴身致死。
+  //   磨脚远不如被咬致命；「血掉到 25 以下才放开跑」已经太晚。
+  // 第 23 条的出口闸门（barefootGate）在这个之上再补一刀：禁 run + 压 20 格，
+  //   但它见到撤离标记（threatGuard:false 且 bleedGuard:false）原样放行。
+  const threatClose = Number.isFinite(nearest) && nearest <= ESCAPE_RUN_RANGE;
+  const runBlocked = barefoot && !threatClose
+    && !(Number.isFinite(health) && health <= PANIC_HEALTH);
+  // 第 25 条：撤离动作永不降速 —— 不论 runBlocked 是什么，pace 都原样放行。
+  const pace = (action) => (runBlocked && !isFleeAction(action) ? slowDownAction(action) : action);
   /** 有账必留：赤脚时任何静默返回都带上这一行，但绝不据此打断谁。 */
   const footNote = () => (barefoot ? footNoteText(mem, clock) : "");
   /** 赤脚就说一次「去找鞋」：60 秒一次、interrupt:false、绝不顶掉正在跑的 nav。 */
@@ -1926,6 +1974,7 @@ function stepInner(view, raw, mem) {
  * 对外的 step：先跑主体，再把动作过一遍赤脚硬闸门（第 23 代）。
  * 这一层是「不管哪个分支派了什么，赤脚下都别想带 run:true、别想一趟走超 20 格」的保证。
  * interrupt / reason / log 一个字都不改。
+ * 撤离动作（threatGuard:false 且 bleedGuard:false）在 barefootGate 里原样放行 —— 第 24 代未动。
  */
 export function step(view, raw, mem) {
   const result = stepInner(view, raw, mem);
@@ -1946,6 +1995,7 @@ export const CONSTANTS = {
   STICKY_TREAT_MS: STICKY_TREAT_MS,
   TREAT_RETRY_MS: TREAT_RETRY_MS,
   ESCAPE_OVERRIDE_HEALTH: ESCAPE_OVERRIDE_HEALTH,
+  ESCAPE_RUN_RANGE: ESCAPE_RUN_RANGE,
   LANDING_GRACE_MS: LANDING_GRACE_MS,
   MELEE_GRACE_MS: MELEE_GRACE_MS,
   MELEE_ESCAPE_HEALTH: MELEE_ESCAPE_HEALTH,
