@@ -137,9 +137,9 @@
       "summary": "本代遥测：endurance 被反复下发的走路令钉死在 0 长达 40 分钟，角色一步没挪出空地最后被咬死。把「耐力见底 + 至少 8 秒休息窗口」做成全仓共用判据，供 guard 挡掉 run_skill/nav_*、tactics 与 motion 挡住机会性移动、march 中途歇脚。"
     },
     "skills/house_raid.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "现场铁证：building 16 南侧四扇 locked:true 的门被挨个 nav_approach + unlock + open，recentActions 里连续四条 ISLockDoor 全 cancelled（没有匹配钥匙），白跑四趟；唯一进过的 building 18 那扇门是 locked:fals…"
+      "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
       "version": 7,
