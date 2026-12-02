@@ -32,9 +32,9 @@
       "summary": "hold position when nothing needs doing"
     },
     "skills/loot_matching.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "候选物统一进池按价值密度排序，避免重物被轻物挤掉；顺手加了负重上限保护与连续失败退出。"
+      "summary": "上一版把桥的 accepted 当作搬运完成，被取消的搬运也计入负重，导致它报 9.8 公斤而实际只有 5.9 公斤并提前停止；改为每次搬运后核对背包与真实负重。"
     },
     "skills/treat_wounds.js": {
       "version": 1,

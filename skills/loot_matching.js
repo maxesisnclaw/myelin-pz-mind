@@ -3,6 +3,10 @@
  *
  * 之前是「按容器距离一个个翻」，结果 2880 卡的大米排在 10 卡的罐头后面。
  * 现在把所有能看到的候选物放在一起，按每公斤价值排序，再逐个走过去拿。
+ *
+ * 这次补上账目问题：上一版把「桥接受了这笔搬运」当成「东西已经进了背包」，
+ * 于是被中途取消的搬运也被记进负重 —— 它自以为背了 9.8 公斤，实际只有 5.9 公斤。
+ * 现在每一次拿完都回到真实状态里核对：物品在不在背包、真实负重是多少。
  */
 
 export const SKILL_META = {
@@ -38,6 +42,19 @@ function isRisky(item) {
   return food.dangerousUncooked === true || food.rotten === true || food.poison === true || food.tainted === true;
 }
 
+/** 真实负重：优先读角色本体，读不到才退回逐件累加。 */
+function liveWeight(raw, fallback) {
+  const state = (raw || {}).state || {};
+  const weight = Number(state.inventoryWeight);
+  return Number.isFinite(weight) ? weight : fallback;
+}
+
+/** 这件东西是不是真的躺在背包里了（搬运可能被取消）。 */
+function carriedItem(raw, id) {
+  const items = lib.asList((raw || {}).inventory && raw.inventory.items);
+  return items.some((item) => Number(item.id) === Number(id));
+}
+
 export function* run(params, ctx) {
   const options = params || {};
   const fragment = String(options.match || "").toLowerCase();
@@ -58,6 +75,7 @@ export function* run(params, ctx) {
   const budget = maxWeight * ratio;
   let carried = Number(vitals.inventoryWeight) || 0;
   let taken = 0;
+  let misses = 0;
 
   const raw = ctx.raw() || {};
   const boxes = lib.asList((raw.containers || {}).containers).filter((box) => {
@@ -118,10 +136,22 @@ export function* run(params, ctx) {
       from: entry.box.containerKey,
       to: "inventory"
     });
-    if (result && result.ok === true) {
-      carried += lib.weightOf(entry.item);
+    if (!result || result.ok !== true) continue;
+
+    // 桥接受了不等于东西到手：回头看一眼真实状态。
+    const after = ctx.raw() || {};
+    if (carriedItem(after, entry.item.id)) {
+      carried = liveWeight(after, carried + lib.weightOf(entry.item));
       taken += 1;
+      misses = 0;
       yield ctx.emit("+1 " + String(entry.item.name), "gain");
+    } else {
+      misses += 1;
+      carried = liveWeight(after, carried);
+      if (misses >= 3) {
+        yield ctx.emit("手不听使唤，先停下", "warn");
+        break;
+      }
     }
   }
 
