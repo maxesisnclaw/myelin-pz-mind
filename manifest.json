@@ -152,9 +152,9 @@
       "summary": "nav_enter 只收数字 buildingDefId，而 doors 给的是字符串 id（如 \"6473958824083494\"），现场连续两次被拒、nav_approach 到门又报 nav_failed，导致这一代始终没能进过一栋楼、最终食 0 水 0 空手被咬死。新增 skills/enter_and_l…"
     },
     "lib/dressing.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 7 代死于赤脚跑步磨烂双脚（shoesCondition 全程 null，Foot_L/Foot_R 感染），第 8 代开局又赤脚。需要把「现场有没有鞋、哪双最值得穿」变成与敷料清点同一份可共享判据：isShoeItem（以 clothing.bodyLocation 脚部槽位为权威，Socks_* 不算鞋）、s…"
+      "summary": "第 9 代现场：背包里 Base.DishCloth（抹布）既无 clothing 字段也无 rippable 字段，isRippableCloth 只认 rippable===true 于是记 0 份布，clothSourceCount=0，guard 判定零布源进入冷却不再派活，bandage 连续返回 untr…"
     },
     "lib/travel.js": {
       "version": 1,
