@@ -27,9 +27,9 @@
       "summary": "第 7 代死因铁证：满耐久单手斧在手上 60 分钟，击杀 0 只。每次僵尸贴到 0.46~0.91 米、引擎已经自己开始挥砍（currentActions 出现 zombie_at_arm / critical_melee_escape）时，motion 因为 nearest < 3.5 每 250ms 下发一次撤离…"
     },
     "reflex/idle.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "事故：脚伤感染、健康掉到 54 时，包扎动作被 idle 反射反复下发的 door_toggle 顶掉，recentActions 里全是 ISOpenCloseDoor cancelled，bandaged 一直是 false。根因是反射只看 control.intent、不看身体手上有没有活，且对同一扇门反复下发…"
+      "summary": "第 7 代死因：全仓没有任何槽位会主动吃、喝、睡（食 0 水 0，疲劳 0.5→0.97，endurance 上限压到 0.24 被咬死）。idle.js 的 fatigue>=0.75 分支只是 return null。新增「生存补给」优先级：无真实威胁 + 无意图 + 手上无活时，按紧急度下发 eat_drink…"
     },
     "skills/loot_matching.js": {
       "version": 6,
