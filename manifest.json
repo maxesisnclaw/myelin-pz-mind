@@ -152,9 +152,9 @@
       "summary": "lib/loot.js 新增 fabric 档后，enter_and_loot 的 TAKE_TIERS 白名单只有 medical/water/tool/food，tierOf 返回 \"fabric\" 的物品会被这个白名单挡掉、永远不搬；本地兜底 tierOf/rank/fitsNow 也没有布料档。补上 fabr…"
     },
     "lib/dressing.js": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "把鞋的清点口径与 lib/barefoot 对齐：isShoeItem 只认鞋槽（bodyLocation 含 shoes / boots），base:socks 一律剔除；新增 isSockItem / sockSourceCount / socksOnly，让「翻遍三处容器只有一双厚袜、没有鞋」这件事可被单独说出…"
+      "summary": "赤脚 → 脚磨伤 → 抓伤感染 → 局部 health 归零 → 零绷带零药一路掉血到死，连续三代同一条链。清点口径里根本没有「窗帘 / 床单 / 毯子」这两类布源，于是 guard 判「撕不出布」而全程不派活。新增 isCurtainItem / isSheetCloth / curtainWindows / cu…"
     },
     "lib/travel.js": {
       "version": 1,
