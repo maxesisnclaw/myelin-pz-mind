@@ -35,8 +35,23 @@
  * ── 关于 lib 的用法 ─────────────────────────────────────────
  * lib 是扁平命名空间：这里只用 lib.asList / lib.unitVector / lib.distanceBetween /
  * lib.bearingBetween / lib.waitUntil 这种扁平调用，不碰任何 lib.xxx.* 的子命名空间。
- * 门窗的挑选判据按同一套硬规矩在本地实现：被钉死的、锁着没钥匙的、别的楼层的都不去顶
- * （带锁的门基本等于此路不通，这条账记在 lib/doors.js 里）。
+ *
+ * ── 第 36 代：门能不能过，本地一句话都不许判 ─────────────────────
+ * 以前 readSample 自带一份判据：`if (row.locked === true) continue;` ——
+ * 只问「这扇门是不是锁着」，**从不问身上有没有对得上的钥匙**，也不问被钉死之后
+ * 撬不撬得开。于是同一栋楼的门窗，技能这边的结论和 lib/doors 那边的结论能吵起来：
+ * 现场 S 方向报过 door_openable，而 doors 快照里那几扇 locked:true、climbable:false、
+ * 背包一把钥匙都没有 —— 两套判据各自算一遍，就是这类假线索的土壤。
+ *
+ * 现在一律走 lib/doors 的唯一裁决口：
+ *   · 每一扇门窗先过 lib/doors.entryVerdict（同一份 locked / barricaded / climbable
+ *     与同一套「钥匙对得上才算有钥匙」的比对），本文件不再自己看这三个字段；
+ *   · 到了门口再按**最新快照**裁一次，判据还是同一份 —— 走到半路门被钉上也立刻出局；
+ *   · 每一处过不去的入口按 objectKey 去重记下原因，收尾用 lib/doors.failureText
+ *     如实说清是「门锁着没钥匙」还是「门窗全被钉死」，不再压成一句「进不去」。
+ * 安全线只收紧不放松：锁着且没有对得上的钥匙依旧直接跳过（跳之前一步都不走），
+ * climbable === false 的窗依旧出局；lib/doors 取不到时的本地兜底更保守 ——
+ * 它把任何 locked === true 的门都当成此路不通，绝不放宽。
  */
 
 export const SKILL_META = {
@@ -48,11 +63,13 @@ export const SKILL_META = {
     "ever sampling one. Then shift rowSpacing (default 24) sideways and walk the next leg in the " +
     "opposite direction, so rows cover a rectangle and nothing is retraced. Any usable door or " +
     "climbable window is approached, opened and entered, and the run ends with 'entrance found at " +
-    "(x,y)'; containers that still hold items are reported and walked to as well. Two blocked moves " +
-    "switch the mowing axis by 90° instead of grinding into the same corner. The floor always comes " +
-    "from state.z, speed is always a walk, zombies within 2 m abandon the whole run while 2-6 m is " +
-    "ignored, and a hard step cap keeps the report honest: legs walked, area covered, doors and " +
-    "containers seen.",
+    "(x,y)'; containers that still hold items are reported and walked to as well. Whether an " +
+    "entrance may be walked at is decided only by the shared door rules (locked + matching key, " +
+    "barricaded, climbable), and the closing report says which kind of failure stopped us: locked " +
+    "without a key, or every door and window boarded up. Two blocked moves switch the mowing axis " +
+    "by 90° instead of grinding into the same corner. The floor always comes from state.z, speed is " +
+    "always a walk, zombies within 2 m abandon the whole run while 2-6 m is ignored, and a hard step " +
+    "cap keeps the report honest: legs walked, area covered, doors and containers seen.",
   params: {
     legTiles: "tiles per mowing leg (default 40)",
     rowSpacing: "sideways shift between two legs, i.e. the row width (default 24)",
@@ -114,6 +131,19 @@ const AXIS_DIR = {
 
 const OPPOSITE = { N: "S", S: "N", E: "W", W: "E", NE: "SW", SW: "NE", NW: "SE", SE: "NW" };
 
+/**
+ * 取不到 lib/doors 时的失败种类标签兜底（与 lib/doors.FAIL_LABEL 同口径）。
+ * 只在 lib 缺席时用；平时一律读 lib 的那一份，绝不各写一套话。
+ */
+const FAIL_LABEL_FALLBACK = {
+  barricade: "门窗全被钉死",
+  locked: "门锁着没钥匙",
+  unreachable: "够不到",
+  blocked: "打不开",
+  far: "离得太远",
+  other: "认不出入口"
+};
+
 function num(value, fallback) {
   const number = Number(value);
   if (Number.isFinite(number)) return number;
@@ -158,8 +188,13 @@ function nearestZombie(raw) {
   return nearest;
 }
 
-/** 这一行是门还是窗；认不出来返回空串。 */
+/**
+ * 这一行是门还是窗；认不出来返回空串。
+ * 优先用 lib/doors 那一份（唯一口径），取不到才走字面相同的本地副本。
+ */
 function kindOf(row) {
+  const shared = lib.doors;
+  if (shared && typeof shared.kindOf === "function") return shared.kindOf(row);
   if (!row) return "";
   const kind = String(row.type || "");
   const klass = String(row.class || "");
@@ -182,6 +217,53 @@ function doorRow(raw, objectKey) {
     if (String(row.objectKey) === String(objectKey)) return row;
   }
   return null;
+}
+
+/**
+ * 第 36 代：这一扇门窗能不能过 —— **只问 lib/doors**。
+ * lib/doors 缺席时才走本地兜底，而且兜底更保守：任何 locked === true 的门都算此路不通，
+ * 宁可漏掉一次「手里真有钥匙」的机会，也绝不放行一条会换来 cancelled 的假通行。
+ * 返回 { ok, reason, keyed }，reason 与 lib/doors.entryVerdict 同一套词。
+ */
+function verdictOf(raw, row, floor) {
+  const shared = lib.doors;
+  if (shared && typeof shared.entryVerdict === "function") {
+    return shared.entryVerdict(raw, row, { maxDist: SAMPLE_REACH, z: floor });
+  }
+  if (!row) return { ok: false, reason: "other" };
+  const kind = kindOf(row);
+  if (kind === "") return { ok: false, reason: "other" };
+  if (row.barricaded === true) return { ok: false, reason: "barricade" };
+  if (kind === "window") {
+    if (row.climbable === false) return { ok: false, reason: "blocked" };
+    return { ok: true, reason: "window", keyed: false };
+  }
+  // 兜底里不存在「我有对得上的钥匙」这件事：锁着就是过不去。
+  if (row.locked === true) return { ok: false, reason: "locked" };
+  return { ok: true, reason: "door", keyed: false };
+}
+
+/** 失败种类的中文说法；平时读 lib/doors 那一份，取不到才用本地同义兜底。 */
+function reasonText(reason) {
+  const key = String(reason || "other");
+  const shared = lib.doors;
+  if (shared && shared.FAIL_LABEL && typeof shared.FAIL_LABEL[key] === "string") {
+    return shared.FAIL_LABEL[key];
+  }
+  return FAIL_LABEL_FALLBACK[key] || FAIL_LABEL_FALLBACK.other;
+}
+
+/**
+ * 收尾那句话里「进不去的是哪种」：把 objectKey → 原因 的表交给 lib/doors 汇总。
+ * 同一扇门只算一次；lib/doors 取不到就不说这一句（宁可少说，不编一句假的）。
+ */
+function failureTextOf(blocked) {
+  const shared = lib.doors;
+  if (!shared) return "";
+  if (typeof shared.countReasons !== "function" || typeof shared.failureText !== "function") return "";
+  const counts = shared.countReasons(blocked || {});
+  const text = shared.failureText(counts);
+  return typeof text === "string" ? text : "";
 }
 
 /** 覆盖框：把每一次观测到的坐标都吃进矩形里，收尾时报 (x1,y1) 到 (x2,y2)。 */
@@ -313,6 +395,10 @@ function* threatGate(ctx, cfg) {
  * 读一次样本：这一帧视野里的门 / 窗 / 容器。
  * doors 与 containers 的快照半径本来就只有 5 格，所以「回读快照」就是采样本身。
  * 顺带去重计数（同一个 objectKey / containerKey 只算一次），收尾报「见到 M 个门、K 个容器」。
+ *
+ * 第 36 代：能不能过一律交 verdictOf（= lib/doors.entryVerdict），
+ * 本函数里不再出现任何 `locked === true` / `climbable === false` 的本地判据；
+ * 过不去的按 objectKey 去重记下原因，收尾交给 lib/doors.failureText 如实翻译。
  */
 function readSample(raw, cfg) {
   const floor = floorOf(raw, cfg.floor);
@@ -325,29 +411,34 @@ function readSample(raw, cfg) {
     const key = String(row.objectKey);
     if (cfg.seenDoors[key] !== true) cfg.seenDoors[key] = true;
 
-    if (row.barricaded === true) continue;
-    // 锁着又没有对得上的钥匙：一步都不走（带锁的门基本等于此路不通）。
-    if (row.locked === true) continue;
-    const kind = kindOf(row);
-    if (kind === "") continue;
-    if (kind === "window" && row.climbable === false) continue;
-    const rowZ = Number(row.z);
-    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
-    if (cfg.triedDoors[key] === true) continue;
-
     const distance = Number(row.distance);
     const near = Number.isFinite(distance) ? distance : Infinity;
+    // 够不到的门窗连裁决都不做：这一路本来就会路过一堆远处的门，不计入失败账。
     if (near > SAMPLE_REACH) continue;
 
+    const verdict = verdictOf(raw, row, floor);
+    if (verdict.ok !== true) {
+      // 同一扇门窗只记第一次的原因，收尾报告不会因为采样次数多而虚涨。
+      if (cfg.blocked[key] === undefined) cfg.blocked[key] = String(verdict.reason || "other");
+      continue;
+    }
+    if (cfg.triedDoors[key] === true) continue;
+
+    const kind = kindOf(row);
+    if (kind === "") continue;
     const cand = {
       row: row,
       kind: kind,
       key: key,
       distance: near,
-      shut: row.open === true ? 0 : 1
+      shut: row.open === true ? 0 : 1,
+      keyed: verdict.keyed === true ? 1 : 0
     };
+    // 门 / 窗挑最近且最省事的那一扇：先看开着的，再看不用掏钥匙的，最后看距离。
     if (entrance === null || cand.shut < entrance.shut
-      || (cand.shut === entrance.shut && cand.distance < entrance.distance)) {
+      || (cand.shut === entrance.shut && cand.keyed < entrance.keyed)
+      || (cand.shut === entrance.shut && cand.keyed === entrance.keyed
+        && cand.distance < entrance.distance)) {
       entrance = cand;
     }
   }
@@ -380,7 +471,11 @@ function readSample(raw, cfg) {
 /**
  * 走到一个入口并真的进去：nav_approach → 开门（或翻窗）→ 走进屋里那一格 →
  * 用 state.isOutside / roomName 验收，不是「桥说 ok」就算到了室内。
- * 返回 { ok, reason }。
+ * 返回 { ok, reason, kind }：reason 是给人看的一句话，kind 是 lib/doors 那套失败词。
+ *
+ * 第 36 代：到了门口按**最新快照**再裁一次，判据仍是 lib/doors（verdictOf）。
+ * 锁着且手里那把钥匙确实对得上时，才先 unlock 再 open —— 这正是以前本地
+ * 「locked === true 一律跳过」丢掉的那条正当路；反之没有钥匙时一步都不试。
  */
 function* enterThrough(ctx, cand, cfg) {
   const row = cand.row;
@@ -388,25 +483,36 @@ function* enterThrough(ctx, cand, cfg) {
   const z = Number.isFinite(Number(row.z)) ? Number(row.z) : floor;
 
   const approach = yield ctx.call("nav_approach", { x: Number(row.x), y: Number(row.y), z: z });
-  if (!approach || approach.ok !== true) return { ok: false, reason: "够不到" };
+  if (!approach || approach.ok !== true) return { ok: false, reason: "够不到", kind: "unreachable" };
 
-  // 走动这几帧里门的状态可能变了，一律以最新快照为准。
-  const live = doorRow(ctx.raw() || {}, row.objectKey) || row;
-  if (live.barricaded === true) return { ok: false, reason: "被钉死" };
+  // 走动这几帧里门的状态可能变了，一律以最新快照为准，判据还是 lib/doors 那一份。
+  const liveRaw = ctx.raw() || {};
+  const live = doorRow(liveRaw, row.objectKey) || row;
+  const liveZ = Number.isFinite(Number(live.z)) ? Number(live.z) : z;
+  const verdict = verdictOf(liveRaw, live, liveZ);
+  if (verdict.ok !== true) {
+    const why = String(verdict.reason || "other");
+    return { ok: false, reason: reasonText(why), kind: why };
+  }
 
   if (cand.kind === "window") {
-    if (live.climbable === false) return { ok: false, reason: "翻不进去" };
     let climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     if (!climb || climb.ok !== true) {
       yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
       climb = yield ctx.call("climb_window", { objectKey: live.objectKey });
     }
-    if (!climb || climb.ok !== true) return { ok: false, reason: "翻不进去" };
+    if (!climb || climb.ok !== true) return { ok: false, reason: "翻不进去", kind: "blocked" };
   } else {
-    if (live.locked === true) return { ok: false, reason: "锁着没钥匙" };
+    // verdict.ok 为真、且这扇门锁着 → 只有「钥匙真的对得上」这一种可能，先开锁再开门。
+    if (live.locked === true && live.open !== true) {
+      const unlocked = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "unlock" });
+      if (!unlocked || unlocked.ok !== true) {
+        return { ok: false, reason: "有钥匙也没开成锁", kind: "locked" };
+      }
+    }
     if (live.open !== true) {
       const opened = yield ctx.call("door_toggle", { objectKey: live.objectKey, op: "open" });
-      if (!opened || opened.ok !== true) return { ok: false, reason: "门打不开" };
+      if (!opened || opened.ok !== true) return { ok: false, reason: "门打不开", kind: "blocked" };
     }
     const square = live.insideSquare || row.insideSquare;
     let goal = null;
@@ -440,16 +546,21 @@ function* enterThrough(ctx, cand, cfg) {
   }
 
   const inNow = yield* lib.waitUntil(ctx, () => insideOf(ctx.raw() || {}), ENTER_ROUNDS);
-  if (inNow) return { ok: true, reason: "" };
-  return { ok: false, reason: "门开了没迈进去" };
+  if (inNow) return { ok: true, reason: "", kind: "" };
+  return { ok: false, reason: "门开了没迈进去", kind: "blocked" };
 }
 
-/** 收尾那句话：走了几段、覆盖哪块矩形、见到多少门和容器。 */
+/**
+ * 收尾那句话：走了几段、覆盖哪块矩形、见到多少门和容器，
+ * 再加上一句「进不去的到底是哪种」—— 门锁着没钥匙 / 门窗全被钉死 / 够不到。
+ */
 function surveyText(cfg, box, legCount) {
   const legs = Math.max(0, Math.round(num(legCount, cfg.legsDone)));
-  return "走了 " + legs + " 段、覆盖 (" + box.minX + "," + box.minY + ") 到 (" +
+  const base = "走了 " + legs + " 段、覆盖 (" + box.minX + "," + box.minY + ") 到 (" +
     box.maxX + "," + box.maxY + ")，见到 " + Object.keys(cfg.seenDoors).length +
     " 个门、" + Object.keys(cfg.seenBoxes).length + " 个容器";
+  const failures = failureTextOf(cfg.blocked);
+  return failures === "" ? base : base + "；进不去的：" + failures;
 }
 
 function finishText(cfg, box, note) {
@@ -484,6 +595,8 @@ function* actOnSample(ctx, sample, cfg, box, legCount) {
           "，第 " + floor + " 层）；" + surveyText(cfg, box, legCount + 1)
       );
     }
+    // 这处入口究竟怎么进不去：按 objectKey 记进失败账，收尾如实翻译。
+    if (result.kind) cfg.blocked[target.key] = String(result.kind);
     yield ctx.emit("这个入口进不去（" + result.reason + "），接着普查", "warn");
   }
 
@@ -587,7 +700,9 @@ export function* run(params, ctx) {
     seenDoors: {},
     seenBoxes: {},
     triedDoors: {},
-    triedBoxes: {}
+    triedBoxes: {},
+    // 第 36 代：objectKey → 过不去的原因（lib/doors 那套词），收尾 used by failureText。
+    blocked: {}
   };
 
   const first = ctx.raw() || {};
@@ -607,6 +722,7 @@ export function* run(params, ctx) {
   }
 
   // 先割哪条轴：按扇区净空挑宽敞的那一条，正负方向也按净空定。
+  // 这里只读 clearDist —— 扇区的 doorState / doorDist 不是通行许可（门只问 lib/doors）。
   cfg.axis = chooseAxis(first);
   cfg.forward = betterSign(first, cfg.axis);
   cfg.shiftSign = betterSign(first, cfg.axis === "x" ? "y" : "x");

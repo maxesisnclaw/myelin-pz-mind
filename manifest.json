@@ -172,9 +172,9 @@
       "summary": "现场铁证：sectors 的 S 方向报 doorDist=5、doorState=\"door_openable\"，看上去是「往南 5 格有门可过」，可它指的那扇门在 doors 快照里 locked:true、barricaded:false，背包里一把钥匙都没有 —— 那条暗示是假的。本代在文件头把规则写死（门能…"
     },
     "skills/grid_survey.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "现场 doors/containers 全程为 0，而 sectors 一直报 2~20 格内有墙或矮栏：门快照只有 5 格半径，一次走 40~60 格时整段路上的门都落在采样间隙里。新增 grid_survey：每 sampleEvery(3) 格回读一次 doors+containers，割草机式长段（legTi…"
+      "summary": "readSample 原本自带一份门判据：只判 locked === true 就跳过，从不问身上有没有对得上的钥匙，也不与 lib/doors 的口径对齐，导致技能与共享规则各算一套。现改为：每一扇门窗先过 lib/doors.entryVerdict（同一份 locked/barricaded/climbable…"
     },
     "skills/entrance_hunt.js": {
       "version": 2,
