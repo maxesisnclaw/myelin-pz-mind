@@ -1,47 +1,48 @@
 /**
- * Nothing to do. Stay put when it is safe; inside a building, rest when tired and keep the room
- * instead of wandering into the street.
+ * Nothing to do. 这个反射的职责就是「待着不动」：不搬东西、不开门、更不关门。
+ * 它唯一还会主动做的事，是第 7 代死因补上的那一口吃喝和一觉（见下面的「生存补给」）。
  *
- * 事故记录（必须记住）：左脚抓伤感染、健康掉到 54 的时候，我正在包扎，
- * 可这个反射在没意图的间隙里反复下发 door_toggle，把 ISApplyBandage 一次次顶掉，
- * recentActions 里全是 ISOpenCloseDoor cancelled / ISHandShutDoor cancelled。
- * 结论：反射不能只看 control.intent，还要看**身体手上有没有活**。
+ * ── 第 8 代死因铁证（本文件最重要的一条规则）───────────────────────
+ * 现场：站在建筑 26 的北墙外 1 米（室外、四周都堵），连续 3 次 door_toggle open
+ *       door:2141,6043,0:1，快照里这扇门随即变回 open:false，紧接着
+ *       nav_goto 2141,6043 报 nav_failed。开门—被关—进不去，死循环。
+ * 凶手就是原来的 nearestFreshDoor()：每帧挑一扇 distance<=6 且 open:true 的门下发
+ * close，只有 mem.idleDoorsTried 去重。也就是说——**我刚推开的门，它下一帧就替我关上**。
  *
- * 现在的规则：
- *   1) state.currentActions 非空 —— 有人在做事，一律不插手，也不重复下发。
- *   2) 同一扇门只尝试关一次：记下 objectKey，关过就再也不碰，避免每帧顶掉别的动作。
- *   3) 冷却用 raw.tick；mem 不保证持久，所以关键状态同时写进 mem 且容错。
- *   4) 只在真正安全（6 格内无僵尸）、没受伤、不极度疲劳时才动手。
+ * → 顺手关门这套杂活整体停用，降级成两条不许越过的红线：
+ *     1) 账本 mem.idleDoorsOpened：记下每扇门「我最近一次看见它开着」的时刻。
+ *        30 秒内被我打开过的门（objectKey 相同）一律跳过，绝不 close。
+ *     2) 室外（signals.identity.outside === true）且最近的僵尸在 20 格内时，
+ *        idle 一律不许发任何 door_toggle —— 这种局面下关门等于把自己锁在门外。
+ *   本反射现在**不产生任何 door_toggle**：账照记，门不碰。
  *
- * ── 第 7 代死因铁证：全仓没有任何槽位会主动吃、喝、睡 ──────────────
- * 现场：活了 65 分钟，食 0 水 0，疲劳从 0.50 一路涨到 0.97，
- *       endurance 上限被压到 0.24，最后跑不过僵尸被咬颈致死
- *       （50% → 0.1% 只用 3 分钟，颈部流血、无敷料、撕不出布）。
- * 旧的 fatigue >= 0.75 分支只是 `return { action: null, reason: "rest_indoors" }`——
- * 什么也不做。也就是说：饿、渴、累这三件事，全仓没有一处会真的动手。
- * 这比任何一个导航 bug 都更致命：导航错了只是走不到，不补给是会死。
+ * ── 上一代留下的教训（继续生效）──────────────────────────────────
+ * 左脚抓伤感染、健康掉到 54 的时候我正在包扎，可这个反射在没意图的间隙里反复下发
+ * door_toggle，把 ISApplyBandage 一次次顶掉（recentActions 里全是 cancelled）。
+ * 结论：反射不能只看 control.intent，还要看身体手上有没有活。
+ *   1) state.currentActions 非空 / activeMove 在跑 —— 有人在做事，一律不插手。
+ *   2) 冷却时间一律用 raw.tick（epoch 毫秒）；mem 不保证持久，所以关键状态既写 mem
+ *      也留模块级兜底，容错。
  *
- * → 新增「生存补给」优先级（本文件新增的唯一一条真规则）：
- *     没有真实威胁（本帧已过 6 格闸门）、没有意图、手上没有活时，
- *     按紧急程度依次下发：
+ * ── 第 7 代死因：全仓没有任何槽位会主动吃、喝、睡 ─────────────────
+ * 现场：活了 65 分钟，食 0 水 0，疲劳从 0.50 涨到 0.97，endurance 上限被压到 0.24，
+ *      最后跑不过僵尸被咬颈致死。
+ * → 「生存补给」优先级（本文件唯一保留的主动行为）：
+ *     没有真实威胁（过了 6 格闸门）、没有意图、手上没有活时，按紧急程度依次下发：
  *       一、eat_drink   —— hunger > 0.35 或 thirst > 0.4，且背包里**真的有**能降饥饿的
- *                          食物 / 能喝的液体（判据与 skills/eat_drink.js 完全一致：
- *                          只有 food.hungerChange < 0 才算正餐，只有 fluid.amount > 0
- *                          才算能喝）。没有就一件都不派——派出去只会空转、只会顶掉别的活。
- *       二、sleep_bed   —— fatigue > 0.7，且快照容器里真的有一张床（lib.menuBedTargets，
- *                          与 skills/sleep_bed.js 取 key 的口径同一份）。
+ *                          食物 / 能喝的液体（判据与 skills/eat_drink.js 完全一致）。
+ *                          没有就一件都不派——派出去只会空转、只会顶掉别的活。
+ *       二、sleep_bed   —— fatigue > 0.7，且快照容器里真的有一张床（lib.menuBedTargets）。
  *                          没有床时只有疲劳 > 0.85 才去试技能自带的兜底床 key，
- *                          而且重试间隔拉长到 60 秒：绝望时才赌一把，不拿它每帧撞墙。
- *     两条都有冷却（吃喝 5 秒、睡觉 20 秒），并且只在本帧 bodyFree 时下发，
+ *                          而且重试间隔拉长到 60 秒。
+ *     两条都有冷却（吃喝 5 秒、睡觉 20 秒），且只在本帧 bodyFree 时下发，
  *     绝不顶掉 guard 正在跑的包扎 / 找敷料 / 导航。
  *
  * ── 威胁判据（与 tactics v8 对齐，绝不读 threats.nearest）────────────
- * nearestThreat 的取值链只剩三级：
  *   1) signals.threats.hostileNearest —— 只认 typeof === "number"（null 不是 0）；
- *   2) lib.flee.nearestOf(raw)        —— 同一套真实威胁判据（追我 / 够得到 / 同屋同室）；
- *   3) Infinity                       —— 缺数据就是「没有威胁」，宁可不逃也不凭空造距离。
- * 刻意不读 signals.threats.nearest：那是**直线距离**，隔墙、隔楼板的僵尸也算数，
- * 会让这个反射在明明安全的时候不敢吃、不敢睡。
+ *   2) lib.flee.nearestOf(raw)        —— 同一套真实威胁判据；
+ *   3) Infinity                       —— 缺数据就是「没有威胁」。
+ * 刻意不读 signals.threats.nearest：那是直线距离，隔墙隔楼板的僵尸也算数。
  */
 
 /** 补给触发线。游戏里 hunger / thirst / fatigue 都是「越大越糟」。 */
@@ -61,6 +62,13 @@ const FRAME_MS = 250;
 /** 床类家具的线索词（lib.menuBedTargets 不可用时的本地副本）。 */
 const BED_HINT = /bed|bedding|床/i;
 
+/* ── 门的红线（第 8 代死因）──────────────────────────────────────── */
+
+/** 门的记忆窗口：我刚打开过的门，30 秒内绝不去关。 */
+const DOOR_MEMORY_MS = 30000;
+/** 室外 + 这个距离（格）内有僵尸时，任何 door_toggle 都是自杀。 */
+const DOOR_BLOCK_ZOMBIE = 20;
+
 /**
  * 真实威胁距离（格）。三级取值链，与 reflex/tactics.js v8 完全一致。
  * 一只真实威胁都没有时返回 Infinity —— 缺数据绝不等于「贴脸」。
@@ -79,6 +87,16 @@ function nearestThreat(view, raw) {
 
   // 刻意不读 threats.nearest：直线距离会把隔墙的僵尸算成贴身威胁。
   return Infinity;
+}
+
+/** 最近的僵尸有多远（格，直线）。一只都没列出来就是 Infinity。 */
+function nearestZombieDistance(raw) {
+  let best = Infinity;
+  for (const zombie of lib.asList(((raw || {}).state || {}).nearestZombies)) {
+    const distance = Number(zombie && zombie.distance);
+    if (Number.isFinite(distance) && distance < best) best = distance;
+  }
+  return best;
 }
 
 function isIndoors(view) {
@@ -104,7 +122,7 @@ function hasIntent(raw) {
   return Boolean(control.intent);
 }
 
-/** 身体手上有没有活（走路、包扎、撕衣服、关门都算）。 */
+/** 身体手上有没有活（走路、包扎、撕衣服都算）。 */
 function busyDoing(raw) {
   const state = (raw || {}).state || {};
   const actions = state.currentActions;
@@ -120,25 +138,71 @@ function tickOf(raw) {
   return Number.isFinite(tick) ? tick : 0;
 }
 
-const COOLDOWN_TICKS = 60;
+/* ── 门的账本：只记，不动手 ─────────────────────────────────────── */
 
-function cooled(mem, key, now) {
-  if (!mem) return true;
-  const last = Number(mem[key]);
-  if (!Number.isFinite(last)) {
-    mem[key] = now;
-    return true;
+/**
+ * 这扇门是不是「我刚打开过」的。
+ * 时钟不可信（now 或记录值不是正数）时按「刚开过」处理：宁可不关，绝不误关。
+ */
+function openedRecently(book, key, now) {
+  const openedAt = Number(book[String(key)]);
+  if (!Number.isFinite(openedAt)) return false;
+  if (!(now > 0) || !(openedAt > 0)) return true;
+  if (now < openedAt) return true; // 时钟倒退：当成刚开过
+  return now - openedAt < DOOR_MEMORY_MS;
+}
+
+/** 室外且 20 格内有僵尸：门一律不许碰。 */
+function doorToggleBlocked(view, raw) {
+  const identity = identityOf(view);
+  if (identity.outside !== true) return false; // 只有明确「站在室外」才算
+  return nearestZombieDistance(raw) <= DOOR_BLOCK_ZOMBIE;
+}
+
+/**
+ * 每帧给门记一笔账（mem.idleDoorsOpened[objectKey] = 时刻，毫秒）。
+ *   - 开着的门：第一次看见它开着就记下时刻（那就是它被打开的时刻），已有记录保留原值；
+ *   - 关上的门：从账上删掉，已经不在「我刚开的门」名单里；
+ *   - 超过 30 秒的条目：删掉，账本不会无限长。
+ * 返回值：fresh 是 30 秒内我开过的门数，frozen 是「室外 + 20 格内有僵尸」。
+ * 本函数描述的正是那两条红线，也是 idle 不再关门这件事的唯一出口。
+ */
+function noteDoors(view, raw, mem, now) {
+  const book = (mem && typeof mem === "object")
+    ? (mem.idleDoorsOpened || (mem.idleDoorsOpened = {}))
+    : {};
+  // 顺手清掉老版本的 idleDoorsTried 黑名单，免得两份口径打架。
+  if (mem && typeof mem === "object" && mem.idleDoorsTried) delete mem.idleDoorsTried;
+
+  const seen = {};
+  let fresh = 0;
+  for (const entry of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (!entry) continue;
+    if (entry.class !== "IsoDoor") continue;
+    if (entry.open !== true) continue;
+    const key = String(entry.objectKey);
+    seen[key] = true;
+    if (!Number.isFinite(Number(book[key]))) book[key] = now;
+    if (openedRecently(book, key, now)) fresh += 1;
   }
-  if (now - last < COOLDOWN_TICKS) return false;
-  mem[key] = now;
-  return true;
+
+  for (const key of Object.keys(book)) {
+    // 这一帧没看见它开着（已关上或已走出快照半径）→ 忘掉。
+    if (seen[key] === true) continue;
+    delete book[key];
+  }
+  for (const key of Object.keys(book)) {
+    if (!openedRecently(book, key, now)) delete book[key];
+  }
+
+  return { fresh: fresh, frozen: doorToggleBlocked(view, raw) };
 }
 
 /* ── 生存补给（第 7 代死因）──────────────────────────────────────── */
 
 /**
  * 补给冷却的观测记忆。
- * mem 不保证持久（见文件头第 3 条），所以模块级再留一份兜底：
+ * mem 不保证持久（见文件头），所以模块级再留一份兜底：
  * 热加载丢一次最多多发一次，绝不会退化成每帧重下。
  */
 const supplyTrace = { supplyEatAt: null, supplySleepAt: null };
@@ -189,7 +253,6 @@ function drinkableOf(item) {
  * 这件东西是不是真的能压饿。
  * 判据与 skills/eat_drink.js 完全一致：只有 food.hungerChange < 0 才算正餐，
  * 腐烂 / 烧焦 / 有毒 / 污染 / 未煮的危险生食一律不算。
- * 只加热量的东西（hungerChange >= 0）派了也白派，技能自己会跳过并报一句。
  */
 function fillingOf(item) {
   if (!item || item.equipped === true) return false;
@@ -326,30 +389,6 @@ function supplyStep(view, raw, mem) {
   };
 }
 
-/** 最近的一扇还开着的门，且不是已经试过的。 */
-function nearestFreshDoor(raw, mem) {
-  const list = lib.asList((raw || {}).doors && raw.doors.doors);
-  const tried = (mem && mem.idleDoorsTried) || {};
-  let best = null;
-  for (const entry of list) {
-    if (!entry) continue;
-    if (entry.class !== "IsoDoor") continue;
-    if (entry.open !== true) continue;
-    const key = String(entry.objectKey);
-    if (tried[key] === true) continue;
-    const distance = Number(entry.distance);
-    if (!Number.isFinite(distance) || distance > 6) continue;
-    if (best === null || distance < Number(best.distance)) best = entry;
-  }
-  return best;
-}
-
-function rememberDoor(mem, key) {
-  if (!mem) return;
-  if (!mem.idleDoorsTried) mem.idleDoorsTried = {};
-  mem.idleDoorsTried[String(key)] = true;
-}
-
 export function step(view, raw, mem) {
   const nearest = nearestThreat(view, raw);
 
@@ -357,8 +396,7 @@ export function step(view, raw, mem) {
     return { action: null, reason: "stay_still_under_threat" };
   }
 
-  // 生存补给排在最前面（威胁闸门之后）：饿、渴、累是三件会真的把人弄死的事，
-  // 第 7 代就是全程食 0 水 0、疲劳 0.97 被咬死的。
+  // 生存补给排在最前面（威胁闸门之后）：饿、渴、累是三件会真的把人弄死的事。
   // 这里已经过了 6 格威胁闸门，函数内部还要求没有意图、手上没有活。
   const supply = supplyStep(view, raw, mem);
   if (supply) return supply;
@@ -377,22 +415,24 @@ export function step(view, raw, mem) {
   if (hasIntent(raw)) return { action: null, reason: "yield_to_intent" };
   if (busyDoing(raw)) return { action: null, reason: "yield_to_action" };
 
-  const now = tickOf(raw);
+  // 门：只记账，绝不动手。
+  // 第 8 代就是在这里死的——「顺手把刚推开的门带上」把 nav_goto 的路堵回去，
+  // 同一个门外被反复开关，进楼失败 3 次。所以：
+  //   · 30 秒内我打开过的门（objectKey 相同）绝不 close（账本 mem.idleDoorsOpened）；
+  //   · 室外且 20 格内有僵尸时，任何 door_toggle 都不许发（关门 = 把自己锁在门外）；
+  //   · 于是这个反射现在不产生任何 door_toggle，剩下的职责只有待着不动。
+  const now = clockOf(raw);
+  const doors = noteDoors(view, raw, mem, now);
 
-  // 关一扇**没试过**的门，只关一次。
-  const door = nearestFreshDoor(raw, mem);
-  if (door && cooled(mem, "idle_secure", now)) {
-    rememberDoor(mem, door.objectKey);
-    return {
-      action: { name: "door_toggle", params: { objectKey: door.objectKey, op: "close" } },
-      reason: "idle_close_door"
-    };
+  if (doors.frozen) {
+    return { action: null, reason: "hold_position_door_frozen" };
   }
-
+  if (doors.fresh > 0) {
+    return { action: null, reason: "stay_still_doors_mine" };
+  }
   if (!isIndoors(view)) {
     return { action: null, reason: "hold_position" };
   }
-
   return { action: null, reason: "tidy_indoors" };
 }
 
@@ -404,5 +444,7 @@ export const CONSTANTS = {
   SUPPLY_RETRY_MS: SUPPLY_RETRY_MS,
   SLEEP_RETRY_MS: SLEEP_RETRY_MS,
   DESPERATE_SLEEP_RETRY_MS: DESPERATE_SLEEP_RETRY_MS,
-  BED_RADIUS: BED_RADIUS
+  BED_RADIUS: BED_RADIUS,
+  DOOR_MEMORY_MS: DOOR_MEMORY_MS,
+  DOOR_BLOCK_ZOMBIE: DOOR_BLOCK_ZOMBIE
 };

@@ -27,9 +27,9 @@
       "summary": "motion 第 18 代的近战保护只扫 currentActions：挥砍是半秒级短动作，4Hz 采样里常常只来得及挂在 recentActions 上，于是照样每 250ms 发撤离令把 zombie_at_arm / critical_melee_escape 顶掉。现扩到 currentActions 或 r…"
     },
     "reflex/idle.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "第 7 代死因：全仓没有任何槽位会主动吃、喝、睡（食 0 水 0，疲劳 0.5→0.97，endurance 上限压到 0.24 被咬死）。idle.js 的 fatigue>=0.75 分支只是 return null。新增「生存补给」优先级：无真实威胁 + 无意图 + 手上无活时，按紧急度下发 eat_drink…"
+      "summary": "第 8 代死因：idle 的 nearestFreshDoor/rememberDoor 在没意图的间隙里把「距离<=6 且 open:true」的门一次次 close，现场站在建筑北墙外，door_toggle open 刚把门推开就被自己关回去，nav_goto 进楼连续 3 次 nav_failed，形成「开门…"
     },
     "skills/loot_matching.js": {
       "version": 6,
