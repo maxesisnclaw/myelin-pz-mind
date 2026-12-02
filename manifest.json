@@ -92,9 +92,9 @@
       "summary": "lib/menu.js 的导出名统一加了 menu 前缀（扁平命名空间，不存在 lib.menu 子对象）。技能同步改成 lib.menuWorldTarget / lib.menuScan / lib.menuScore，并清掉已经失效的 sleepIfNone 参数。"
     },
     "lib/menu.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "崩在 lib.menu.worldTarget：软仓的 lib 是扁平命名空间，不存在按文件分组的子对象，导出名统一加 menu 前缀。顺带修 numOr：原来写 Number(x)===undefined 恒为假，导致 maxDepth 变 NaN、子菜单永不下钻，会让找水静默失败。"
+      "summary": "实测「睡觉」是 needs_input 项，不带 confirm 会被 409 拒绝，技能因此静默退而点了「休息」（坐下歇着，压不下疲劳）。让公共模块支持把 confirm 等输入透传给 interact_invoke，并自动重试一次；同时把「休息」降到 1 分，避免它冒充睡觉。"
     },
     "skills/sleep_bed.js": {
       "version": 1,
