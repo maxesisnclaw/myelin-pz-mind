@@ -42,9 +42,9 @@
       "summary": "coroutine template: bandage every untreated wound"
     },
     "skills/arm_up.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "tactics 只在 equippedWeapon 可用时肯应战，而此前没有任何技能会把捡到的武器握在手上；补上「先武装自己」这一步。"
+      "summary": "上一版挑中最强的开罐器却因动作租约没释放而握不上，退回勺子并报了个假结果；补上重试、背包内优先与以真实手牌校验收尾。"
     }
   }
 }

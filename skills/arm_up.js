@@ -1,6 +1,11 @@
 /**
- * 赤手空拳是最糟的状态：tactics 只有在手里有武器时才肯应战。
+ * 赤手空拳是最糟的状态：tactics 只有手里有武器时才肯应战。
  * 这个技能在附近容器里挑一把最像样的近战武器，走过去、拿走、握在手里。
+ *
+ * 上一版有两个毛病，这次补上：
+ *  1) 拿完东西立刻握，常被「上一个动作的租约还没放」挡住，结果挑中的好家伙没握上，
+ *     只好退而求其次抓了勺子 —— 现在握不住会重试，并且最后以真实手牌为准。
+ *  2) 背包里已有的好东西没被优先考虑 —— 现在先看自己兜里。
  */
 
 export const SKILL_META = {
@@ -8,7 +13,8 @@ export const SKILL_META = {
   description: "Find the best reachable melee weapon nearby and put it in hand.",
   params: {
     maxDist: "container search radius in tiles (default 6)",
-    minDamage: "ignore weapons weaker than this average damage (default 0.05)"
+    minDamage: "ignore weapons weaker than this average damage (default 0.05)",
+    tries: "how many times to retry a failed equip (default 3)"
   }
 };
 
@@ -34,24 +40,25 @@ function weightOf(item) {
   return Number.isFinite(weight) ? weight : 0;
 }
 
+function heldWeapon(raw) {
+  const weapon = ((raw || {}).state || {}).equippedWeapon;
+  return weapon && weapon.id !== undefined ? weapon : null;
+}
+
 export function* run(params, ctx) {
   const options = params || {};
   const maxDistance = Number(options.maxDist) || 6;
   const minDamage = options.minDamage === undefined ? 0.05 : Number(options.minDamage);
+  const tries = Math.max(1, Math.round(Number(options.tries) || 3));
 
   const raw = ctx.raw() || {};
   const view = ctx.view() || {};
   const vitals = (view.signals && view.signals.vitals) || {};
   const maxWeight = Number(vitals.maxWeight) || 11;
-  const carried = Number(vitals.inventoryWeight) || 0;
+  let carried = Number(vitals.inventoryWeight) || 0;
 
-  const equipped = (view.signals && view.signals.weapon) || null;
-  if (equipped && weaponScore({ weapon: equipped }) >= minDamage) {
-    return ctx.done("手里已经有 " + String(equipped.name) + "，不必再找");
-  }
-
-  const candidates = [];
   const pockets = lib.asList((raw.inventory || {}).items);
+  const candidates = [];
   for (const item of pockets) {
     const score = weaponScore(item);
     if (score > 0 && score >= minDamage) {
@@ -65,12 +72,7 @@ export function* run(params, ctx) {
     for (const item of lib.asList(box.items)) {
       const score = weaponScore(item);
       if (score > 0 && score >= minDamage) {
-        candidates.push({
-          item: item,
-          score: score,
-          from: box.containerKey,
-          box: box
-        });
+        candidates.push({ item: item, score: score, from: box.containerKey, box: box });
       }
     }
   }
@@ -81,9 +83,17 @@ export function* run(params, ctx) {
 
   candidates.sort((a, b) => b.score - a.score);
 
+  const held = heldWeapon(raw);
+  const heldScore = held ? weaponScore({ weapon: held }) : 0;
+  if (heldScore >= candidates[0].score) {
+    return ctx.done("手里已经有 " + String(held.name) + "，不必再找");
+  }
+
   for (const pick of candidates) {
     const name = String(pick.item.name || pick.item.fullType || "武器");
-    if (pick.from !== "inventory") {
+    let inHands = pick.from === "inventory";
+
+    if (!inHands) {
       if (carried + weightOf(pick.item) > maxWeight) {
         yield ctx.emit("太重了，拿不动 " + name, "warn");
         continue;
@@ -108,16 +118,32 @@ export function* run(params, ctx) {
         yield ctx.emit("没拿起来 " + name, "miss");
         continue;
       }
+      carried += weightOf(pick.item);
+      inHands = true;
       yield ctx.emit("+1 " + name, "gain");
     }
 
-    const held = yield ctx.call("equip_weapon", { itemId: pick.item.id });
-    if (held && held.ok === true) {
-      yield ctx.emit("握紧 " + name, "act");
-      return ctx.done("手上有了 " + name + "（威力 " + pick.score.toFixed(2) + "）");
+    for (let attempt = 0; attempt < tries; attempt += 1) {
+      if (attempt > 0) {
+        // 上一件刚挪完，手还占着；等一拍再来。
+        yield ctx.call("release_body", { reason: "arm_up_retry" });
+      }
+      const result = yield ctx.call("equip_weapon", { itemId: pick.item.id });
+      if (result && result.ok === true) {
+        const after = heldWeapon(ctx.raw() || {});
+        if (after && Number(after.id) === Number(pick.item.id)) {
+          yield ctx.emit("握紧 " + name, "act");
+          return ctx.done("手上有了 " + name + "（威力 " + pick.score.toFixed(2) + "）");
+        }
+      }
     }
+
     yield ctx.emit("握不住 " + name, "warn");
   }
 
+  const final = heldWeapon(ctx.raw() || {});
+  if (final) {
+    return ctx.done("只握住了 " + String(final.name));
+  }
   return ctx.done("翻了一圈也没能握上像样的家伙");
 }
