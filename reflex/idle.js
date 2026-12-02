@@ -171,6 +171,37 @@
  *   stockOf 的语义与调用方式**一个字都没改**：仍按 wantFood / wantDrink 只查需要的那一半，
  *   仍是有界单遍、命中就提前 break，正常帧（数值没过线）连一次遍历都不做。
  *
+ * ── 本版（第 19 代）：桥闸门从「只有搜刮」扩到整个文件 ──────────────
+ * 现场体检（就是这一版要修的那一帧）：control 里 armed=false、paused=true、
+ *   humanGuard=true、frame=0、intent=null、humanTakeovers=0、events 只有一条 installed。
+ *   也就是说这一整段时间身体根本不归我。可 idle 的四块主动行为里**只有搜刮**带着桥闸门：
+ *     · scroungeStep 从第 18 代起就把 bridgeReady 摆在第一行；
+ *     · 而 supplyStep 的「一、吃 / 喝」与「二、睡觉」两段，只要 !hasIntent && !busyDoing 就下发；
+ *     · prepStep 的备布也一样（weaponStep 本版早就带着这道闸门）。
+ *   于是桥没接管时仍然每 5 秒派一次 eat_drink、每 20 秒（绝望兜底 60 秒）派一次 sleep_bed、
+ *   每 60 秒派一次 make_bandage —— 每一个都注定回 intent_lost：
+ *   recentActions 被刷满，还会把 guard 正在跑的活一遍遍顶掉。
+ * 病因与第 18 代搜刮那条**完全同源**：桥没接管时下发的意图只会变成 intent_lost，
+ *   一次都不可能成功，只会白刷记录、白顶真活。区别只在于上一版只给搜刮装了这道闸门，
+ *   吃喝 / 睡觉 / 备布三块漏在了外面 —— 同一个病因，四处不同的出口。
+ * → 本版把 bridgeReady 提到 supplyStep 与 prepStep 的**最前面**各判一次（assemble 顺序如下）：
+ *     ①  闸门排在最外层，早于死亡 / 睡眠判据，更早于任何背包 / 容器扫描
+ *        （stockOf / bedNearby / dressedStock / lootNearby / supplyBoxNearby 一个都不碰）；
+ *        桥没接管时这两个函数一次遍历都不做、一条意图都不派，每帧开销为零；
+ *     ②  语义**只收紧不下放**：桥接管着的时候，这两个函数往下的每一行与上一版逐字一致；
+ *     ③  触发阈值（HUNGER_TRIGGER / THIRST_TRIGGER / FATIGUE_TRIGGER / DESPERATE_FATIGUE /
+ *        PREP_HEALTH_MIN / PREP_MIN）、冷却键与冷却时长（SUPPLY_RETRY_MS / SLEEP_RETRY_MS /
+ *        DESPERATE_SLEEP_RETRY_MS / DRESSING_PREP_MS）、搜刮的两段式结构、
+ *        门的账本与两条红线，本版一样都不动；
+ *     ④  scroungeStep 内部原有的那一次 bridgeReady **保留**（幂等，不是重复逻辑），理由两条：
+ *          a. 它是这道闸门的出处 —— 第 18 代就是这个函数先挨的雷，注释与判据留在一起，
+ *             以后谁再往外搬闸门，都有现成的参照，不必从历史里重挖；
+ *          b. 它是唯一一个可能「不经过补给线」被单独走到的分支（它挂在「包里一口都没有」
+ *             这条窄路上，将来也可能被别的槽位直接调用），保留它自己的闸门，
+ *             无论从哪条路进来，桥没接管时都还是一个搜刮意图都不发。
+ *   判定函数仍然只有 bridgeReady 一份（armed === true && paused !== true，缺字段按未接管），
+ *   本版没有新写第二套口径。
+ *
  * ── 威胁判据（与 tactics v8 对齐，绝不读 threats.nearest）────────────
  *   1) signals.threats.hostileNearest —— 只认 typeof === "number"（null 不是 0）；
  *   2) lib.flee.nearestOf(raw)        —— 同一套真实威胁判据；
@@ -323,12 +354,18 @@ function hasIntent(raw) {
 }
 
 /**
- * 桥现在接管着身体吗（第 18 代）。
+ * 桥现在接管着身体吗（第 18 代，本版扩到整个文件）。
  * 只有 control.armed === true 且 control.paused !== true 才算接管：
  * 这种局面下派出去的每一个意图都只会回 intent_lost，一帧一个，
  * 把 recentActions 刷满、把 guard 的真活顶掉。
  * armed 缺失 / 不是 true 一律按「没接管」处理（严格口径，宁可静音）。
- * 这是搜刮分支（两段都一样）和本版找武器分支的第一道闸门，排在最前。
+ *
+ * 本版起它是**整个文件**唯一的桥闸门，四个主动行为各自在函数最前面判一次：
+ *   · supplyStep（吃喝 / 搜刮 / 睡觉）—— 本版提到第一行；
+ *   · prepStep（备布）              —— 本版提到第一行；
+ *   · scroungeStep（搜刮两段）      —— 第 18 代就在这里，保留（幂等，见函数内注释）；
+ *   · weaponStep（找武器）          —— 本来就有。
+ * 判定口径只有这一份，任何地方都不许新写第二套。
  */
 function bridgeReady(raw) {
   const control = (raw || {}).control;
@@ -781,6 +818,13 @@ function sleepAction() {
  * 这里的每条判断都只读快照、不碰身体，绝不会顶掉 guard 的活。
  */
 function scroungeStep(raw, mem, now) {
+  // 第一行这道桥闸门是第 18 代就在的（这条病因的出处）。本版把同一道闸门
+  // 提到了 supplyStep / prepStep 的最外层，所以走到这里时它通常已经判过一次；
+  // **保留不动**，因为它是幂等的，而且这是一份「无论谁调进来都静音」的自保：
+  //   ① 它和这条病因的历史注释住在一起，以后谁再往外搬闸门，有现成的参照；
+  //   ② 它是唯一可能不经过补给线被单独走到的分支（挂在「包里一口都没有」这条窄路上），
+  //      保留之后从任何入口进来，桥没接管时都还是一个搜刮意图都不发。
+  // 代价是一次字段读，零开销；删掉它反而会让这道闸门只存在于调用方那里。
   if (!bridgeReady(raw)) return null;
 
   // 冷却先看：冷却期间连容器都不扫，每帧开销为零（也是两段共用的那把锁）。
@@ -823,6 +867,17 @@ function scroungeStep(raw, mem, now) {
  * 一切正常的那一帧只读三个数字就直接返回 null。
  */
 function supplyStep(view, raw, mem) {
+  // ── 桥闸门（本版：提到最外层，排在最前、排在任何背包 / 容器扫描之前）──────
+  // 病因与第 18 代搜刮那条完全同源：桥没接管时下发的意图只会变成 intent_lost。
+  // 现场体检：armed=false / paused=true / humanGuard=true / frame=0 / intent=null /
+  //   events 只有一条 installed —— 这一整段时间身体不归我。可上一版这里没有这道闸门，
+  //   于是「一、吃/喝」每 5 秒派一次 eat_drink、「二、睡觉」每 20 秒（绝望兜底 60 秒）
+  //   派一次 sleep_bed，每一次都注定 intent_lost：recentActions 被刷满，
+  //   还会把 guard 正在跑的活顶掉。
+  // 排在 stockOf / bedNearby / scroungeStep 之前：桥没接管时这一个函数一次遍历都不做，
+  // 每帧开销为零。语义只收紧不下放 —— 桥接管着的时候，下面每一行与上一版逐字一致。
+  if (!bridgeReady(raw)) return null;
+
   if (hasIntent(raw) || busyDoing(raw)) return null;
 
   const identity = identityOf(view);
@@ -923,6 +978,7 @@ function prepAction() {
  * 咬第一口之后五处伤口同时流血，bandage 从一开始就没有解。
  *
  * 放行条件全部满足才派，一条不满足就让位：
+ *   · 桥接管着身体（本版提到最前，见函数内注释）；
  *   · 没有意图、手上没有活（绝不顶掉 guard）；
  *   · 血量 > PREP_HEALTH_MIN —— 只在血还满着的时候做，这才叫「提前」；
  *   · 当前没有任何需要处理的伤口 —— 有伤就归 guard，它更清楚先包哪一处；
@@ -930,6 +986,14 @@ function prepAction() {
  *   · 60 秒冷却。
  */
 function prepStep(view, raw, mem) {
+  // ── 桥闸门（本版：提到最外层，排在任何背包扫描之前）──────────────────
+  // 与 supplyStep 那次判据是同一条、同一个病因：桥没接管时下发的意图只会变成 intent_lost。
+  // 上一版这里只要求 !hasIntent && !busyDoing，于是 armed=false / paused=true 的现场
+  // 每 60 秒照样派一次 make_bandage，注定 intent_lost，白刷 recentActions 并顶掉 guard 的活。
+  // 放在 dressedStock 之前：桥没接管时连背包都不数一遍，开销为零。
+  // 语义只收紧不下放 —— 桥接管着的时候，下面每一行与上一版逐字一致。
+  if (!bridgeReady(raw)) return null;
+
   if (hasIntent(raw) || busyDoing(raw)) return null;
 
   const identity = identityOf(view);
@@ -1127,12 +1191,14 @@ export function step(view, raw, mem) {
   // 这里已经过了 6 格威胁闸门，函数内部还要求没有意图、手上没有活；
   // 包里没东西时它还会（在自己那一套闸门之后）派一趟搜刮：先就近搬空一个
   // 确认有吃喝的容器，没有这样的容器才扫整栋楼 —— 见第 18 代那一段。
+  // 本版起它自己的第一行就是桥闸门：桥没接管时这一整块（吃喝 / 搜刮 / 睡觉）静音。
   const supply = supplyStep(view, raw, mem);
   if (supply) return supply;
 
   // 备布（第 17 代）：血还满、身上没伤、包里零敷料时，先把布备够。
   // 排在补给之后 —— 所有条件都在函数内部，一条不满足就返回 null，
   // 于是有伤的那一帧一定落到下面的 isHurt 分支，不会和 guard 抢活。
+  // 本版起它自己的第一行也是桥闸门：桥没接管时一件意图都不发、背包都不数。
   const prep = prepStep(view, raw, mem);
   if (prep) return prep;
 

@@ -27,9 +27,9 @@
       "summary": "motion 的光脚护栏自带一份赤脚判据，必须与 guard 口径完全一致。第 20 代那条「赤脚撤离降成慢走」在本世代（出生自带鞋、shoesCondition=24/24）一次都不该触发：barefootNow() 收敛为鞋槽有有限数值即由它决定（>0 有鞋、<=0 磨穿），null 才算没鞋，缺数据一律按有鞋处…"
     },
     "reflex/idle.js": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "reflex/idle.js 的 stockOf 仍在自判吃喝：drinkableOf 只查 fluid.poisonous、不认 tainted（一瓶脏水就会被算成「有水」，supplyStep 于是判 wantDrink 为真并派 eat_drink，技能上桌才发现能喝的 0 件）；fillingOf 用「dan…"
+      "summary": "现场 armed=false / paused=true / humanGuard=true / frame=0，idle 只有 scroungeStep 带 bridgeReady，supplyStep 的吃喝与睡觉、prepStep 的备布仍按 5s / 20s / 60s 冷却一直下发 eat_drink / …"
     },
     "skills/loot_matching.js": {
       "version": 6,
