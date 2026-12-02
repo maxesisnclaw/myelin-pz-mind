@@ -12,9 +12,9 @@
       "summary": "现场沿 y≈5800 往东走 300 多格，doors/containers 全程 0，观众无法从摘要分辨「这一带真没入口」和「有入口但我没走过去」。把门窗与容器清点合并成一次遍历（readOpenings），summaryText 追加「门 N 个(最近 Xm) 容器 K 个」；只读已有字段、不加 IO，遍历次数比…"
     },
     "reflex/guard.js": {
-      "version": 24,
+      "version": 25,
       "revertCount": 3,
-      "summary": "第 21 代：现场 Foot_L/Foot_R scratched+woundInfected+bandaged:false+health:0，血 57%→42.6%，而 guard 整条处理链的门是 bleeding.length > 0 && losingBlood，不流血的感染伤口永远进不来；同时 dressi…"
+      "summary": "第 22 代死因链：开局 barefoot=true + shoesCondition=null，赤脚赶路 500 多格，Foot_L/Foot_R scratched→woundInfected→health:0，每回合掉 2~3% 血到 0，而旧闸门要求「赤脚 + 脚上已有伤」才派 find_shoes，整局一次…"
     },
     "reflex/tactics.js": {
       "version": 9,
