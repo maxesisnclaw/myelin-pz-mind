@@ -767,7 +767,7 @@ function controlText(bridge) {
   const reasons = [];
   if (bridge.armed !== true) reasons.push("桥未接管");
   if (bridge.paused === true) reasons.push("暂停");
-  if (bridge.faulted === true) reasons.push(bridge.faulted === true && bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
+  if (bridge.faulted === true) reasons.push(bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
   const head = reasons.length === 0 ? "桥未接管" : reasons.join(",");
   return ` ⚠${head}(frame ${bridge.frame}) 动作发不出`;
 }

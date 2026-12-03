@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 18,
+      "version": 19,
       "revertCount": 0,
-      "summary": "第 38 代：routeText 直接拿 sector.clearDist 排序取前三，现场 S 方向 clearDist=20 / doorDist=5，而它指的那扇 door:2152,6094,0:3 在 doors 快照里 locked:true、背包只有空钥匙圈 —— 沿南走 4 格就撞死门，20 格是假账…"
+      "summary": "第 38 代的收尾清理：上一版在 controlText 里给 faulted 那一行多包了一层 `bridge.faulted === true &&` 的重复判据（该分支已由外层 if 保证），输出与原先一字不差。这里把它还原成落地版原样，让本次改动只包含「可走方向的有效净空折算」，不留无关噪音。"
     },
     "reflex/guard.js": {
       "version": 34,
