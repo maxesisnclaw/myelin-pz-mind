@@ -92,9 +92,9 @@
       "summary": "安全屋封门拉窗帘、进卧室找床并静默睡到天亮"
     },
     "skills/travel.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "安静步行长途赶路，遇怪交60Hz甩开后续走"
+      "summary": "stopNearBuilding 把出生屋自己的门窗也算进 entryCandidates，导致刚翻出自家窗就判定\"已在建筑旁停下\"一步未走。新增 skipLegs（默认 1）门槛、排除与起点同 buildingId/buildingDefId 的门窗、并排除与起点几乎重合的门窗；另加距离保护：距目标 > stopD…"
     },
     "knowledge/engine_facts.md": {
       "version": 1,

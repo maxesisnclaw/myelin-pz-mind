@@ -1,7 +1,7 @@
 export const SKILL_META = {
   name: "travel",
   description:
-    "Walk quietly (run:false) to target coordinates or along a heading, dodging zombies via sector clearance and delegating close packs to 60Hz peel_retreat before resuming. Set stopNearBuilding:true to stop once an enterable building is within reach.",
+    "Walk quietly (run:false) to target coordinates or along a heading, dodging zombies via sector clearance and delegating close packs to 60Hz peel_retreat before resuming. stopNearBuilding:true stops once another building's door/window is reachable, after skipLegs.",
   params: {
     targetX: "destination tile X",
     targetY: "destination tile Y",
@@ -9,9 +9,36 @@ export const SKILL_META = {
     stopDist: "arrival radius in tiles (default 12)",
     legDist: "tiles per walking leg (default 16)",
     maxLegs: "maximum legs before stopping (default 35)",
-    stopNearBuilding: "true = stop as soon as an enterable door/window is visible (default false)",
+    skipLegs: "legs to walk before stopNearBuilding may fire (default 1)",
+    stopNearBuilding: "true = stop once another building's door/window is reachable (default false)",
   },
 };
+
+function sameBuilding(entry, pos) {
+  if (!entry) return false;
+  const homeId = pos.buildingId;
+  if (homeId !== null && homeId !== undefined && entry.buildingId !== null && entry.buildingId !== undefined) {
+    if (String(entry.buildingId) === String(homeId)) return true;
+  }
+  const homeDef = pos.buildingDefId;
+  if (homeDef !== null && homeDef !== undefined && entry.buildingDefId !== null && entry.buildingDefId !== undefined) {
+    if (String(entry.buildingDefId) === String(homeDef)) return true;
+  }
+  return false;
+}
+
+// 只认「不是出发那栋楼」的可通门窗，并排除和起点几乎重合的那一处。
+function foreignEntry(raw, startPos, herePos) {
+  const candidates = lib.entryCandidates(raw);
+  for (const entry of candidates) {
+    if (sameBuilding(entry, startPos)) continue;
+    const fromStart = lib.dist2d(entry.x, entry.y, startPos.x, startPos.y);
+    const fromHere = lib.dist2d(entry.x, entry.y, herePos.x, herePos.y);
+    if (fromStart < 3.0 && fromHere < 3.0) continue;
+    return entry;
+  }
+  return null;
+}
 
 export function* run(params, ctx) {
   const opts = params || {};
@@ -24,6 +51,7 @@ export function* run(params, ctx) {
   const stopDist = Math.max(3, lib.numOf(opts.stopDist, 12));
   const legDist = Math.max(6, Math.min(20, lib.numOf(opts.legDist, 16)));
   const maxLegs = Math.max(1, Math.min(80, Math.round(lib.numOf(opts.maxLegs, 35))));
+  const skipLegs = Math.max(0, Math.min(20, Math.round(lib.numOf(opts.skipLegs, 1))));
   const stopNearBuilding = opts.stopNearBuilding === true;
 
   let stuckLegs = 0;
@@ -38,8 +66,17 @@ export function* run(params, ctx) {
     if (remain <= stopDist) {
       return ctx.done("已抵达目标附近 (" + Math.round(pos.x) + "," + Math.round(pos.y) + ")，共走 " + legsDone + " 段");
     }
-    if (stopNearBuilding && (!pos.isOutside || lib.entryCandidates(raw).length > 0)) {
-      return ctx.done("已在建筑旁停下 (" + Math.round(pos.x) + "," + Math.round(pos.y) + ")，附近有可通门窗");
+    if (stopNearBuilding && legsDone >= skipLegs) {
+      // 离目标还远时只兜底一次：一步没动过就别被「旁边的楼」骗停，先把腿迈出去。
+      if (!(remain > stopDist * 3 && legsDone < skipLegs)) {
+        const entry = foreignEntry(raw, startPos, pos);
+        if (entry) {
+          return ctx.done(
+            "已在别的建筑旁停下 (" + Math.round(entry.x) + "," + Math.round(entry.y) + ")，附近有可通门窗，共走 " +
+              legsDone + " 段，距目标剩 " + Math.round(remain) + " 格"
+          );
+        }
+      }
     }
 
     const threats = lib.activeThreats(raw);
