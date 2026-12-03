@@ -292,9 +292,9 @@
       "summary": "第 58 代最后 11 秒的死因是反射槽位之间的活锁（nav_head run:true 与 combat_stance clear_pocket 互相 abort，相序永远重来），不是参数问题。新增一节把死法签名、活锁机制、三条硬规矩（贴身圈唯一动作分支 + action:null 让路必须显式 + 意图靠续租/帧…"
     },
     "knowledge/bandage_reality.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 56 代现场只读菜单探针的实测结论：毛巾（Base.BathTowel）菜单无「撕开衣服」；穿戴中的衣物必须先 onUnEquip（字段 rippableWorn→rippable、菜单重排）才有 OnNewCraft；以及「永不匹配 expectFn 只读扫 → 桥 409 回显真实 fn/label」这一条可…"
+      "summary": "知识库第七节残留了第 56 代写的「僵尸 12 米以内不动手」，与本次规格「超过 6 米才动手」矛盾，会让下一代在 8 米时白等；同时补上本代实测的三条硬数据（unEquip 后菜单 8 项变 4 项、[1] 是 onWearItems、1 件长袖 T 恤撕出 4 条 weight 0.1/bandagePower …"
     },
     "lib/reach.js": {
       "version": 1,

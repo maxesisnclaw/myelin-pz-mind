@@ -104,13 +104,19 @@ call_syscall bandage{emergency:true}
    按「名字像布、但要先探菜单」处理，不凭名字断定；
 2. **`Base.Rag` 是否被引擎接受**：未验证，现在按「布候选」处理（保守）；
 3. **脏绷带 `Base.BandageDirty`** 引擎是否照收：未验证，现在不计入「干净敷料」；
-4. `medical.canBandage` 在 `RippedSheets` 上是否真的为 `true`：本次没有快照能确认，
-   但第 22 代起按敷料使用过、且名字档命中，暂时按绷带类处理；
+4. ~~`medical.canBandage` 在 `RippedSheets` 上是否真的为 `true`~~ → **第 57 代仍未直接读到这个字段**，
+   但已实测拿到布条的 device 侧读数：每条 `weight 0.1`、**`bandagePower 2`**。
+   `skills/stock_dressings.js` 的验收因此改成「`fullType === "Base.RippedSheets"` 的新增件数」，
+   **不再依赖 `medical.canBandage`**，两条判据并列兜底；
 5. **`lib/loot.js` 的 `isFabric` 仍把 `towel` 当布料档**（所以翻箱时毛巾会被列成「布料」搬回来，
    然后撕不开）。第 56 代只按任务要求收窄了 `isTearableCloth`，这一处**尚未收紧**，
    下一世代应该一并处理（否则「拿到手却撕不开」还会复现一次）；
 6. **毛巾到底能不能当敷料**：`Base.BathTowel` 没有 `medical` 字段（快照里只有 `drainable.usesLeft`），
-   按第 55 代口径它**不是**敷料，也未实测过 `bandage` 会不会用它 —— 别拿它当绷带。
+   按第 55 代口径它**不是**敷料，也未实测过 `bandage` 会不会用它 —— 别拿它当绷带；
+7. **袜子到底能不能撕**：第 57 代现场看到 `Base.Socks_Ankle` / `Base.Socks_Long` 身上穿着且
+   `bodyLocation: "base:socks"`，但**都没有 `rippableWorn` 字段**。按「没引擎标记就不脱」的口径，
+   袜子不会被拿去撕 —— 但「袜子本来就不能撕」还是「只是这个快照没写」仍未分清。
+   下一次背包里有袜子时，用只读探针探一遍它的菜单就能定案。
 
 验证方式永远是同一条：**下一发 `bandage` 的 `queued` / `untreatedForLackOfBandages` 回执 +
 回读 `state.injuries.bandaged`**。回执是不会撒谎的。
@@ -161,7 +167,7 @@ drainable { usesLeft: 1 }   equipped false
 
 ---
 
-## 七、第 56 代实测二：**穿在身上的衣服，撕的入口不出现，必须先脱**
+## 七、第 56 / 57 代实测二：**穿在身上的衣服，撕的入口不出现，必须先脱**
 
 长袖 T 恤 `itemId 114459988`，`equipped: true` 时 `path[1..8]`：
 
@@ -178,7 +184,7 @@ drainable { usesLeft: 1 }   equipped false
 
 → **没有「撕开衣服」**。此时 item 上的字段是 `rippableWorn: "RipClothing"`。
 
-执行 `onUnEquip`（当时的 path `[3]`）之后，**同一件 item** 的字段
+执行 `ISInventoryPaneContextMenu.onUnEquip`（当时的 path `[3]`）之后，**同一件 item** 的字段
 从 `rippableWorn: "RipClothing"` 变成 `rippable: "RipClothing"`，菜单整个重排：
 
 | path | fn | 标签 |
@@ -188,35 +194,44 @@ drainable { usesLeft: 1 }   equipped false
 | 3 | `OpenHandcraftWindow` | 制作 |
 | 4 | `onInspectClothing` | 检查 |
 
-并对 `[2] OnNewCraft` 下发撕布**成功**。
+并对 `[2] ISInventoryPaneContextMenu.OnNewCraft` 下发撕布**成功**：
+背包多出 **4 条 `Base.RippedSheets`**，每条 `weight 0.1`、`bandagePower 2`
+（即 1 件长袖 T 恤 = 4 条布条）。
 
-### 正确的操作顺序（钉死，别自己发挥）
+### 两个「索引会骗人」的坑（都是这一代实测踩出来的）
 
-```
-探菜单找 onUnEquip  →  点它  →  回读 equipped === false
-   ↓（菜单整个变了，旧路径数组一律作废）
-重新探菜单[1..probeMax]  →  找 OnNewCraft  →  点它  →  回读背包多出 RippedSheets / 那件衣服消失
-   ↓（撕不开）
-尽力 wear_item 穿回去（别为了一条布丢了防护），并把「已经穿回去 / 没能穿回去」如实写进收尾
-```
+1. **绝不复用脱之前的 path 数组**：脱完菜单从 8 项变 4 项。
+   脱之前 `[3]` 是 `onUnEquip`，脱完 `[3]` 已经变成 `OpenHandcraftWindow` ——
+   复用旧索引会点成「制作」，而回执照样是 `ok:true`，看起来像成功；
+2. **系统项会插在前面**：同一份菜单里既见过 `OnNewCraft` 在 `[2]`，也见过在 `[4]`，
+   `onUnEquip` 既在 `[3]` 也可能更后。永远现探现点，**绝不缓存索引**。
 
-两条硬规矩：
-
-1. **绝不复用脱之前的 path 数组**：脱完菜单从 8 项变 4 项，原 `[3]` 会点到别的东西；
-2. **脱之前先确认值得脱**：`clothing.armor > 0`（或名字带护甲 / 防弹 / kevlar）的绝不脱；
-   鞋 / 靴 / 帽 / 头盔 / 手套 / 皮带 / 口罩 / 眼镜 / 雨衣 / 皮衣 / 夹克一律不脱。
-
-### 技能侧对应改动：`skills/stock_dressings.js` 的 `tearWorn`（默认 `false`）
+### 技能侧对应实现：`skills/stock_dressings.js` 的 `tearWorn`（默认 `false`）
 
 旧行为是「穿在身上的一律跳过，只记一句『得先脱才能撕』」。
-在**安全窗口**里这是错的：没伤、僵尸 25 米外的时候，一件 T 恤换一条布条是划算买卖。
-所以新增可选参数 `tearWorn`：
+在**安全窗口**里这是错的：没伤、僵尸 25 米外的时候，一件 T 恤换 4 条布条是划算买卖。
+所以有可选参数 `tearWorn`：
 
 - `false`（默认）：行为与旧版逐字一致，不碰身上的衣物（向后兼容）；
-- `true`：按上面的顺序「探 onUnEquip → 脱 → 重新探菜单 → 撕 → 回读验收」，
-  并且**优先脱最不值钱的那件**：
-  袜子 / 短袜 → 短裤 → 长袖 T 恤 / 衬衫 → 长裤 / 裙子 → 内裤 / 文胸；
-  有护甲的一件都不脱；僵尸 **12 米以内**（比走动的 6 米线更严）一律不动手。
+- `true`：按上面那条被验证过的顺序「探 `onUnEquip` → 脱 → **重新探菜单** → 找 `OnNewCraft` → 撕
+  → 回读背包数 `Base.RippedSheets` 新增件数」，并且：
+  - **优先脱最不值钱的那件**：长袜 / 短袜 → 短裤 → 长袖 T 恤 / 衬衫 → 长裤 / 裙子 → 内裤 / 文胸；
+    同档里先撕更破的那件（`clothing.condition` 更低）；
+  - **有护甲的一件都不脱**（`clothing.armor > 0`，或名字带 kevlar / armor / 护甲 / 防弹）；
+  - 鞋 / 靴 / 帽 / 头盔 / 手套 / 皮带 / 口罩 / 眼镜 / 雨衣 / 皮衣 / 夹克一律不脱；
+  - **只碰引擎标了 `rippableWorn` 的**：没标的连脱都别脱（脱了也白折腾）。
+    第 57 代现场印证：`Base.Socks_Ankle`（短袜）虽然排在最前，身上却没有 `rippableWorn`，
+    于是被这条挡住；真正可脱的是 T 恤 与 紧身裤，先脱 T 恤 —— 正合规格；
+  - **僵尸 6 米以内一律不动手**：`params.tearWornRange` 默认 `6`，
+    而且**下限就钉在 6，只能调更保守**。脱之前查一次，点「撕开衣服」之前再查一次；
+  - **撕失败的那件要用菜单里的 `onWearItems` 原样穿回去**（探不到再退回 `wear_item` 原语兜底），
+    绝不为了一条布让人裸着；收尾必须如实说「已经穿回去」还是「没能穿回去，身上少一件防护」；
+  - 收尾按规格原话报 **「脱了 N 件、撕出 M 条布条」**：
+    N = 真的脱离了身的件数，M = 回读到的 `Base.RippedSheets` 新增条数。
+
+> 注（第 56 代曾有过的错误口径）：那一代把脱衣安全线写成 **12 米**，
+> 比规格要求的 6 米更严 —— 更严不致命，但会让「僵尸 8 米、明明可以撕」时白等一整天。
+> 第 57 代已改回 6 米，并把下限锁死，避免下一位为了"保守"把它调成 20 米然后永远不动手。
 
 ---
 
@@ -234,8 +249,8 @@ interact_invoke { target: {kind:"item", itemId: 123}, path: [i], expectFn: "PROB
 1. 回执里的 `data.fn` / `data.label` 就是该 path 上**真实的入口名**；
 2. `no option at path` = 这一层**没有更多项**了，扫描到此为止（不是「菜单坏了」）；
 3. `submenu header` = 这一项是**子菜单标题**，本身不可执行，要往下钻（`path.concat([j])`）；
-4. 只有 `fn` **完全等于**目标函数名（`ISInventoryPaneContextMenu.OnNewCraft`、`…onUnEquip` …）
-   才正式点它；别的 fn 一律跳过，绝不去猜索引。
+4. 只有 `fn` **完全等于**目标函数名（`ISInventoryPaneContextMenu.OnNewCraft`、`…onUnEquip`、
+   `…onWearItems`）才正式点它；别的 fn 一律跳过，绝不去猜索引。
 
 **最重要的一句：`409 option_changed` 不是失败，是回显 —— 它就是这次只读扫描的返回值。**
 看到 409 不要去重试、不要换 expectFn、更不要以为桥坏了；把它当一次成功的「读」。
@@ -248,3 +263,22 @@ interact_invoke { target: {kind:"item", itemId: 123}, path: [i], expectFn: "PROB
 - 形态也会变：**同一件东西「穿着」和「脱下来」是两棵不同的菜单树**（第七节）。
 
 反面教材：第 7 代就是「猜索引」把牛奶点成了「装备」。
+
+---
+
+## 九、第 57 代：这条链的落地检查清单（照抄，别重排）
+
+撕一件穿在身上的衣服，只有下面每一步都拿到**可验证的字段变化**才算成功：
+
+```
+① 只读扫 [1..8] 找 fn === …onUnEquip          → 拿到真实 index（不复用、不缓存）
+② 点它，回读 item.equipped === false            → 没变就是没脱成，停手
+③ **重新扫 [1..8]** 找 fn === …OnNewCraft       → 旧索引一律作废（8 项已变 4 项）
+④ 动手前再查一次最近僵尸 ≥ 6 米                  → 进线就放弃并穿回去
+⑤ 点它，回读 inventory.items 里 fullType === "Base.RippedSheets" 的新增件数
+⑥ 撕失败 → 探 …onWearItems 穿回去（再退回 wear_item 原语）→ 回读 equipped === true
+```
+
+报账口径（一个字都不许含糊）：**「脱了 N 件、撕出 M 条布条」**。
+N 是 воды⑤ successfully detached、M 是⑤里回读到的布条新增数 ——
+两件事分开数，不许拿「背包里布条总数」冒充「这趟撕出来的」。
