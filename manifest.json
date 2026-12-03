@@ -82,9 +82,9 @@
       "summary": "全量伤口护理与自动脱/撕干净衣物备布条"
     },
     "skills/loot_building.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "换装分支原来只在 lootGrade 判为 tier===\"weapon\" 时才走，而 tier 是「值不值得捡」的排序而非战力判据，导致拾到更高 weaponScore 的近战武器也不装备。抽出 maybeEquipBetterWeapon：未报废且 weaponScore 明显更高（>1.05x）就 equip，…"
+      "summary": "第 69 代 loot_building 连翻 17 个容器只带回豌豆：容器 itemCount>0 但 items[] 未展开时被当成空箱，以及 transfer_item 因清单过期失败后仍继续按旧 id 硬拿，把整趟额度烧在同一张抽屉上。改为：boxHasLoot 认 itemCount、用 dead/miss…"
     },
     "skills/rest_night.js": {
       "version": 2,
