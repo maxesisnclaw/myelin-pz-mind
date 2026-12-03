@@ -42,6 +42,15 @@
 //      「切换冷却」，它不保证上一次已经跑完；方向一翻，位移直接抵消。
 //   c) 万一还是被围住了：连续两次 peel 都没让角色挪动 2 格，说明「撤」这条路已经死了。
 //      这时站着不动必死，举起武器硬打反而有活路 —— 宁可打，不要抖。
+//
+// ── 第 68 代新增：包扎闸门必须看「原始距离」，不是过滤后的站立数 ────────────────
+// 死因轨迹（本代 10:21~10:36）：角色在室外被 4 只僵尸吊着，-15s 一边翻窗进屋一边被抓伤，
+// -9.8s 房间快照显示「0 站立僵尸」（全在隔壁房间/门外，被 activeThreats 的室内过滤剔光了），
+// guard 立刻开始 6 秒缠绷带 —— 不能动、不能躲；4 只僵尸从隔壁贴到 0.5m，-8s 到 -2s 连咬 4 口，
+// health 97 -> 36。绷带是对的，时机是致命的。
+// 结论：判断「能不能停下来做长动画」必须用 lib.bandageThreat（lib.threats），它不做室内过滤，
+// 室内要求「同房间/够得着/同栋楼/贴到 2 格内」的危险最近距离 > 3.0，室外要求 > 4.0。
+// 流血是分钟级的账，被咬是秒级的死 —— 永远先跑，再包。
 const PEEL_DIST = 6;              // 撤退只走一步；与 tactics.js 的 6 保持一致
 const PEEL_EFFECTIVE_MOVE = 2.0;  // 上次 peel 之后挪了不到 2 格，就当它没跑起来
 const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
@@ -73,15 +82,16 @@ export function step(view, raw, mem) {
   const endurance = lib.endurancePct(safeRaw);
   const wounds = lib.woundSummary(safeRaw);
 
-  // 3. Bleeding: only when the shared gate is open (no bandage animation running, cooldown elapsed).
-  //    这一条故意用「同一空间内最近的站立僵尸」而不是 fightable：手上正缠绷带 = 放下武器，
-  //    判定要偏保守，够不着又不追的也宁可先别包。
+  // 3. Bleeding: only when the shared gate is open AND the room is genuinely clear at raw distance.
+  //    长动画，必须用 lib.bandageThreat（不做室内过滤）：第 66 代就是被「过滤后 0 只」骗了，
+  //    在 4 只僵尸隔壁的房间里开始缠绷带，然后被连咬 4 口咬死。
   const gate = lib.bandageGate(safeRaw);
+  const bleedWindow = lib.bandageThreat(safeRaw);
   const canBandageNow =
     gate.ready &&
     gate.wounds.bleeding > 0 &&
     lib.countCleanBandages(safeRaw) > 0 &&
-    threats.nearestStandingDist > 1.8;
+    bleedWindow.safe;
 
   if (canBandageNow) {
     lib.markBandageSent(safeRaw);
@@ -103,7 +113,12 @@ export function step(view, raw, mem) {
   //    墙后的影子再也压不动这两条线。
   const nearDist = threats.nearestFightableDist;
   const packNear = threats.fightableWithin(3.0);
-  if (nearDist > 2.2 && packNear < 2) {
+
+  // 5b. 正在流血又包不了（尸群就在跟前）时，把战线提前：4.5m 内有会走进来的僵尸就先撤，
+  //     别等它贴到 2.2m。带伤的人没有本钱换血，这一条专治「包不成、也不撤」。
+  const bleedingStuck = wounds.bleeding > 0 && !bleedWindow.safe;
+
+  if (nearDist > 2.2 && packNear < 2 && !(bleedingStuck && threats.nearestFightableDist <= 4.5)) {
     return { interrupt: false };
   }
 
@@ -116,13 +131,15 @@ export function step(view, raw, mem) {
   //    直接把方向盘让给正在跑的技能。
   //    边界写清楚：混进任何一只 targetsPlayer:true（会自己走进 reach，届时正常开打）或者够得着的，
   //    phantom 就是 false，下面的战斗/撤退逻辑一字不改。只有「够不着且不追」才让出。
+  //    唯一的例外是 bleedingStuck：正在流血又包不上，此时「让位」等于站在原地流死。
   const phantom = lib.pocketUnreachable(threats, lib.meleeReachOf(safeRaw), 3.0);
-  if (phantom.phantom) {
+  if (phantom.phantom && !bleedingStuck) {
     return { interrupt: false };
   }
 
   // 只打「单只 + 状态良好 + 武器够用」。三项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
   // packNear 是 fightable 的计数：1 只 = 这一轮真能打到/会自己上来的单只，2 只以上立刻撤。
+  // 带伤流血（bleedingStuck）时绝不开打：换血换死是这一代的实际死法之一。
   const weapon = lib.equippedMeleeWeapon(safeRaw);
   const canFight =
     lib.isViableWeapon(weapon) &&
@@ -167,7 +184,8 @@ export function step(view, raw, mem) {
 
   // 9. 被围死了：连撤两次都没挪动 2 格，说明退路被封、再撤也是原地被啃。
   //    这时站着不动是确定死，举起武器硬打还有活路——宁可打，不要抖。
-  if (peelMemo.ineffective >= PEEL_MAX_INEFFECTIVE) {
+  //    但手上没武器（空手 meleeReach 1.1、无伤害）时硬打只是送死，仍然继续找方向撤。
+  if (peelMemo.ineffective >= PEEL_MAX_INEFFECTIVE && lib.isViableWeapon(weapon)) {
     const corneredGate = lib.stanceGate(safeRaw, "clear_pocket");
     if (!corneredGate.same && corneredGate.ready) {
       lib.markStanceSent(safeRaw, "clear_pocket");
