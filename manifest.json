@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "本世形成完整对照实验：同样一次 first_aid 在 1.5~2.5m 内六次全失败，拉到 5.9m 后立刻成功；把这条量化门槛和\"撕布修敷料也受同一限制\"写清，供下一世直接照做。"
+      "summary": "本世最后阶段的实测：血量 6% 时为了捡一个扳手停下，立刻被 12 只围住，血掉到 3%。把\"残血期只许逃跑、不许贪就近容器\"这条纪律写死，防止下一世重犯。"
     }
   }
 }
