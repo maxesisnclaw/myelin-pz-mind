@@ -152,9 +152,9 @@
       "summary": "旧的 openDoor 是「open 不行就 unlock 再 open」，完全不问身上有没有对得上的钥匙 —— 正是 building 16 四条 cancelled 的 ISLockDoor 的来源；pickDoor 也自己挑门、自己造一扇 locked:false 的假门。现在挑入口整体交给 lib/doors…"
     },
     "lib/dressing.js": {
-      "version": 14,
+      "version": 15,
       "revertCount": 0,
-      "summary": "dressing.barefootOf 仍是「shoesCondition === null 即赤脚」，且 socksOnly().barefoot 用 shoesOn(raw) !== true（读不到即报赤脚），与本世代实测（shoesCondition=24、state.barefoot 键不存在）以及 lib…"
+      "summary": "第 55 代实测：包里两块 Base.DishCloth 被算成「有敷料 2 件」，而 bandage{emergency:true} 回 queued:[] + untreatedForLackOfBandages，一帧没包上，7 处流血流到死。carriedDressingCount 改成只统计引擎承认的绷带类（…"
     },
     "lib/travel.js": {
       "version": 2,
