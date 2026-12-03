@@ -34,6 +34,22 @@
 // 还有一道防止反复投送的闸：~20 秒内已经 peel 过 2 次，就静音 ~30 秒（期间只有 1.8m 内
 // 真贴脸才 peel），并且周圈 6m 内没有追击者时立刻解除静音。这一条专门治「几十次 peel
 // 把同一段路重走一遍」的循环：最多两次就让导航赢，guard 仍守着 2.2m 的硬底线。
+//
+// ── 第 68 代补丁：first_aid 必须走共享闸门 + 原始距离判据（知识库铁律第 6 条）──────────
+// 这一段以前是三行：只要「过滤后的站立数 > 7.5m 且身上有未处理伤口」就直接
+// return { action: { name: "bandage" } }。两处致命缺陷，都和第 68 代死因同源：
+//   1) 没走 lib.bandageGate。guard 走闸门、tactics 不走，等于完全没有冷却——两个反射各自
+//      每帧下发一次，ISApplyBandage 被反复重启，progress 卡在 0.1，血从 100 掉到 69
+//      （见 lib/bandage.js 文件头）。闸门必须只有一个，两个反射共用同一份。
+//   2) 判据 threats.nearestStandingDist 是 activeThreats 室内过滤之后的「同空间」距离：
+//      隔墙、隔壁房间的僵尸被剔光之后它是 Infinity，「很安全」，于是在尸群门口开始
+//      6 秒不能动、不能躲的缠绷带动画。实测死法：房间快照 0 站立僵尸（全在隔壁），
+//      guard 开始包扎，4 只僵尸贴到 0.5m 连咬 4 口，health 97 → 36。
+// 现在这一支同时要求：
+//   lib.bandageGate(safeRaw).ready    —— 共享冷却 + 已在播的动画不重开；
+//   lib.bandageThreat(safeRaw).safe   —— 不做室内过滤的原始距离（室内 > 3.0 / 室外 > 4.0）。
+// 两个都满足才下发，且下发前 markBandageSent 记账；任一不满足就跳过这一支继续往下走
+// （下面是 peel / clear_pocket，也就是「先跑再包」：流血是分钟级的账，被咬是秒级的死）。
 const TICK_MS = 250;
 const MAX_DELTA_TICKS = 60;
 
@@ -138,9 +154,17 @@ export function step(view, raw, mem) {
   const threats = lib.activeThreats(safeRaw);
   const wounds = lib.woundSummary(safeRaw);
 
-  // When calm and idle, dress untreated wounds, pull glass, or swap dirty bandages automatically.
-  if (threats.nearestStandingDist > 7.5 && lib.countCleanBandages(safeRaw) > 0) {
-    if (wounds.unbandaged > 0 || wounds.dirty > 0 || wounds.glass > 0) {
+  // When calm, dress untreated wounds, pull glass, or swap dirty bandages automatically.
+  // 长动画（~6s，不能动也不能躲）的两个前置条件缺一不可，见文件头第 68 代补丁：
+  //   共享闸门 ready（与 guard 同一份冷却，绝不在动画播放中重开）
+  //   + 原始距离真的清空（lib.bandageThreat 不做室内过滤）
+  // 任一不满足就直接落到下面去处理身边的僵尸，不 return。
+  const firstAidWanted = wounds.unbandaged > 0 || wounds.dirty > 0 || wounds.glass > 0;
+  if (firstAidWanted && lib.countCleanBandages(safeRaw) > 0) {
+    const bandageGate = lib.bandageGate(safeRaw);
+    const bandageWindow = lib.bandageThreat(safeRaw);
+    if (bandageGate.ready && bandageWindow.safe) {
+      lib.markBandageSent(safeRaw);
       return {
         reason: "tactics_first_aid",
         action: { name: "bandage", params: { emergency: false } },
