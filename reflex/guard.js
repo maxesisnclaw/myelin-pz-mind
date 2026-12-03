@@ -1,75 +1,8 @@
 // Guard is the last line of defence, not a skill: it must never fight the front seat for the wheel.
-// A real bandage takes roughly 6 seconds of held animation. Re-issuing it every 0.75s only
-// restarts ISApplyBandage forever, so the wound never closes and the character bleeds out.
-const TICK_MS = 250;
-const BANDAGE_COOLDOWN_TICKS = 24;
-const BANDAGE_COOLDOWN_TICKS_LONG = 48;
-const FAILED_ATTEMPTS_BEFORE_BACKOFF = 3;
-
-const bleedGate = { lastAt: 0, ticks: 999, attempts: 0 };
-
-function stampOf(raw) {
-  const tick = raw && raw.tick;
-  if (typeof tick === "number" && Number.isFinite(tick) && tick > 0) return tick;
-  const frame = raw && raw.control && raw.control.frame;
-  if (typeof frame === "number" && Number.isFinite(frame)) return frame * TICK_MS;
-  return 0;
-}
-
-function actionBlob(entry) {
-  if (typeof entry === "string") return entry;
-  if (!entry || typeof entry !== "object") return "";
-  const bits = [];
-  for (const key of ["action", "name", "type", "className", "id", "idleAction", "anim"]) {
-    const value = entry[key];
-    if (typeof value === "string" && value !== "") bits.push(value);
-  }
-  return bits.join(" ");
-}
-
-// Is the game already wrapping a bandage right now? If so, hands off completely.
-function bandageActionRunning(raw) {
-  const state = (raw && raw.state) || {};
-  const control = (raw && raw.control) || {};
-  const lists = [state.currentActions, control.pendingActions];
-  for (const list of lists) {
-    if (!Array.isArray(list)) continue;
-    for (let i = 0; i < list.length && i < 24; i += 1) {
-      if (/bandage/i.test(actionBlob(list[i]))) return true;
-    }
-  }
-  return false;
-}
-
-function anyWoundCovered(raw) {
-  const injuries = raw && raw.state && raw.state.injuries;
-  if (!Array.isArray(injuries)) return false;
-  for (const item of injuries) {
-    if (item && typeof item === "object" && item.bandaged === true) return true;
-  }
-  return false;
-}
-
-// Only fires for a wound that is still open: bandaged===false on that very part.
-function hasUncoveredBleeding(raw, wounds) {
-  const injuries = raw && raw.state && raw.state.injuries;
-  if (!Array.isArray(injuries) || injuries.length === 0) return wounds.bleeding > 0;
-  for (const item of injuries) {
-    if (!item || typeof item !== "object") continue;
-    const bleeding = item.bleeding === true || lib.numOf(item.bleedingTime, 0) > 0;
-    if (bleeding && item.bandaged !== true) return true;
-  }
-  return false;
-}
-
-function ticksSinceSend(nowStamp) {
-  if (bleedGate.lastAt > 0 && nowStamp > 0) {
-    const delta = Math.round((nowStamp - bleedGate.lastAt) / TICK_MS);
-    return Math.max(0, delta);
-  }
-  return bleedGate.ticks;
-}
-
+// A real bandage takes roughly 6 seconds of held animation. Two reflexes both re-issuing it restarted
+// ISApplyBandage forever (progress stuck at 0.1) and the character bled 100 -> 69. All bandage
+// bookkeeping now lives in lib.bandageGate so guard and tactics share one cooldown and neither can
+// touch a bandage that is already in flight.
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -90,34 +23,16 @@ export function step(view, raw, mem) {
   const endurance = lib.numOf(state.endurance, 1);
   const wounds = lib.woundSummary(safeRaw);
 
-  // 3. Bleeding: one bandage per ~6s at most, and never while one is already running.
-  const nowStamp = stampOf(safeRaw);
-  if (bleedGate.ticks < 999) bleedGate.ticks += 1;
-  if (anyWoundCovered(safeRaw)) bleedGate.attempts = 0;
-
-  const bandageBusy = bandageActionRunning(safeRaw);
-  if (bandageBusy) {
-    // Start the cooldown from the moment the action is actually seen in flight.
-    bleedGate.lastAt = nowStamp > 0 ? nowStamp : bleedGate.lastAt;
-    bleedGate.ticks = 0;
-    bleedGate.attempts = 0;
-  }
-
-  const sinceSend = ticksSinceSend(nowStamp);
-  const cooldown = bleedGate.attempts >= FAILED_ATTEMPTS_BEFORE_BACKOFF
-    ? BANDAGE_COOLDOWN_TICKS_LONG
-    : BANDAGE_COOLDOWN_TICKS;
+  // 3. Bleeding: only when the shared gate is open (no bandage animation running, cooldown elapsed).
+  const gate = lib.bandageGate(safeRaw);
   const canBandageNow =
-    !bandageBusy &&
-    hasUncoveredBleeding(safeRaw, wounds) &&
+    gate.ready &&
+    gate.wounds.bleeding > 0 &&
     lib.countCleanBandages(safeRaw) > 0 &&
-    threats.nearestStandingDist > 1.8 &&
-    sinceSend >= cooldown;
+    threats.nearestStandingDist > 1.8;
 
   if (canBandageNow) {
-    bleedGate.lastAt = nowStamp > 0 ? nowStamp : bleedGate.lastAt;
-    bleedGate.ticks = 0;
-    bleedGate.attempts = Math.min(8, bleedGate.attempts + 1);
+    lib.markBandageSent(safeRaw);
     return {
       interrupt: true,
       reason: "guard_bleed",

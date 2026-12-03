@@ -37,9 +37,9 @@
       "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
     "reflex/guard.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "旧的 3-tick 节拍会不停重启 ISApplyBandage，长动作永远做不完、角色持续流血掉血（97→94→88→85）。新逻辑：检测 currentActions/pendingActions 里已有 bandage 动作就完全不管；用 raw.tick 做 24 tick(约6秒) 冷却，动作在跑时冷却继续…"
+      "summary": "守卫自己那套 24 tick 冷却对 tactics 不可见，两个反射每帧互相重启包扎动画。改为读 lib.bandageGate 的共享闸门：有 Bandage 动作在跑就绝不插手，下发前必须 gate.ready（34 tick ≈ 8.5s 冷却，反复无效后 68 tick）。"
     },
     "reflex/idle.js": {
       "version": 1,
