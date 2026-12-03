@@ -359,9 +359,23 @@ function readSectors(root) {
  * 旧字段语义一字不动：doors 仍是 open+closed，doorsClosed **仍然包含锁着的门**
  * （它数的是「关着的门」，不是「能开的门」），lockedDoors 是它的子集、纯新增。
  *
- * 只读已经有字段、只遍历一次，仍是 5ms 预算里的几微秒活。
+ * ── 第 37 代：两处失真，都是**高估可通行性** ────────────────────────
+ *   ① 「只取最近那一扇的方位」：第 36 代为了定位，只存了最近那一扇锁门
+ *      （lockedNear），摘要于是把**所有**锁门都归到那一扇的方位上。
+ *      现场铁证：门在东北 4.12m、西南 4.47m、正南 5.00m 三面全锁，
+ *      摘要却写「东北面的门全锁着(3 扇，没钥匙)」—— 观众以为其余两面是通的。
+ *      → 同一次循环里把**每一扇**锁门的方位都收进 lockedDoorDirs（去重、顺时针排）。
+ *   ② 「窗不分可翻 / 锁死」：windows 只数扇数，摘要「窗 5 扇」让观众以为五扇都能翻；
+ *      现场只有 3 扇 climbable:true 能翻，另 2 扇 locked:true、climbable:false 翻不过。
+ *      → 同一次循环里再累加 climbableWindows 与 lockedWindows，摘要分得清。
+ * 两处都是同一种病：**把「有开口」读成「过得去」**，于是观众和反射都以为有路可走。
+ * 新增的三个计数只做加法，旧字段（doorsOpen / doorsClosed / doors / windows /
+ * barricaded / lockedDoors / lockedNear / nearestDoor）含义一个字符都没改。
+ *
+ * 依然只读已有字段、只遍历一次；方位只对锁着的门算（现场最多 3~8 次
+ * lib.bearingBetween，纯三角函数），不遍历僵尸、不遍历容器，仍是 5ms 预算里的几微秒活。
  */
-function readOpenings(openings, boxes) {
+function readOpenings(openings, boxes, state) {
   let doorsOpen = 0;
   let doorsClosed = 0;
   let windows = 0;
@@ -369,6 +383,19 @@ function readOpenings(openings, boxes) {
   let lockedDoors = 0;
   let nearestDoor = Infinity;
   let lockedNear = null;
+  // 第 37 代新增（纯加法，别处一个都不读则完全无副作用）。
+  let climbableWindows = 0;
+  let lockedWindows = 0;
+
+  // 脚下这一格 + lib.bearingBetween 只解析一次，循环里不再反复探测。
+  const here = state || {};
+  const hereX = Number(here.x);
+  const hereY = Number(here.y);
+  const bearing = typeof lib.bearingBetween === "function" ? lib.bearingBetween : null;
+  const canBear = bearing !== null && Number.isFinite(hereX) && Number.isFinite(hereY);
+  // 只要有一扇锁门的坐标读不出来，就整段不写方位词（不编造），只报扇数。
+  let dirsComplete = canBear;
+  const seenDirs = {};
 
   for (const entry of openings) {
     if (!entry) continue;
@@ -376,6 +403,9 @@ function readOpenings(openings, boxes) {
     const distance = Number(entry.distance);
     if (entry.type === "window") {
       windows += 1;
+      // 第 37 代：可翻窗（能翻过去）与锁死窗（翻不过）分开数，两条判据彼此独立。
+      if (entry.climbable === true && entry.barricaded !== true) climbableWindows += 1;
+      if (entry.locked === true && entry.climbable !== true) lockedWindows += 1;
       continue;
     }
     if (entry.open === true) doorsOpen += 1;
@@ -393,6 +423,26 @@ function readOpenings(openings, boxes) {
           objectKey: entry.objectKey === undefined ? null : entry.objectKey
         };
       }
+      // 第 37 代：**每一扇**锁门的方位都收一笔（第 36 代只收了最近那一扇，于是三扇三面
+      // 全被压缩成「东北面」）。坐标不是有限数字就放弃方位，绝不编造。
+      const doorX = Number(entry.x);
+      const doorY = Number(entry.y);
+      if (canBear && Number.isFinite(doorX) && Number.isFinite(doorY)) {
+        const dir = bearing({ x: hereX, y: hereY }, { x: doorX, y: doorY });
+        if (DIR_CN[dir]) seenDirs[dir] = true;
+      } else {
+        dirsComplete = false;
+      }
+    }
+  }
+
+  // 去重 + 按北→顺时针稳定排序（SECTOR_ORDER 就是这个顺序），最多 8 项。
+  const lockedDoorDirs = [];
+  if (dirsComplete) {
+    for (const dir of SECTOR_ORDER) {
+      if (seenDirs[dir] !== true) continue;
+      const word = DIR_CN[dir];
+      if (typeof word === "string" && word !== "") lockedDoorDirs.push(word);
     }
   }
 
@@ -413,6 +463,10 @@ function readOpenings(openings, boxes) {
     barricaded: barricaded,
     lockedDoors: lockedDoors,
     lockedNear: lockedNear,
+    // 第 37 代：三块纯新增字段。
+    climbableWindows: climbableWindows,
+    lockedWindows: lockedWindows,
+    lockedDoorDirs: lockedDoorDirs,
     nearestDoor: Number.isFinite(nearestDoor) ? lib.roundNumber(nearestDoor, 1) : null,
     containers: {
       count: boxes.length,
@@ -746,10 +800,23 @@ function gearText(gear) {
   return parts.join(" ");
 }
 
+/** 数出来的非负整数；拿不准就是 0，绝不把 undefined 拼进句子。 */
+function countOf(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.round(number);
+}
+
 /**
  * 门口那一句：「门 0 个 容器 0 个」，有门时带上最近那扇的距离。
  * 这一句就是「附近到底有没有入口」的答案，不必再下钻快照去数。
  * 第 36 代：锁着几扇另外在摘要尾巴说（见 lockedDoorsText），这里一个字符都不改。
+ *
+ * 第 37 代：窗户那一段从「窗 5 扇」改成「窗 5 扇(可翻 3)」。
+ * 病根是**窗不分可翻 / 锁死** —— 现场 5 扇窗里只有 3 扇 climbable:true 能翻过去，
+ * 另 2 扇 locked:true、climbable:false，可摘要只写扇数，观众读成「五个出口」，
+ * 于是把一间其实只剩 3 个出口、门口全锁的屋子读成很宽敞。
+ * 只有真能翻的扇数等于总扇数时才写回旧样子「窗 N 扇」，不多话；0 扇时照旧不出现。
  */
 function openingsText(openings) {
   if (!openings) return "";
@@ -758,47 +825,60 @@ function openingsText(openings) {
     : "门 0 个";
   const boxPart = `容器 ${openings.containers.count} 个`;
   const pieces = [doorPart, boxPart];
-  if (openings.windows > 0) pieces.push(`窗 ${openings.windows} 扇`);
+  if (openings.windows > 0) {
+    const climbable = countOf(openings.climbableWindows);
+    pieces.push(climbable === openings.windows
+      ? `窗 ${openings.windows} 扇`
+      : `窗 ${openings.windows} 扇(可翻 ${climbable})`);
+  }
   return pieces.join(" ");
 }
 
 /**
- * 第 36 代：摘要尾巴那句实话 —— 「南面那扇门其实是锁着的」。
+ * 摘要尾巴那句实话 —— 「西南/西面的门全锁着(4 扇，没钥匙)，可翻窗 3 扇」。
  *
+ * ── 第 36 代：先会说「锁着」────────────────────────────────────
  * 现场：doors 快照 3 扇门全部 locked:true，摘要只写「门 3 个(最近 4m)」，
  * 而 sectors 的 S 方向还写着 door_openable，看上去南面就能出去。
- * 观众需要一眼看出「门是有的，但一扇都过不去，而且就在南面」。
+ * 观众需要一眼看出「门是有的，但一扇都过不去」。
+ * 只在**真的有门锁着、且一扇开着的门都没有**时说话（doorsOpen > 0 时闭嘴，不刷屏）。
  *
- * 只在**真的有门锁着、且一扇开着的门都没有**时说话（doorsOpen > 0 时闭嘴，不刷屏）；
- * 方位用最近那扇锁着的门和脚下这一格算，算不出方位就只报扇数。
- * 这是纯字符串拼接，不遍历任何数组 —— 门都在 readOpenings 那一次循环里数完了。
+ * ── 第 37 代：两处失真都在**高估可通行性** ──────────────────────────
+ *   ① 「只取最近那一扇的方位」：第 36 代只拿最近那扇锁门算方位，
+ *      于是三扇锁在不同方位的门被压缩成一个方位。现场铁证（脚下 2152.5/6089.5）：
+ *        door 2156,6088 → 东北 4.12m ｜ door 2150,6093 → 西南 4.47m ｜ door 2152,6094 → 正南 5.00m
+ *      摘要却写「东北面的门全锁着(3 扇，没钥匙)」—— 观众以为另外两面通着。
+ *      → 现在把 readOpenings 收到的**全部**锁门方位去重、按东南西北顺时针排序，
+ *        用「/」并列：东北/西南/南面。只有一个方位时保持原来的「 南面的门全锁着(…)」写法。
+ *   ② 「窗不分可翻 / 锁死」：门全锁着时观众会以为整间屋子封死，
+ *      可现场还有 3 扇窗 climbable:true 能翻过去。
+ *      → 有可翻窗就在同一句尾巴补「，可翻窗 3 扇」；
+ *        一扇可翻窗都没有、门又全锁着，才写「门窗都过不去」——那是把这间屋子判死的实话。
+ * 方位算不出来（坐标不是有限数字）时不编造：lockedDoorDirs 为空，这里只报扇数。
+ * 纯字符串拼接，不遍历任何数组 —— 门和窗都在 readOpenings 那一次循环里数完了。
  */
-function lockedDoorsText(openings, state) {
+function lockedDoorsText(openings) {
   if (!openings) return "";
-  const locked = Number(openings.lockedDoors);
+  const locked = countOf(openings.lockedDoors);
   if (!(locked > 0)) return "";
   if (openings.doorsOpen > 0) return "";
 
-  let where = "";
-  const near = openings.lockedNear;
-  if (near) {
-    const x = Number(near.x);
-    const y = Number(near.y);
-    const hereX = Number(state.x);
-    const hereY = Number(state.y);
-    const bearing = typeof lib.bearingBetween === "function" ? lib.bearingBetween : null;
-    if (bearing && Number.isFinite(x) && Number.isFinite(y)
-      && Number.isFinite(hereX) && Number.isFinite(hereY)) {
-      const word = DIR_CN[bearing({ x: hereX, y: hereY }, { x: x, y: y })];
-      if (word) where = `${word}面`;
-    }
+  const dirs = Array.isArray(openings.lockedDoorDirs) ? openings.lockedDoorDirs : [];
+  const where = dirs.length > 0 ? `${dirs.join("/")}面` : "";
+  const climbable = countOf(openings.climbableWindows);
+  const winTail = climbable > 0 ? `，可翻窗 ${climbable} 扇` : "";
+  const allLocked = openings.doors > 0 && locked === openings.doors;
+
+  if (allLocked) {
+    // 门全锁着：直说一扇都过不去；连能翻的窗都没有，才把门和窗一起判死。
+    const tail = climbable > 0 ? winTail : "，门窗都过不去";
+    if (where === "") return ` 门全锁着(${locked} 扇，没钥匙)${tail}`;
+    return ` ${where}的门全锁着(${locked} 扇，没钥匙)${tail}`;
   }
 
-  // 全锁着：直说「一扇都过不去」；只锁了一部分：说「那扇其实是锁着的」。
-  if (openings.doors > 0 && locked === openings.doors) {
-    return ` ${where}的门全锁着(${locked} 扇，没钥匙)`;
-  }
-  return ` ${where}那扇门其实是锁着的`;
+  // 只锁了一部分：说「那扇其实是锁着的」；多个方位时只说「那扇门」，别硬凑方位词。
+  const single = dirs.length === 1 ? `${dirs[0]}面` : "";
+  return ` ${single}那扇门其实是锁着的${winTail}`;
 }
 
 /**
@@ -854,8 +934,9 @@ export function project(raw) {
   const items = lib.asList((root.inventory || {}).items);
   const barefoot = barefootOf(state);
   const feetWound = feetWoundOf(injuries);
-  // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数、锁着几扇都在这里出。
-  const openings = readOpenings(openingsList, boxes);
+  // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数、锁着几扇、
+  // 可翻 / 锁死的窗、每一扇锁门的方位都在这里出（第 37 代：方位要脚下这一格，所以把 state 传进去）。
+  const openings = readOpenings(openingsList, boxes, state);
 
   const vitals = {
     // 第 36 代：只认真正的数字。旧写法 lib.roundNumber(state.bodyHealth) 在字段缺失时
@@ -915,6 +996,10 @@ export function project(raw) {
     pinned: pinnedBy(zombieList),
     // 旧的字段保持原语义（downstream 还在读），第 36 代新增 lockedDoors 只做加法：
     // 它是 doorsClosed 的子集，含义是「这些门锁着，没有对得上的钥匙就过不去」。
+    // 第 37 代再加三块，同样只做加法：可翻窗数、锁死窗数、锁门所在的方位词集合。
+    // 旧 7 个字段（doorsOpen / doorsClosed / doors / windows / barricaded / lockedDoors /
+    // nearestDoor）的含义与数值语义一个字都没改 —— doors 仍是 open+closed，
+    // doorsClosed 仍包含锁着的门，windows 仍是全部窗（不分可翻与否）。
     openings: {
       doorsOpen: openings.doorsOpen,
       doorsClosed: openings.doorsClosed,
@@ -922,7 +1007,10 @@ export function project(raw) {
       windows: openings.windows,
       barricaded: openings.barricaded,
       lockedDoors: openings.lockedDoors,
-      nearestDoor: openings.nearestDoor
+      nearestDoor: openings.nearestDoor,
+      climbableWindows: openings.climbableWindows,
+      lockedWindows: openings.lockedWindows,
+      lockedDoorDirs: openings.lockedDoorDirs
     },
     containers: openings.containers,
     helicopter: { active: helicopter.active === true },
@@ -950,7 +1038,7 @@ export function project(raw) {
   const needsText = tags === "" ? "" : ` ${tags}`;
   const feet = feetText(barefoot, feetWound);
   const openingsPart = openingsText(openings);
-  const lockedPart = lockedDoorsText(openings, state);
+  const lockedPart = lockedDoorsText(openings);
   const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");

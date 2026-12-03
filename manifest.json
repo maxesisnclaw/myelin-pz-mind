@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 16,
+      "version": 17,
       "revertCount": 0,
-      "summary": "perception 的 vitals.health 用 lib.roundNumber(state.bodyHealth) 生成，而 roundNumber 对任何非数字兜底返回 0：原始数据缺 bodyHealth 时，感知层就把「不知道」美化成一个漂亮的「生命 0%」，signals.vitals.health…"
+      "summary": "第 37 代修摘要两处失真（都朝「高估可通行性」错）：① lockedDoorsText 只取最近那一扇锁门算方位，把三扇不同方位的锁门全归给了最近一扇（现场门在东北/西南/南三面，摘要却写「东北面的门全锁着」）；② 窗户不分可翻/锁死，摘要「窗 5 扇」让只有 3 扇能翻变成 5 扇都能翻。改法：readOpeni…"
     },
     "reflex/guard.js": {
       "version": 34,
