@@ -247,9 +247,9 @@
       "summary": "钥匙圈（category=Container、capacity=1、canBeEquipped=null、挂在 base:belt）被旧判据 isCarrier 当成背包候选，整趟 wear_item 全撞 not_equippable，负重上限依旧 12。改为 reviewCarrier 四条硬线：有可读 capa…"
     },
     "skills/stock_dressings.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "本代实测以 {tearWorn:true, tearWornRange:6} 运行时报 execution exceeded 5 ms（位置 #next）：协程在两个 yield 之间的同步片里做了随快照规模增长的活。(1) settle() 曾优先委托 lib.waitUntil-式等待，现改为完全本地生成器，每拍…"
+      "summary": "第一修只覆盖了扫容器、挑候选与等待落地；回读时发现收尾那段「数身上几件可撕 / 几件护甲」仍是单帧跑完的循环，也随背包件数增长。抽成带心跳的生成器 tallyWorn（每 HEARTBEAT_ITEMS 件让一帧），并在文件顶部的 5ms 规矩里补一条说明，使文件内不存在「长度随快照规模增长、中间一次都不 yield…"
     },
     "skills/stop_bleeding.js": {
       "version": 1,

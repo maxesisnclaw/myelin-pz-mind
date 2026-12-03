@@ -152,9 +152,12 @@ export const SKILL_META = {
  *
  * 本文件的具体用法：
  *   · 扫容器：每 HEARTBEAT_BOXES 个容器让出一帧；
- *   · 扫物品 / 背包候选：每 HEARTBEAT_ITEMS 件让出一帧；
+ *   · 扫物品 / 背包候选 / 收尾的小账：每 HEARTBEAT_ITEMS 件让出一帧；
  *   · 排序（量级同样会随容器涨）单独占一片：先心跳，再排序；
  *   · 等待异步落地（settle）一拍一次 yield，并且每一拍只取一次快照。
+ * 纯单遍计数（dressingCount / stripCount / looseFabricCount）本身是线性一趟、
+ * 谓词很轻，且只在**已经 yield 过**的那一拍里各调一次，不会堆进长循环；
+ * 谁要在这类计数里加正则或 lib 调用，先给它配心跳再动。
  * 谁往这里加遍历，谁负责加心跳 —— 「一段不 yield 的长循环」已经把我们弄崩第三次了。
  */
 const HEARTBEAT_BOXES = 4;
@@ -1097,6 +1100,29 @@ function* clothPool(ctx, raw, radius) {
   return { rows: rows.slice(0, POOL_CAP), skipped: skipped };
 }
 
+/**
+ * 收尾前的小账：身上还穿着几件「可撕、没护甲、不是鞋帽手套」的，几件被挡下。
+ * 第 58 代：圈数随背包件数增长 → 每 HEARTBEAT_ITEMS 件让出一帧。
+ */
+function* tallyWorn(ctx, raw) {
+  let wornRippable = 0;
+  let wornArmored = 0;
+  let seen = 0;
+  for (const item of carriedList(raw)) {
+    seen += 1;
+    if (seen % HEARTBEAT_ITEMS === 0) yield ctx.emit("", "act");
+    if (!item) continue;
+    if (item.equipped !== true) continue;
+    if (rippableToken(item) === "") continue;
+    if (isArmoredCloth(item) || neverTakeOff(item)) {
+      wornArmored += 1;
+      continue;
+    }
+    wornRippable += 1;
+  }
+  return { wornRippable: wornRippable, wornArmored: wornArmored };
+}
+
 /** 搬运回读：这件东西是不是真的躺在背包里了（异步落地，必须回读）。 */
 function landedInPack(raw, plan) {
   const loot = lib.loot;
@@ -1406,23 +1432,14 @@ export function* run(params, ctx) {
     }
   }
 
-  // 五、收尾：口径一个字都不许含糊。
+  // 五、收尾：口径一个字都不许含糊。身上那点小账也带心跳，别在最后一帧数完。
   const endRaw = snapshotOf(ctx);
   const total = dressingCount(endRaw);
   const strips = stripCount(endRaw);
   const loose = looseFabricCount(endRaw);
-  let wornRippable = 0;
-  let wornArmored = 0;
-  for (const item of carriedList(endRaw)) {
-    if (!item) continue;
-    if (item.equipped !== true) continue;
-    if (rippableToken(item) === "") continue;
-    if (isArmoredCloth(item) || neverTakeOff(item)) {
-      wornArmored += 1;
-      continue;
-    }
-    wornRippable += 1;
-  }
+  const wornTally = yield* tallyWorn(ctx, endRaw);
+  const wornRippable = wornTally.wornRippable;
+  const wornArmored = wornTally.wornArmored;
 
   const bits = [];
   bits.push(
