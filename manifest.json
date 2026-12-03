@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第 73 代复核并新增了若干精确阈值：travel 每腿 3.0m 即返回、containers 仅 4 格导致假否定、peel 最空扇区指向城外、贴脸小距离导航被护栏抢占、被 7 只合围 12 秒 9 咬伤、查状态的时间成本；并给出「摘要有武器但 containers 报 0」时的正确取物流程。"
+      "summary": "第 74 代实测出四项新机制事实：peel 与自家 syscall 互相 abort 造成 12.4 秒零位移、peel 撞墙只挪 1~2 格、无钥匙 unlock 返回假成功、上锁窗三条路径全堵死（需右键菜单砸窗），以及 containers.includeFloor:false 的权威边界。"
     },
     "knowledge/survival_playbook.md": {
       "version": 13,
