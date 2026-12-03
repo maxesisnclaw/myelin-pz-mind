@@ -6,13 +6,16 @@ export const SKILL_META = {
     "lib.requestStance (the skill-side gate): a false answer is NOT a failure, it just means someone already " +
     "holds the stance or the switch window has not elapsed, so the walk carries on. Indoors (including upper " +
     "floors) it first runs a leave-building flow that only accepts lib.exteriorExits (exterior:true openings): " +
-    "walk to the opening, open/climb it, step to the tile outside, verify isOutside. When the 5-tile door " +
-    "snapshot holds no exterior opening it treats lib.interiorWaypoints (interior doors on the same floor) " +
-    "purely as walking beacons, shifts position and re-reads the snapshot, descending a floor when no beacon " +
-    "is left; if that still finds nothing it fails with an explicit reason instead of opening an interior door " +
-    "and pretending it is an exit. Two nav_head legs with <2 tiles of real displacement while still indoors " +
-    "also force that flow instead of spinning. stopNearBuilding:true stops once another building's door/window " +
-    "is reachable, after skipLegs.",
+    "every opening is screened by lib.exitSafetyPlan (zombies with sameBuilding!==true only) BEFORE the door is " +
+    "opened or the window climbed — a crowded opening is skipped, and when every opening is crowded the skill " +
+    "refuses to step outside at all and stops inside with reason '外面尸群太密，留在屋里'. Only then does it walk " +
+    "to the opening, open/climb it, step to the tile outside and verify isOutside. When the 5-tile door snapshot " +
+    "holds no exterior opening it treats lib.interiorWaypoints (interior doors on the same floor) purely as " +
+    "walking beacons, shifts position and re-reads the snapshot, descending a floor when no beacon is left; if " +
+    "that still finds nothing it fails with an explicit reason instead of opening an interior door and pretending " +
+    "it is an exit. Two nav_head legs with <2 tiles of real displacement while still indoors also force that " +
+    "flow instead of spinning. stopNearBuilding:true stops once another building's door/window is reachable, " +
+    "after skipLegs.",
   params: {
     targetX: "destination tile X",
     targetY: "destination tile Y",
@@ -30,7 +33,7 @@ export const SKILL_META = {
 // 实测 peel_retreat 传 distance 22 会真的把角色甩出 14~25 格：peel 的目的是「脱离贴身」，
 // 不是「逃到半个街区外」；幅度一大，同一段赶路就整段作废，同一个街区要重走几十遍，
 // 尤其是「朝门口走的最后几格」会被自己的甩怪反复作废（control.lastRelease.reason 反复是
-// "peeled"，人一次次被从门口投送出去）。统一成 6 格后，甩完立刻还在原街区，赶路继续。
+// \"peeled\"，人一次次被从门口投送出去）。统一成 6 格后，甩完立刻还在原街区，赶路继续。
 const PEEL_DIST = 6;
 
 function sameBuilding(entry, pos) {
@@ -117,23 +120,49 @@ function* peelIfAllowed(ctx, raw, dir, distance, label) {
 // 第 68 代在 z1 被内部门坑掉 10 个游戏小时：旧 lib.exitCandidates 把 exterior:false 的内部门
 // 排在 bucket 3/4 里当出口，travel 于是 nav_goto 到内部门格 → 开门 → 朝外迈两格 —— 当然还在楼里，
 // 而同一帧真正的通外门在一楼 z0，压根不在 5 格半径内。技能这边必须逐条照做 lib/doors.js 的铁律：
-//   1) 快照里有通外开口 → 逐个试（门先于窗、同层先于跨层），开门/翻窗后真的走到门外格，再读
-//      state.isOutside 复核；失败的开口按 objectKey 记账，不在原地反复撞同一扇。
+//   1) 快照里有通外开口 → 先过门外尸群闸（lib.exitSafetyPlan），逐个试（门先于窗、同层先于跨层），
+//      开门/翻窗后真的走到门外格，再读 state.isOutside 复核；失败的开口按 objectKey 记账，
+//      不在原地反复撞同一扇。
 //   2) 一扇通外开口都没有 → 内部门只当路标（lib.interiorWaypoints）：nav_goto 到最近的
 //      内部门/走廊格，换个位置重新拍门窗快照再查；同层路标走完了还查不到，就下一层楼再查
 //      （通外门基本都在 z0）。
 //   3) 路标走到头、楼层下到底、仍然没有通外开口 → 明确失败返回原因。绝不拿内部门当出口去开门，
 //      更不会朝着内部门「往外迈两步」假装出楼。
+//
+// ── 第 73 代：出门前必须数一眼门外（本文件最重要的一条闸）────────────────────────
+// 实测死因：角色躲在 hall（墙外 15 只，隔墙安全），离楼流程因为上面第 68 代的老 bug 找不到通外门，
+// 反复开内部门在大厅/卫生间之间撞了 60 秒，最后一步踏到室外 (2099,6004)，15 只僵尸就在 0.2 格内，
+// 7 口咬伤感染致死。挑对出口只是必要条件 —— 还必须回答「门外现在站着什么」：
+// 屋里隔墙是安全的，门外是开阔地，同一个距离数值在推门那一刻就从「隔墙」变成「被围」。
+// 所以每扇通外开口在真正开门/翻窗前都要过 lib.exitSafetyPlan(raw, exit)：
+//   · safe    → 照常开门/翻窗/走到门外；
+//   · crowded → 这道门根本不下发（连走过去都不去，免得站在门槛上），换下一个通外开口；
+//   · 全部 crowded → 直接失败返回 { ok:false, reason:"外面尸群太密，留在屋里" }，绝不硬走出去。
+// 闸门的统计只数 sameBuilding !== true 的僵尸（同栋隔墙邻居算进来，人就永远不敢出门）。
+// 而且闸门判两次：走到开口以后、真正开门之前再判一次 —— 走这几格的时间里尸群是会动的。
 const LEAVE_ROUNDS = 4;       // 最多几轮「试开口 / 换位置再查」
 const LEAVE_TAKE_FIRST = 2;   // 第一轮试几个通外开口
 const LEAVE_TAKE_MORE = 3;    // 之后每轮试几个
+const CROWDED_REFUSAL = "外面尸群太密，留在屋里";
 
-// 试一扇通外门/窗：走到 → 解锁/开 → 窗连翻两次 → 走到门外格 → 复核 isOutside。
+function safetyOf(ctx, exit) {
+  return lib.exitSafetyPlan(ctx.raw() || {}, exit);
+}
+
+// 试一扇通外门/窗：先过门外尸群闸 → 走到 → （再判一次）→ 解锁/开 → 窗连翻两次 → 走到门外格 → 复核。
+// 返回 { ok:true } / { ok:false, crowded:true, why } / { ok:false, why }。
 function* tryExteriorExit(ctx, exit) {
-  const pos = lib.playerPos(ctx.raw() || {});
-  const stepZ = exit.sameFloor ? pos.z : exit.z;
   const label = exit.type === "door" ? "门" : "窗";
   const at = "(" + Math.round(exit.x) + "," + Math.round(exit.y) + ",z" + exit.z + ")";
+
+  const gate = safetyOf(ctx, exit);
+  if (gate.crowded) {
+    // 连走过去都不去：站在门槛上等尸群贴脸是最差的位置，直接换下一个开口。
+    return { ok: false, crowded: true, why: at + " " + label + "外" + gate.reason };
+  }
+
+  const pos = lib.playerPos(ctx.raw() || {});
+  const stepZ = exit.sameFloor ? pos.z : exit.z;
 
   let navRes = yield ctx.call("nav_goto", {
     x: exit.x,
@@ -154,6 +183,12 @@ function* tryExteriorExit(ctx, exit) {
     }
   }
 
+  // 走到门口了，开门之前再判一次：这几格路走过去要好几秒，尸群会动。
+  const regate = safetyOf(ctx, exit);
+  if (regate.crowded) {
+    return { ok: false, crowded: true, why: at + " " + label + "外" + regate.reason };
+  }
+
   const fresh = freshEntry(ctx.raw() || {}, exit.objectKey) || exit;
   if (fresh.locked === true && fresh.open !== true) {
     yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "unlock" });
@@ -166,6 +201,16 @@ function* tryExteriorExit(ctx, exit) {
     yield ctx.call("climb_window", { objectKey: exit.objectKey });
     yield ctx.call("climb_window", { objectKey: exit.objectKey });
     yield* lib.waitQuiet(ctx, 2);
+  }
+
+  if (isOutsideNow(ctx)) {
+    return { ok: true, via: exit.type === "door" ? "走通外门离楼" : "翻外窗离楼" };
+  }
+
+  // 迈出门槛之前的最后一道闸：门已经开了，但人还在门里 —— 这一步决定生死。
+  const lastGate = safetyOf(ctx, exit);
+  if (lastGate.crowded) {
+    return { ok: false, crowded: true, why: at + " " + label + "开了，但" + lastGate.reason };
   }
 
   const herePos = lib.playerPos(ctx.raw() || {});
@@ -273,18 +318,35 @@ function* leaveBuilding(ctx, targetX, targetY) {
     }
 
     const raw = ctx.raw() || {};
-    const pos = lib.playerPos(raw);
     const exits = lib.exteriorExits(raw);
     const fresh = [];
     for (let i = 0; i < exits.length; i += 1) {
       if (tried[exits[i].objectKey] !== true) fresh.push(exits[i]);
     }
 
+    let crowdedSeen = 0;
+    let crowdedWhy = "";
+    let attemptedSafe = false;
+
     if (fresh.length > 0) {
-      const take = round === 0 ? LEAVE_TAKE_FIRST : LEAVE_TAKE_MORE;
-      for (let i = 0; i < fresh.length && i < take; i += 1) {
+      // 先按门外尸群把开口分两拨：安全的先试，拥挤的连走过去都不去。
+      const safeExits = [];
+      for (let i = 0; i < fresh.length; i += 1) {
         const exit = fresh[i];
+        const gate = safetyOf(ctx, exit);
+        if (gate.crowded) {
+          crowdedSeen += 1;
+          crowdedWhy = gate.reason;
+          continue;
+        }
+        safeExits.push(exit);
+      }
+
+      const take = round === 0 ? LEAVE_TAKE_FIRST : LEAVE_TAKE_MORE;
+      for (let i = 0; i < safeExits.length && i < take; i += 1) {
+        const exit = safeExits[i];
         tried[exit.objectKey] = true;
+        attemptedSafe = true;
         const attempt = yield* tryExteriorExit(ctx, exit);
         if (attempt.ok) {
           return {
@@ -292,8 +354,25 @@ function* leaveBuilding(ctx, targetX, targetY) {
             via: attempt.via + (shifts > 0 ? "（先在楼内换了 " + shifts + " 处路标）" : ""),
           };
         }
-        lastReason = attempt.why;
+        if (attempt.crowded) {
+          crowdedSeen += 1;
+          crowdedWhy = attempt.why;
+        } else {
+          lastReason = attempt.why;
+        }
         if (isOutsideNow(ctx)) return { ok: true, via: "已在室外" };
+      }
+
+      // 门外的路已经不通了：一扇安全的都没试过（全被尸群判死）就绝不硬走出去，
+      // 也不为了找别的开口在楼里绕 —— 门外是同一片街，绕过去还是同一群僵尸。
+      if (!attemptedSafe && crowdedSeen > 0) {
+        const here = lib.playerPos(ctx.raw() || {});
+        return {
+          ok: false,
+          reason:
+            CROWDED_REFUSAL + "（" + crowdedSeen + " 扇通外开口全部被门外的尸群挡死：" + crowdedWhy + "），停在 (" +
+            Math.round(here.x) + "," + Math.round(here.y) + ",z" + here.z + ")",
+        };
       }
       // 这一轮的通外开口都试过了还没出去：换个位置再拍快照（可能还有别的开口在 5 格外）。
     } else {
@@ -349,6 +428,7 @@ export function* run(params, ctx) {
   let leaves = 0;
 
   // 0) 起步前先判断：人在室内（含楼上）就先离楼，绝不拿 nav_head 在屋里撞墙。
+  //    离楼被门外尸群拦下（leave.refusedInside）就停在屋里等 —— 墙里比街上安全得多。
   if (!startPos.isOutside) {
     yield ctx.emit("人在室内，先离楼再赶路", "act");
     const leave = yield* leaveBuilding(ctx, targetX, targetY);
