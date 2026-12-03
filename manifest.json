@@ -292,9 +292,9 @@
       "summary": "第 58 代最后 11 秒的死因是反射槽位之间的活锁（nav_head run:true 与 combat_stance clear_pocket 互相 abort，相序永远重来），不是参数问题。新增一节把死法签名、活锁机制、三条硬规矩（贴身圈唯一动作分支 + action:null 让路必须显式 + 意图靠续租/帧…"
     },
     "knowledge/bandage_reality.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "知识库第七节残留了第 56 代写的「僵尸 12 米以内不动手」，与本次规格「超过 6 米才动手」矛盾，会让下一代在 8 米时白等；同时补上本代实测的三条硬数据（unEquip 后菜单 8 项变 4 项、[1] 是 onWearItems、1 件长袖 T 恤撕出 4 条 weight 0.1/bandagePower …"
+      "summary": "修正上一版第九节结尾误粘进去的一句乱码文字（俄文夹杂英文残句），把报账口径重写成干净的两条：N 是 equipped 真的由 true 变 false 的件数、M 是回读到的 Base.RippedSheets 新增条数，并强调不许拿背包布条总数或「发起过撕的动作」冒充。其余实测结论与 6 米安全线保持不变。"
     },
     "lib/reach.js": {
       "version": 1,
