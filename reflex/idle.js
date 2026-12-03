@@ -9,7 +9,9 @@
 //    规则：lib.isEveningRush(raw) 为真（15:30 之后 + 人确实在室外）时，朝最近的建筑外墙推一小步
 //    （nav_head，dir 由 lib.pickShelterDir 在 sectors 里挑「有墙、有门/室内外交界、僵尸少」的那一向，
 //    dist 固定 5，落在要求的 4~6 区间），一直推、推到进门为止。荒野里 20 格内一堵墙都没有时，
-//    退回 lib.nearestLandmarkDir 朝最近的地标推（地标全是建筑，方向可信，长距离由技能去走）。
+//    退回 lib.nearestLandmarkDir 朝最近的可搜地标推（lib.geo 已剔除 0 容器的废车场，
+//    剩下都是民居/城镇方向，方向可信，长距离由技能去走）；连地标都没有就
+//    lib.pickCalmDir 挑「僵尸最少、有墙可挡」的一侧，绝不能站在原地不动。
 //
 //    闸门（缺一条就会重演「反射把身体甩出半个街区」的老病，见 knowledge/engine_facts.md 第 8 条）：
 //      a) control.intent 是活着的导航/战斗租约、control.navigator 正在移动、state.activeMove 未完成
@@ -55,7 +57,9 @@ const PUSH_MIN_THREAT_DIST = 4.5;
 const STALL_DIST = 1.5;              // 上一发之后位移不足这个数 = 没推动
 const STALL_LIMIT = 2;               // 连续两次没推动就换方向
 const BAN_TICKS = 120;               // 禁掉一个方向 ~30s
-const LANDMARK_KINDS = ["church", "police", "school", "supermarket", "clinic", "fire", "junkyard", "books"];
+// 废车场（junkyard）不在名单里：0 容器、空手勿去（knowledge/engine_facts.md 第 2 条），
+// 而且 lib.nearestLandmarkDir 自己也会再过滤一遍 —— 这里不列，读起来更直白。
+const LANDMARK_KINDS = ["church", "police", "school", "supermarket", "clinic", "fire", "books"];
 const NAV_KIND = /navigat|nav|goto|head|approach|enter|move|travel/i;
 
 // 生效过的菜单槽位（跨衣服、跨次复用，第一次靠扫，之后一次命中）。
@@ -237,10 +241,12 @@ function eveningPush(raw, pos) {
     }
   }
 
-  // 选方向：先看 20 格内的墙/门，没有墙就朝最近的地标（荒野兜底）。
+  // 选方向三层兜底：20 格内的墙/门 → 最近的可搜地标（废车场已被 lib.geo 剔除）
+  //                  → 僵尸最少且有墙可挡的一侧。三层都空才放弃这一帧。
   const banned = bannedList();
   let dir = lib.pickShelterDir(raw, { exclude: banned });
-  if (dir === "") dir = lib.nearestLandmarkDir(raw, LANDMARK_KINDS);
+  if (dir === "") dir = lib.nearestLandmarkDir(raw, LANDMARK_KINDS, {});
+  if (dir === "") dir = lib.pickCalmDir(raw, { exclude: banned });
   if (dir === "") return null;
 
   push.dir = dir;

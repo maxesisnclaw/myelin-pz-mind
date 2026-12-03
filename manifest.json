@@ -42,9 +42,9 @@
       "summary": "第 70 代实测：窗口 window:2087,6106 距 2.05 格可攀爬，guard 只看「2.2m 内有 fightable」就下发 peel_retreat(interrupt:true)，把角色从 (2089,6111) 甩到 (2075,6098) 14 格，翻窗作废，整代进不了任何建筑。现在在下发 …"
     },
     "reflex/idle.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "让 lib.isEveningRush 真正驱动身体：idle 反射在 15:30 后、角色室外、且没有任何活的导航/战斗租约（含 4s 宽限，覆盖技能分段导航的缝隙）、附近无站立僵尸时，下发一步 nav_head{dist:5}，方向由 lib.pickShelterDir 在 sectors 里按 wall/so…"
+      "summary": "lib.geo 已经把 junkyard 从探路目标里剔除，但 idle 的方向链里仍把 junkyard 列进 LANDMARK_KINDS，且当 pickShelterDir 返回 \"\" 时只退到 nearestLandmarkDir —— 一旦附近只有废车场，nearestLandmarkDir 现在会返回 \"…"
     },
     "reflex/motion.js": {
       "version": 2,
