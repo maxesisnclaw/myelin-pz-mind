@@ -297,9 +297,9 @@
       "summary": "修正上一版第九节结尾误粘进去的一句乱码文字（俄文夹杂英文残句），把报账口径重写成干净的两条：N 是 equipped 真的由 true 变 false 的件数、M 是回读到的 Base.RippedSheets 新增条数，并强调不许拿背包布条总数或「发起过撕的动作」冒充。其余实测结论与 6 米安全线保持不变。"
     },
     "lib/reach.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第 58 代最后 11 秒的活锁有两个来源，guard 与 tactics 都要用「贴身 1.7 米」这条线来判；沙盒禁用 import/require，反射之间也没有传常量的通道，所以跨模块共享的唯一合法去处是扁平的 lib 命名空间。新增 lib/reach.js 作为这条硬线的唯一一份数字（ARM_REACH …"
+      "summary": "第 61 代逐帧铁证：僵尸 0.62 米、什么都不发时 guard 的 clear_pocket peel 把距离拉到 7.31 米（生命 100%、零新增流血）；一旦技能层发 nav_head，events 里立刻出现 grabbed_hold_peel 被中断，peel 相序重来、距离回到 0.4~1.0 米。t…"
     },
     "knowledge/long_haul.md": {
       "version": 1,
