@@ -12,24 +12,24 @@
       "summary": "补完上一提交留在 lib/travel.js 的另一半：view.js 现在把地标表归一一次，产出 signals.landmarks（最近 5 条，旧语义不变）与 signals.landmarksTop（按 lib/travel 的 landmarkScore / rankLandmarks 算分排出的前 5 条…"
     },
     "reflex/guard.js": {
-      "version": 35,
+      "version": 36,
       "revertCount": 3,
-      "summary": "第 39 代：healthStrict 的取值链最后一级直接采信 raw.state.health，但那是 0–1 比例、bodyHealth 才是 0–100 点数（现场 bodyHealth=100、health=1）；bodyHealth 一缺失只剩 health=0.62 时会把「六成血」读成「0.62 血」…"
+      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "reflex/tactics.js": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "第 39 代：healthOf / bodyHealthOf 原有一份与 guard 第 35 代同源的取值链，最后一级直接采信 raw.state.health（0–1 比例），而 bodyHealth 才是 0–100 点数（现场 bodyHealth=100、health=1）。bodyHealth 缺失只剩 …"
+      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "reflex/motion.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "现场 sectors 的 S 方向写着 doorState=\"door_openable\"，极易被写成一个「往那边走因为门能开」的判据，但同帧 doors 快照证明那扇门 locked:true 且没有钥匙。本代只补文件头注释：写明门能不能过只问 doors 快照（locked/barricaded/climbabl…"
+      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "reflex/idle.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "现场 armed=false / paused=true / humanGuard=true / frame=0，idle 只有 scroungeStep 带 bridgeReady，supplyStep 的吃喝与睡觉、prepStep 的备布仍按 5s / 20s / 60s 冷却一直下发 eat_drink / …"
+      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "skills/loot_matching.js": {
       "version": 6,
@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "现场 S 方向 sectors 写着 clearDist=20 / doorDist=5 / doorState=\"door_openable\"，而同一帧 doors 快照里 door:2152,6094,0:3 是 locked:true、背包没有对得上的钥匙。clearDist 只算墙体不算锁门，goalOf 于…"
+      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "lib/weapon.js": {
       "version": 2,
