@@ -31,6 +31,29 @@
 // 也就是「这一轮真能打到、或者马上会自己走进打击范围」的那些。距离量纲没变，仍是米/格。
 // 别把触发线退回 standing：nearestStandingDist 现在虽然也只含同一空间里的僵尸，
 // 但 fightable 还多排除了「够不着又不追」的背景目标，正是第 65 代空转死循环的成因。
+//
+// 第 66 代最终死因（本文件第 8、9 段）：撤退方向会翻转，两次相反的 peel 互相抵消。
+// 轨迹证据：22:53 之后角色卡在 (2004,5893)，-13.1s 下发 peel{E,25}，-7.1s 下发 peel{W,25}，
+// 四分半钟里位置从未离开 ±2 格；同期 3.5m 内僵尸 1 只 -> 8 只，最后 5 秒连咬 5 口，
+// health 100 -> 23。教训有两条，都是硬约束：
+//   a) 撤退幅度必须是「一步」而不是「半个街区」。25 格配上会翻转的方向 = 一步都没跑出去。
+//      tactics.js 已经收到 6，本文件却还留着 25，这种不一致本身就是 bug，两边必须一致。
+//   b) peel_retreat 正在握着身体时，绝不许重算方向再下发一次。stanceGate 的 2.5s 只是
+//      「切换冷却」，它不保证上一次已经跑完；方向一翻，位移直接抵消。
+//   c) 万一还是被围住了：连续两次 peel 都没让角色挪动 2 格，说明「撤」这条路已经死了。
+//      这时站着不动必死，举起武器硬打反而有活路 —— 宁可打，不要抖。
+const PEEL_DIST = 6;              // 撤退只走一步；与 tactics.js 的 6 保持一致
+const PEEL_EFFECTIVE_MOVE = 2.0;  // 上次 peel 之后挪了不到 2 格，就当它没跑起来
+const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
+
+// 上一次下发的 peel 出发位置与连续无效次数。模块级：guard 是常驻反射，跨快照要记住。
+const peelMemo = { x: null, y: null, ineffective: 0 };
+
+function peelHoldingBody(raw) {
+  const combat = (raw && raw.control && raw.control.combat) || {};
+  return String(combat.stance || "") === "peel_retreat";
+}
+
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -123,18 +146,55 @@ export function step(view, raw, mem) {
     };
   }
 
+  // 7. 第 66 代死因防线（a）：一次撤退必须能一步接一步地跑出去，不许被自己的下一次下发翻转。
+  //    peel_retreat 还在握着身体时，无论 stanceGate 说什么，都直接让位、绝不重算方向。
+  //    stanceGate 的 2.5s 只保证「切换间隔」，不保证「上一次跑完了」——方向一翻，位移互相抵消，
+  //    人就在原地抖，而尸群只会越围越密。这是本代被咬死的直接机制。
+  if (peelHoldingBody(safeRaw)) {
+    return { interrupt: false };
+  }
+
   // A peel_retreat already holding the body: hands off, let the cerebellum run it out.
   const peelGate = lib.stanceGate(safeRaw, "peel_retreat");
   if (peelGate.same || !peelGate.ready) return { interrupt: false };
 
+  // 8. 第 66 代死因防线（b）：撤退到底有没有用，用真实位移量它，而不是用「我下发过了」自我安慰。
+  const pos = lib.playerPos(safeRaw);
+  if (peelMemo.x !== null) {
+    const moved = lib.dist2d(pos.x, pos.y, peelMemo.x, peelMemo.y);
+    peelMemo.ineffective = moved < PEEL_EFFECTIVE_MOVE ? peelMemo.ineffective + 1 : 0;
+  }
+
+  // 9. 被围死了：连撤两次都没挪动 2 格，说明退路被封、再撤也是原地被啃。
+  //    这时站着不动是确定死，举起武器硬打还有活路——宁可打，不要抖。
+  if (peelMemo.ineffective >= PEEL_MAX_INEFFECTIVE) {
+    const corneredGate = lib.stanceGate(safeRaw, "clear_pocket");
+    if (!corneredGate.same && corneredGate.ready) {
+      lib.markStanceSent(safeRaw, "clear_pocket");
+      peelMemo.ineffective = 0;
+      return {
+        interrupt: true,
+        reason: "guard_cornered",
+        action: {
+          name: "combat_stance",
+          params: { stance: "clear_pocket", params: { maxEngaged: 2, staminaFloor: 0.1 } },
+        },
+      };
+    }
+    return { interrupt: false };
+  }
+
+  // 10. 真撤退：幅度是一步（PEEL_DIST），并记下出发点，下一次用它量这次撤退有没有效果。
   const escapeDir = lib.pickEscapeDir(safeRaw, null);
   lib.markStanceSent(safeRaw, "peel_retreat");
+  peelMemo.x = pos.x;
+  peelMemo.y = pos.y;
   return {
     interrupt: true,
     reason: "guard_peel",
     action: {
       name: "combat_stance",
-      params: { stance: "peel_retreat", params: { dir: escapeDir, distance: 25 } },
+      params: { stance: "peel_retreat", params: { dir: escapeDir, distance: PEEL_DIST } },
     },
   };
 }
