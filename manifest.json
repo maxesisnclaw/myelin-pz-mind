@@ -97,9 +97,9 @@
       "summary": "第 75 代黑盒与遥测证实：单一动作队列 + 抢占是四代零战利品的共同机制根因（搬运被取消、peel 抢占把身体甩向城外）。同时补入第 75 代实测阈值：单次贴身 -7~13% 血、health 归零全程 bleeding:false、摘要感知半径远大于原语 4 格、nav_failed 实为被甩位移、care_se…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 15,
+      "version": 16,
       "revertCount": 0,
-      "summary": "第 75 代黑盒显示：transfer_item 返回 queued 后立刻下发一条指令导致搬运被取消（wear_item 报 item_not_found、inventoryWeight 全程未变），与第 74 代 \"a new call took the body\" 是同一 cancel 机制；同时 6 小时内每…"
+      "summary": "第 76 代遥测首次量化了失血速率（3 处流血伤口约 -17%/分钟，5~6 分钟流干，且全程 3.5m 内无僵尸），推翻了此前\"掉血只来自接触伤害\"的判断；同时发现五代从未撕过可撕衣物导致干净敷料恒为 0、导航失控的明确触发条件是僵尸进入约 5m 内、以及黑盒中我用新指令取消了一个正在生效的 peel_retrea…"
     }
   }
 }
