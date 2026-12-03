@@ -127,9 +127,9 @@
       "summary": "isWater 的最后一行是 holdsFluid，把「能装液体的空容器」也算成水，与文件头「water 档 = 真的装着能喝的水」自相矛盾；tierOf 因此把空纸杯 / 空玻璃杯 / 空热水瓶排进 water 档（4e6）排在螺丝刀（3e6）之前。改为 isWater / isDrinkable 都只认 hold…"
     },
     "skills/march.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "本代铁证：march 报「10 段都被近距离战斗打断」而最近僵尸 47.84 米、armed=false、intent=null、lease=0，combat.targetId 11413 不在 nearestZombies 里。旧①号判据只读 control.combat.stance 非空 + 相名，正是 mt-…"
+      "summary": "上一版把一段文档注释和 moveBusy 的定义挤在同一行，收尾报告的「一点都没挪窝」段落也和新口径（残影不算打断）不一致。本版只做排版与措辞整理，判据与所有安全分支一字未改。"
     },
     "lib/stamina.js": {
       "version": 1,

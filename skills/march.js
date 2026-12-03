@@ -24,17 +24,17 @@
  *      这一版只做两件事：朝目标一段段走；被战斗打断就等、然后续上。
  *      前面挡路的方位仍会转 45° 换一条道（8 向罗盘轮转），但仅此而已。
  *
- * ── 「被打断」怎么认（只读引擎字段，判据全在 lib/reach，本文件不另写一份）──────
+ * ── 「被打断」怎么认（只读引擎字段，判据全在 lib，本文件不另写一份）──────
  * 一段 nav_head 发出去、回读坐标之后，满足下面任意一条就算这一脚是被近距离战斗吃掉的：
  *   ① **lib.combatHold(raw).held === true** —— cerebellum 此刻**真的**握着身体在打：
  *      control.combat.stance 非空、相位不是收手相（idle / done / exit / released…），
  *      **而且有一份活着的租约**（control.intent 非空 / leaseRemainingMs > 0 / armed === true
  *      三取一），**而且** control.combat.targetId 是正数、那只僵尸**此刻真的还在
  *      state.nearestZombies 里**。三条缺一，那就是一场早已结束的贴身留下的残影，不算打断。
- *   ② `state.activeMove.status` 不是 idle / 空，但回读坐标几乎没动 ——
+ *   ② state.activeMove.status 不是 idle / 空，但回读坐标几乎没动 ——
  *      身体被别的动作钉在原地；
  *   ③ **lib.threats.realNearest** 给出的最近真威胁落在 3 米以内（隔墙的直线距离不算）——
- *      已经锁定我的僵尸贴到 3 米内。口径一律走 lib.threats，本文件不自己遍历原数组。
+ *      能咬到我的僵尸贴到 3 米内。口径一律走 lib.threats，本文件不自己遍历原数组。
  * 三条都是即时快照，所以「被打断」和「真的走不动」不会混：真挡（③ 之外的零位移）
  * 才去换方位。
  *
@@ -46,11 +46,12 @@
  *   · state.nearestZombies 最近一只 **47.84 米**、targetsPlayer:false、visible:false，
  *     **列表里根本没有 11413**（列表是 4134 / 1881 / 7215 …）。
  * 旧判据是「stance 非空 + 相名不在收手列表」，于是每一段都被判成「被近距离战斗打断」：
- * march 报「已走 97 格、10 段，连着 10 段都被近距离战斗打断」，然后自己收工 —— 
+ * march 报「已走 97 格、10 段，连着 10 段都被近距离战斗打断」，然后自己收工 ——
  * 而那条街上 47 米内一个能咬人的都没有。**这不是缺判据，是本文件没复用 lib/reach
  * 第 62 代就已经修好的那份出口。**
  * 所以从这一代起：
- *   · ①号判据只问 lib.combatHold().held，本文件**不再**自己读 control.combat 判「在打」；
+ *   · ①号判据只问 lib.combatHold().held，本文件**不再**自己读 control.combat 判「在打」
+ *     （那份 PHASE_FINISHED 正则也一并删掉了）；
  *   · ③号判据只问 lib.threats.realNearest，本文件**不再**自己遍历 nearestZombies；
  *   · lib 里那两个出口都取不到（病态加载顺序）时，①按 false 处理 —— 缺数据的方向是
  *     「别把整趟赶路钉死」，真正的贴身还有贴身闸（lib.armBandThreat 的 1.7 米硬线）
@@ -62,7 +63,7 @@
  * 正在挥的那一刀顶掉 —— 那正是 idle 反射反复关门打断包扎那次事故。
  * 所以这里用 `yield ctx.emit("", "act")` 空转，最多 20 轮（4Hz → 约 5 秒），
  * 每轮重新读一次 raw，检查两件事：
- *   · lib.combatHold(raw).held 是否已为 false（战斗姿态真的收手了，不是残影）；
+ *   · lib.combatHold(raw).held 是否已为 false（真有没人握着身体在打了）；
  *   · 最近的**真威胁**（lib.threats.realNearest，隔墙的直线距离不算）是否已远于 5 米。
  * 两条同时成立 = 战斗收手，立刻续走；20 轮还没散也照样续走（不把整趟路堵死在这里），
  * 只是这一脚记住是「没等到干净就走的」。
@@ -80,10 +81,10 @@
  * march 的 nav_head 也是位移，一样要过这道闸：
  *   · 判据 lib.armBandThreat(raw)：同层 + 站着（knockedDown !== true）+
  *     真威胁（lib.threats 的口径）+ distance <= lib.ARM_REACH；
- *     或 cerebellum 停在 peel / retreat 这类撤离相（control.combat.phaseName）。两条取或；
+ *     或 cerebellum 真的停在 peel / retreat 这类撤离相（活租约 + 目标还在快照里）。两条取或；
  *   · 让路 lib.holdForGuard(ctx, {budget})：**只 emit 空浮字推进回合，绝不碰身体**，
  *     最长 lib.ARM_BAND_WAIT_ROUNDS = 6 拍（4Hz ≈ 1.5 秒），圈一空立刻返回；
- *   · 等满 6 拍还在圈里就如实 ctx.done（stopBy = \"armBand\"），
+ *   · 等满 6 拍还在圈里就如实 ctx.done（stopBy = "armBand"），
  *     收尾写明「贴身圈没清空，让给反射处理」—— 再发一次位移只是再 abort 一次。
  * 本文件里**不许**出现 1.7 这个数字，也不许自写第二份判据。
  *
@@ -120,14 +121,14 @@ export const SKILL_META = {
     "**lib.combatHold(raw).held** is true — the combat stance is non-empty, its phase is not a stand-down phase, " +
     "there is a real live lease (control.intent non-null, or control.leaseRemainingMs > 0, or control.armed), " +
     "**and** control.combat.targetId is a positive id whose zombie is still present in state.nearestZombies. " +
-    "A leftover stance from a fight that ended long ago (stale stance plus targetId pointing at a zombie that is " +
-    "no longer in the snapshot, no lease on the body) never counts as an interruption: that exact ghost made an " +
-    "earlier generation report ten legs in a row eaten by combat while the nearest zombie stood 47.84 m away and " +
-    "nothing held the wheel. The other two interruption signs are state.activeMove not idle while the coordinate " +
-    "barely moved, and a nearest real threat (lib.threats.realNearest, wall-through straight distances never " +
-    "count) inside 3 m. When a leg really was eaten the run simply waits in place — up to 20 silent rounds of " +
-    "ctx.emit, re-reading the snapshot each round — until the combat hold is gone and the nearest real threat is " +
-    "farther than 5 m, then carries on with the next leg towards the same goal instead of finishing the whole " +
+    "A leftover stance from a fight that ended long ago (stale stance plus a targetId pointing at a zombie that " +
+    "is no longer in the snapshot, no lease on the body) never counts as an interruption: that exact ghost made " +
+    "an earlier generation report ten legs in a row eaten by combat while the nearest zombie stood 47.84 m away " +
+    "and nothing held the wheel. The other two interruption signs are state.activeMove not idle while the " +
+    "coordinate barely moved, and a nearest real threat (lib.threats.realNearest, wall-through straight distances " +
+    "never count) inside 3 m. When a leg really was eaten the run simply waits in place — up to 20 silent rounds " +
+    "of ctx.emit, re-reading the snapshot each round — until the combat hold is gone and the nearest real threat " +
+    "is farther than 5 m, then carries on with the next leg towards the same goal instead of finishing the whole " +
     "skill. trek ends the trip on the first interruption, which is why a 158-tile walk used to be chopped into " +
     "dozens of manually restarted runs. **Arm-band gate**: before every single nav_head, lib.armBandThreat(raw) is " +
     "asked first, and whenever a standing same-floor real threat is inside lib.ARM_REACH or cerebellum really is " +
@@ -241,7 +242,7 @@ function dirText(dir) {
   return DIR_TEXT[String(dir === undefined || dir === null ? "" : dir).toUpperCase()] || "前";
 }
 
-/** 距离写成人话：4.37 → \"4.4\"；量不到就写「很远处」。 */
+/** 距离写成人话：4.37 → "4.4"；量不到就写「很远处」。 */
 function metres(distance) {
   const number = Number(distance);
   if (!Number.isFinite(number)) return "很远处";
@@ -299,7 +300,8 @@ function combatHeld(raw) {
   return hold !== null && hold.held === true;
 }
 
-/** 移动意图还没结束吗（state.activeMove.status 不是 idle / 空）。 */function moveBusy(raw) {
+/** 移动意图还没结束吗（state.activeMove.status 不是 idle / 空）。 */
+function moveBusy(raw) {
   const state = (raw || {}).state || {};
   const status = String((state.activeMove && state.activeMove.status) || "");
   return status !== "" && status.toLowerCase() !== "idle";
@@ -341,7 +343,7 @@ function interruptedNow(raw, before) {
   return stalkedClose(raw);
 }
 
-/** 打断原因写成人话，浮字用。只用已经判过的事实，不新增判断。 */
+/** 打断原因写成人话，浮字用；只用已经判过的事实，不新增判断。 */
 function interruptWhy(raw, before) {
   const hold = combatHoldOf(raw);
   if (hold !== null && hold.held === true) {
@@ -424,12 +426,12 @@ function headParams(dir, dist) {
  * 相序从头再来，距离回到 0.43 米。贴身圈里发位移的净收益是负的 —— 换来的只有姿态被 abort。
  *
  * 判据与让路一个字都不在这里：lib.armBandThreat（同层 + 站着 + 真威胁 +
- * distance <= lib.ARM_REACH，或 cerebellum 停在 peel / retreat 撤离相）与
+ * distance <= lib.ARM_REACH，或 cerebellum 真的停在 peel / retreat 撤离相）与
  * lib.holdForGuard（**只 emit 空浮字推进回合、绝不碰身体**，最长 lib.ARM_BAND_WAIT_ROUNDS = 6 拍）。
  * 本文件里**不许**出现 1.7 这个数字，也不许自写第二份判据。
  *
  * 返回 { ok, cleared, waited, why }：ok === false = 等满 6 拍仍在圈里，
- * 调用方必须如实收队（stopBy = \"armBand\"），把方向盘整块交回 guard。
+ * 调用方必须如实收队（stopBy = "armBand"），把方向盘整块交回 guard。
  */
 function* armBandGate(ctx, budget, note) {
   const judge = typeof lib.armBandThreat === "function" ? lib.armBandThreat : null;
@@ -456,7 +458,7 @@ function* armBandGate(ctx, budget, note) {
 
 /**
  * 等这一段走完：只 emit 浮字，**不碰身体**（碰一下就把移动顶掉）。
- * 收手的条件：位移够本段一半 / 战斗真的接管了身体（lib.combatHold）/ 
+ * 收手的条件：位移够本段一半 / 战斗真的接管了身体（lib.combatHold）/
  * 连续 8 回合没有新位移 / 回合到顶。
  * 返回 { moved, rounds, cut }，moved 是回读到的真实净位移。
  */
@@ -507,7 +509,7 @@ function* settleLeg(ctx, before, want, budget) {
  * 结果把正在跑的包扎和睡觉一次次顶掉。这里同样守这条规矩。
  *
  * 每一轮检查两件事，同时成立就算收手：
- *   · lib.combatHold(raw).held 已为 false（真的没人握着身体在打了，不是残影散了没散）；
+ *   · lib.combatHold(raw).held 已为 false（真没人握着身体在打了）；
  *   · 最近的真威胁已远于 THREAT_SAFE_M（5 米，lib.threats 口径）。
  * 20 轮还没散也返回（cleared = false），由调用方决定继续走 —— 不许把整趟路堵死在这里。
  * 返回 { cleared, rounds, held, threat }。
@@ -592,7 +594,7 @@ export function* run(params, ctx) {
   let interrupts = 0;
   let interruptTotal = 0;
   let waitedRounds = 0;
-  let ghostLegs = 0;
+  let stillLegs = 0;
   let blocked = 0;
   let turnIndex = 0;
   let stopBy = "legs";
@@ -701,17 +703,17 @@ export function* run(params, ctx) {
       interrupts = 0;
       blocked = 0;
       if (legs % 10 === 0) {
-        const left = lib.distanceBetween(posOf(ctx.raw()) || {}, goal);
+        const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
         yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
       }
       continue;
     }
 
     // ⑦ 一动没动、又不是被战斗打断 = 真挡：下一次转过 45° 换条道。
-    // 注意：这里**不**记「被战斗打断」—— 一场早就结束的贴身留在 control.combat 里的残影
+    // 注意：这里**不**记「被战斗打断」—— 一场早已结束的贴身留在 control.combat 里的残影
     // 不会让这一段变成打断（第 3 代修的就是这件事），它只会走这条真挡分支，转个方向再试。
     blocked += 1;
-    ghostLegs += 1;
+    stillLegs += 1;
     lastError = resp && resp.error ? String(resp.error) : lastError;
     turnIndex += 1;
     if (blocked === 1 || blocked % TURNS.length === 0) {
@@ -769,13 +771,13 @@ export function* run(params, ctx) {
   }
 
   const wallNote = lastError !== "" ? "；最后一次驳回：" + lastError : "";
-  const ghostNote = ghostLegs > 0
-    ? "，其中 " + ghostLegs + " 段完全没挪窝（不是被战斗打断，是真挡 / 被别的动作钉住）"
+  const stillNote = stillLegs > 0
+    ? "，其中 " + stillLegs + " 段完全没挪窝（不是被战斗打断，是真挡或被别的动作钉住）"
     : "";
   return ctx.done(
     "段数到顶，还没到：停在 " + endText + "，目标 " + goalText + " 还差 " + Math.round(left) +
       " 格（已走 " + walkedText + "、" + legsText + resumeNote + "，其中 " + blocked +
-      " 段被挡" + ghostNote + wallNote + "）"
+      " 段被挡" + stillNote + wallNote + "）"
   );
 }
 
