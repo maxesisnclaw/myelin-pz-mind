@@ -262,9 +262,9 @@
       "summary": "把现场实测的背包机制（capacity 15 / weightReduction 70、maxWeight 恒为 12、塞进 inv:<id> 后 inventoryWeight 12.27→9.61）写成跨世代攻略，纠正「背包抬高负重上限」的错误认知，并记下 transfer_item 异步落地与 item_not…"
     },
     "knowledge/unarmed_start.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第 49、50 两代都是空手长途穿开阔地被逐步围上咬死（击杀 0）：guard 反复下发 run:true 冲刺时最近距离在 0.07~0.86 米摆动十余次、净位移≈0，而同代 clear_pocket 处于 peel 相位时距离从 0.4 米拉到 7.86 米（retreatFrames 155）。把这两条黑盒对…"
+      "summary": "第 52 代实测：出生屋身上已有 KeyRing，building 18 两扇 locked:true 的内门都能解锁成功（unlock 异步落地，紧跟的 open 会吃 409 locked，必须回读 locked:false 再开）；不试钥匙就拿不到 kitchen/bathroom/laundry 的布料与工具…"
     }
   }
 }
