@@ -2,9 +2,9 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "新增 entryDashPlan(raw, entry)：对 8 格内、已确认可通（exterior:true、未封死、未锁死或可开、窗可攀、同层）且门前确有尸群的外墙门/窗返回 dash/run:true/threatGuard:false，其余一切情况保持 run:false/threatGuard:true。依…"
+      "summary": "shape() 归一化时没有透传 haveKey / canUnlock，导致 entryDashPlan 对「锁着但能开」的外墙门一律判 passable=false（entryCandidates 在原始字段上放行了这类门，归一化后却看不到了）。补上两个布尔字段，让唯一判据读到真实状态，不新增任何阈值。"
     },
     "lib/geo.js": {
       "version": 2,
