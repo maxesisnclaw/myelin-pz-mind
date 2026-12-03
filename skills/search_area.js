@@ -3,23 +3,25 @@ export const SKILL_META = {
   description:
     "Sweep a neighbourhood building by building: pick an unvisited building's exterior:true door/window, walk to it, " +
     "open the door or climb in (climb_window twice), run loot_building indoors, then leave through an exterior exit " +
-    "(screened by lib.exitSafetyPlan, see leaveBuilding). Keeps its own visited{} of " +
-    "building ids so the same house is never cleared twice. The last few tiles into a confirmed exterior door/window " +
-    "use a short dash (run:true, threatGuard:false) via lib.entryDashPlan so nav's 4.5-tile threat abort cannot " +
-    "bounce the player out of the doorway; long legs stay quiet with threatGuard:true. Leaving is gated: every " +
-    "exterior opening is screened BEFORE the door opens or the window is climbed, counting only zombies with " +
-    "sameBuilding!==true (neighbours behind this building's walls are ignored); a crowded opening is skipped for the " +
-    "next exterior opening, and when every one of them is crowded the skill refuses to step outside and reports " +
-    "'外面尸群太密，留在屋里' from inside. With no exterior opening in the 5-tile snapshot it walks to " +
-    "lib.interiorWaypoints beacons and re-reads the snapshot — interior doors are beacons, never exits. " +
-    "Doors only show up inside a 5-tile snapshot radius, so when there is no candidate the skill takes SHORT hops " +
-    "(5 tiles per hop, hard cap 6, lib.nearestExplorableLandmark as the aiming point: junkyards with 0 containers " +
-    "are excluded) and re-picks after EVERY hop, so the first house that enters the 5-tile radius is grabbed " +
-    "immediately; long legs are why the 69th generation walked past rows of houses without entering one. " +
-    "If the landmark direction is too hot the hop detours once through lib.pickTravelDir (still ≤6 tiles); " +
-    "with no explorable landmark it pushes toward the calmest sector (lib.pickCalmDir). " +
-    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a dasheable " +
-    "entrance is right there.",
+    "(screened by lib.exitSafetyPlan, see leaveBuilding). Visited buildings and blocked door/window keys live in " +
+    "MODULE-LEVEL tables, so they survive across run() calls — a fresh run no longer forgets that this house was " +
+    "already cleared or that this door cannot be entered. Because state.buildingId is null while outdoors, the " +
+    "building identity check alone cannot tell 'this is the house I just left', so the skill additionally remembers " +
+    "the last building it entered or left (ids + door tile) and skips any candidate of that building within 6 tiles; " +
+    "wander hops also refuse to aim straight back at that door. A door/window that swallows 3 entry attempts is " +
+    "written into blocked and the skill takes a small wander hop instead of being dragged back to the same doorway. " +
+    "The last few tiles into a confirmed exterior door/window use a short dash (run:true, threatGuard:false) via " +
+    "lib.entryDashPlan so nav's 4.5-tile threat abort cannot bounce the player out of the doorway; long legs stay " +
+    "quiet with threatGuard:true. Leaving is gated: every exterior opening is screened BEFORE the door opens or the " +
+    "window is climbed, counting only zombies with sameBuilding!==true (neighbours behind this building's walls are " +
+    "ignored); a crowded opening is skipped for the next exterior opening, and when every one of them is crowded the " +
+    "skill refuses to step outside and reports '外面尸群太密，留在屋里' from inside. With no exterior opening in the " +
+    "5-tile snapshot it walks to lib.interiorWaypoints beacons and re-reads the snapshot — interior doors are beacons, " +
+    "never exits. Doors only show up inside a 5-tile snapshot radius, so when there is no candidate the skill takes " +
+    "SHORT hops (5 tiles per hop, hard cap 6, lib.nearestExplorableLandmark as the aiming point: junkyards with 0 " +
+    "containers are excluded) and re-picks after EVERY hop, so the first house that enters the 5-tile radius is grabbed " +
+    "immediately. Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a " +
+    "dasheable entrance is right there.",
   params: {
     maxBuildings: "how many buildings to fully search (default 6)",
     maxContainers: "containers per building handed to loot_building (default 12)",
@@ -49,6 +51,32 @@ const WANDER_LIMIT = 24;
 const WANDER_HOPS = 5;     // 每段步长：≤ doors 快照半径（5）
 const WANDER_HOP_MAX = 6;  // 硬上限，任何一段都不许超过它
 
+// ── 跨 run 持久表（模块顶层，绝不在 run() 里清空）─────────────────────────────
+// 第 74 代实测死循环（本代最烧时间的循环，现场 (2151,6095) 室外、15 只僵尸全在 21m 外）：
+//   visited{} / blocked{} 原来是 run() 里的局部对象，于是每次重新 run 记忆归零；
+//   而人在室外时 state.buildingId === null，pickEntry 里的 sameBuildingAs 判不出
+//   「这扇门就是我刚搜完的那栋楼」，出生楼被反复当成「新楼」。control.events 反复是：
+//     navigate/goto 到 door:2152,6094 → door_toggle 开门 → navigate/head 出去
+//     → door_auto_close 把门带上 → 又被拉回同一个门口……
+//   同一个门口来回拉锯几十次，每次收工都是「进屋搜了 0 栋」。
+//
+// 所以三张表全部提到模块顶层：它们记的是「这座城镇里我试过什么」，不是「这一趟我试过什么」。
+//   VISITED —— 真正进屋过 / 刚离开的楼（building key）；
+//   BLOCKED —— 确认进不去的门窗（objectKey，跨帧稳定）；
+//   STRIKES —— 每个门口累计撞了几次，撞满 STRIKE_LIMIT 就进 BLOCKED。
+// 记忆能跨 run，才不会出现「每跑一次就重新往同一个门口撞一趟」的拉锯。
+const VISITED = {};   // 楼 key（keyOfEntry）→ true
+const BLOCKED = {};   // 开口 key（entryKeyOf）→ true
+const STRIKES = {};   // 开口 key → 尝试次数
+const STRIKE_LIMIT = 3;
+
+// 「刚离开的楼」记忆：只靠 id 不够（室外 buildingId 是 null），还得记住门口那一格坐标。
+//   · RECENT_BUILDING_RADIUS：同一个门口 6 格内 = 还是那栋楼的门口，直接跳过，不把身体拉回去；
+//   · RECENT_BUILDING_AVOID：10 格内探路时不许正对着这扇门走（绕 ±1 个方位）。
+const RECENT_BUILDING_RADIUS = 6;
+const RECENT_BUILDING_AVOID = 10;
+const LAST_BLD = { idKey: "", defKey: "", tileKey: "", x: 0, y: 0, z: 0 };
+
 // 一栋楼的稳定身份：优先 buildingId，其次 buildingDefId，最后退到门口格坐标。
 // 只拿坐标当 key 的同栋楼会有几扇门就几个 key，所以只在两个 id 都缺失时才用它。
 function keyOfEntry(entry) {
@@ -71,6 +99,22 @@ function entryKeyOf(entry) {
   return key === null ? "" : key;
 }
 
+// 门口格的身份：用来数「同一个门口格撞了几次」。
+function tileKeyOf(entry) {
+  if (!entry || typeof entry !== "object") return "";
+  const x = Number(entry.x);
+  const y = Number(entry.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "";
+  return Math.round(x) + "," + Math.round(y) + ",z" + Math.round(Number(entry.z) || 0);
+}
+
+// 计「撞了几次」用的 key：objectKey 优先（同一扇门），没有 objectKey 才退回门口格。
+function strikeKeyOf(entry) {
+  const openKey = entryKeyOf(entry);
+  if (openKey !== "") return openKey;
+  return tileKeyOf(entry);
+}
+
 function sameBuildingAs(entry, pos) {
   if (!entry || !pos) return false;
   if (
@@ -88,26 +132,79 @@ function sameBuildingAs(entry, pos) {
   return false;
 }
 
+// ── 「刚离开的楼」记忆的读写 ─────────────────────────────────────────────────
+// buildingDefId 是「房型」不是「这一栋」（同款民居共用一个 defId），所以判同一栋时
+// 两边都有 buildingId 就只比 buildingId，都没有才退到 defId —— 免得把隔壁同款民居也跳掉。
+function rememberBuilding(src, x, y, z) {
+  const safe = src && typeof src === "object" ? src : {};
+  const bid = safe.buildingId;
+  const did = safe.buildingDefId;
+  LAST_BLD.idKey =
+    bid !== null && bid !== undefined && String(bid) !== "" ? "b:" + String(bid) : "";
+  LAST_BLD.defKey =
+    did !== null && did !== undefined && String(did) !== "" ? "d:" + String(did) : "";
+  LAST_BLD.tileKey = tileKeyOf(safe);
+  LAST_BLD.x = lib.numOf(x, lib.numOf(safe.x, 0));
+  LAST_BLD.y = lib.numOf(y, lib.numOf(safe.y, 0));
+  LAST_BLD.z = Math.round(lib.numOf(z, lib.numOf(safe.z, 0)));
+}
+
+function identityMatchesLast(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (LAST_BLD.tileKey === "") return false;
+  const bid = entry.buildingId;
+  const entryId = bid !== null && bid !== undefined && String(bid) !== "" ? "b:" + String(bid) : "";
+  if (entryId !== "" && LAST_BLD.idKey !== "") return entryId === LAST_BLD.idKey;
+  const did = entry.buildingDefId;
+  const entryDef = did !== null && did !== undefined && String(did) !== "" ? "d:" + String(did) : "";
+  if (entryDef !== "" && LAST_BLD.defKey !== "") return entryDef === LAST_BLD.defKey;
+  return false;
+}
+
+// 这扇开口是不是「我刚进过/刚离开的那栋楼的门口」：同栋 + 离我或离我出来的那扇门 < 6 格。
+// 人在室外时 state.buildingId 是 null，sameBuildingAs 判不出来 —— 这条就是补那个缺口的。
+function recentlyLeftBuild(entry, pos) {
+  if (!identityMatchesLast(entry)) return false;
+  const entryX = lib.numOf(entry.x, 0);
+  const entryY = lib.numOf(entry.y, 0);
+  const here = lib.dist2d(lib.numOf(pos.x, 0), lib.numOf(pos.y, 0), entryX, entryY);
+  const fromDoor = lib.dist2d(LAST_BLD.x, LAST_BLD.y, entryX, entryY);
+  return Math.min(here, fromDoor) < RECENT_BUILDING_RADIUS;
+}
+
 // 「下一栋」的入口：只认 exterior:true（通外），跳过已搜过的楼、跳过进不去的开口，
-// 也跳过人当前所在这一栋。
+// 也跳过人当前所在这一栋、以及刚进去/刚出来的那一栋的门口。
 // 顺带把「人就在这栋里」的门窗记成已访问，免得出来以后又一头扎回同一栋。
-function pickEntry(raw, visited, blocked) {
+// skipped 只用于给前台写人话理由（为什么这 5 格里没有一扇门可用）。
+function pickEntry(raw) {
   const pos = lib.playerPos(raw);
   const entries = lib.entryCandidates(raw); // 已按 门(开)→门→窗 排序，同档按距离
+  const skipped = { searched: 0, recent: 0, blocked: 0, inside: 0 };
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (!entry || entry.exterior !== true) continue;
     const openKey = entryKeyOf(entry);
-    if (openKey !== "" && blocked[openKey] === true) continue; // 试过进不去的门/窗别再撞
+    if (openKey !== "" && BLOCKED[openKey] === true) {
+      skipped.blocked += 1;
+      continue; // 撞够次数/确认进不去的门别再走
+    }
     const key = keyOfEntry(entry);
-    if (key !== null && visited[key] === true) continue;
-    if (sameBuildingAs(entry, pos)) {
-      if (key !== null) visited[key] = true;
+    if (key !== null && VISITED[key] === true) {
+      skipped.searched += 1;
       continue;
     }
-    return { entry, key };
+    if (sameBuildingAs(entry, pos)) {
+      if (key !== null) VISITED[key] = true;
+      skipped.inside += 1;
+      continue;
+    }
+    if (recentlyLeftBuild(entry, pos)) {
+      skipped.recent += 1;
+      continue; // 刚搜完/刚出来的那栋楼的门口：不回头
+    }
+    return { entry, key, skipped };
   }
-  return null;
+  return { entry: null, key: null, skipped };
 }
 
 // ── 探路方向 ────────────────────────────────────────────────────────────────
@@ -167,6 +264,22 @@ function wanderDir(raw) {
   return refined || calm || shelter || lib.pickEscapeDir(raw, null) || "N";
 }
 
+// 探路时不许正对着「刚离开的那扇门」走：那正是把身体拉回门口的第一步。
+// 只在地标方向恰好等于「回那扇门」时生效，且只转一个方位，不改变大方向。
+function avoidLastLeft(raw, dir) {
+  if (!dir || LAST_BLD.tileKey === "") return dir;
+  const pos = lib.playerPos(raw);
+  const gap = lib.dist2d(pos.x, pos.y, LAST_BLD.x, LAST_BLD.y);
+  if (!(gap < RECENT_BUILDING_AVOID)) return dir;
+  const toward = lib.dirBetween(pos.x, pos.y, LAST_BLD.x, LAST_BLD.y);
+  if (!toward || dir !== toward) return dir;
+  const right = lib.turnDir(dir, 1);
+  if (right && right !== dir && !dirTooHot(raw, right)) return right;
+  const left = lib.turnDir(dir, -1);
+  if (left && left !== dir && !dirTooHot(raw, left)) return left;
+  return lib.turnDir(dir, 2);
+}
+
 // 一段探路的真实步长：永远 ≤ WANDER_HOP_MAX（≤ 快照半径那一档），不许出现「一步远过眼睛」。
 function hopDist(want) {
   const raw = lib.numOf(want, WANDER_HOPS);
@@ -208,6 +321,46 @@ function hasBackBag(raw) {
     return true;
   }
   return lib.currentBackBag(raw) !== null;
+}
+
+// ── 小步探路（一段 5 格，走完立刻重看门窗）────────────────────────────────────
+// 抽成协程是因为「门口撞够次数、先离开这一带」也要复用同一套走法，
+// 不能另抄一份 nav_head 参数（抄一份 = 以后只改一处，另一处静默漂移）。
+function* wanderHop(ctx, raw, label) {
+  const dir = avoidLastLeft(raw, wanderDir(raw));
+  const mark = nearestLandmark(raw);
+  const where = mark && mark.name
+    ? "（对准 " + mark.name + " " + Math.round(lib.numOf(mark.distance, 0)) + " 格）"
+    : "";
+  const dist = hopDist(WANDER_HOPS);
+  yield ctx.emit(label + "朝 " + dir + " 走 " + dist + " 格" + where + "，走完立刻重看门窗", "act");
+  const walked = yield ctx.call("nav_head", {
+    dir,
+    dist,
+    run: false,
+    allowHop: true,
+    allowWindow: false,
+    threatGuard: true,
+    bleedGuard: true,
+  });
+  if (!walked || walked.ok !== true) {
+    // 这个方向推不动（墙/栅栏/路堵），换一条能挣开的路，别在原地白耗一段额度。
+    // 同样只走一小步：绕路也要保持「走几步就重看门窗」的节奏。
+    const alt = lib.pickEscapeDir(raw, null);
+    if (alt && alt !== dir) {
+      yield ctx.call("nav_head", {
+        dir: alt,
+        dist: hopDist(WANDER_HOPS),
+        run: false,
+        allowHop: true,
+        allowWindow: false,
+        threatGuard: true,
+        bleedGuard: true,
+      });
+    }
+    return false;
+  }
+  return true;
 }
 
 // ── 进屋 ────────────────────────────────────────────────────────────────────
@@ -303,7 +456,10 @@ function* enterBy(ctx, entry) {
   if (isOutsideNow(ctx)) {
     return { ok: false, reason: "开门/翻窗后仍在室外" };
   }
-  return { ok: true, key: keyOfEntry(entry) };
+  // 真的进屋了：把这栋楼记成「最近进过的楼」（出来以后靠它 + 6 格判据不再回头）。
+  const inside = lib.playerPos(ctx.raw() || {});
+  rememberBuilding(entry, entry.x, entry.y, entry.z);
+  return { ok: true, key: keyOfEntry(entry), at: { x: inside.x, y: inside.y } };
 }
 
 // ── 离楼 ────────────────────────────────────────────────────────────────────
@@ -378,6 +534,7 @@ function* exitAttempt(ctx, exit) {
   }
 
   if (isOutsideNow(ctx)) {
+    rememberLeaving(exit);
     return { ok: true, via: exit.type === "door" ? "走门离楼" : "翻窗离楼" };
   }
 
@@ -405,9 +562,19 @@ function* exitAttempt(ctx, exit) {
   }
 
   if (isOutsideNow(ctx)) {
+    rememberLeaving(exit);
     return { ok: true, via: exit.type === "door" ? "走门离楼" : "翻窗离楼" };
   }
   return { ok: false, why: label + " " + at + " 过去了还是没出去" };
+}
+
+// 刚踏出门槛的那一刻：记住这栋楼 + 这扇门的格子。
+// 之后 pickEntry 见到「同栋且 6 格内」的开口直接跳过，探路也不许正对着它走 ——
+// 这正是「刚出来又被 door_auto_close 拉回门口」那条拉锯的除根处。
+function rememberLeaving(exit) {
+  rememberBuilding(exit, exit.x, exit.y, exit.z);
+  const key = keyOfEntry(exit);
+  if (key !== null) VISITED[key] = true;
 }
 
 // 楼内换位置：只借内部门当路标（lib.interiorWaypoints），永远不当出口。
@@ -561,16 +728,25 @@ function coordsOf(pos) {
   return "(" + Math.round(pos.x) + "," + Math.round(pos.y) + ")";
 }
 
+function skipNote(skipped) {
+  if (!skipped) return "";
+  const bits = [];
+  if (skipped.searched > 0) bits.push("已搜过 " + skipped.searched + " 栋");
+  if (skipped.recent > 0) bits.push("刚搜完/刚出来 " + skipped.recent + " 栋");
+  if (skipped.blocked > 0) bits.push("撞不进去 " + skipped.blocked + " 扇");
+  if (skipped.inside > 0) bits.push("人就在里面 " + skipped.inside + " 扇");
+  return bits.length > 0 ? "（跳过：" + bits.join("、") + "）" : "";
+}
+
 export function* run(params, ctx) {
   const opts = params || {};
   const maxBuildings = Math.max(1, Math.min(20, Math.round(lib.numOf(opts.maxBuildings, 6))));
   const maxContainers = Math.max(1, Math.min(40, Math.round(lib.numOf(opts.maxContainers, 12))));
   const maxItems = Math.max(1, Math.min(25, Math.round(lib.numOf(opts.maxItems, 10))));
 
-  const visited = {};  // 真正进屋搜过的楼（只有 enterBy 成功才写）
-  const blocked = {};  // 试过进不去的门/窗（按 objectKey），避免在同一扇门上来回撞
-  let searched = 0;    // 真的进屋搜过的栋数
-  let wandered = 0;    // 探路（找新楼）段数
+  // VISITED / BLOCKED / STRIKES 是模块顶层的持久表：跨 run 不清空。
+  let searched = 0;    // 本次 run 真的进屋搜过的栋数
+  let wandered = 0;    // 本次 run 探路（找新楼）段数
   let lastReason = "";
 
   // 硬上限：每栋楼最多 3 步（找门/进屋 + 搜 + 出楼），再加满额探路额度兜底，
@@ -591,9 +767,9 @@ export function* run(params, ctx) {
     }
 
     // 候选入口先算出来：下面「尸群太近就撤」要用它判断「近处就有可冲刺的门口」。
-    // pickEntry 只是读快照 + 记 visited，纯计算，放到前面没有副作用。
-    const pick = pickEntry(raw, visited, blocked);
-    const dashPlan = pick === null ? null : lib.entryDashPlan(raw, pick.entry);
+    // pickEntry 只是读快照 + 读/写持久表，纯计算，放到前面没有副作用。
+    const pick = pickEntry(raw);
+    const dashPlan = pick.entry === null ? null : lib.entryDashPlan(raw, pick.entry);
 
     // 终止 3：6 格内站着 3 只以上僵尸，街区不是现在该扫的地方。
     // 例外：8 格内就有一扇已确认可通的外墙门/窗（dashPlan.dash）—— 这正是「被尸群挡在门口」的
@@ -631,51 +807,21 @@ export function* run(params, ctx) {
       continue;
     }
 
-    if (pick === null) {
+    if (pick.entry === null) {
       // 没候选 ≠ 没楼：doors 快照只有 5 格半径，站在空地/街心时它永远是空的。
       // 所以只走「小于快照半径」的一小步（WANDER_HOPS=5），然后立刻回到循环顶部重读快照、
       // 重新 pickEntry —— 任何一栋房子只要进了 5 格半径就会被当场抓住。
       // 走 14 格的时代（第 69 代）等于蒙着眼睛穿过好几排民居，整代一栋楼都没进。
       if (wandered >= WANDER_LIMIT) {
         lastReason = lastReason ||
-          "朝可搜地标走了 " + wandered + " 段（每段 ≤ " + WANDER_HOP_MAX + " 格）仍没有没搜过的建筑门窗";
+          "朝可搜地标走了 " + wandered + " 段（每段 ≤ " + WANDER_HOP_MAX + " 格）仍没有没搜过的建筑门窗" +
+          skipNote(pick.skipped);
         break;
       }
       wandered += 1;
-      const dir = wanderDir(raw);
-      const mark = nearestLandmark(raw);
-      const where = mark && mark.name ? "（对准 " + mark.name + " " + Math.round(lib.numOf(mark.distance, 0)) + " 格）" : "";
-      const dist = hopDist(WANDER_HOPS);
-      yield ctx.emit(
-        "5 格内没有没搜过的门窗，第 " + wandered + "/" + WANDER_LIMIT + " 段朝 " + dir + " 走 " +
-          dist + " 格" + where + "，走完立刻重看门窗",
-        "act"
-      );
-      const walked = yield ctx.call("nav_head", {
-        dir,
-        dist,
-        run: false,
-        allowHop: true,
-        allowWindow: false,
-        threatGuard: true,
-        bleedGuard: true,
-      });
-      if (!walked || walked.ok !== true) {
-        // 这个方向推不动（墙/栅栏/路堵），换一条能挣开的路，别在原地白耗一段额度。
-        // 同样只走一小步：绕路也要保持「走几步就重看门窗」的节奏。
-        const alt = lib.pickEscapeDir(raw, null);
-        if (alt && alt !== dir) {
-          yield ctx.call("nav_head", {
-            dir: alt,
-            dist: hopDist(WANDER_HOPS),
-            run: false,
-            allowHop: true,
-            allowWindow: false,
-            threatGuard: true,
-            bleedGuard: true,
-          });
-        }
-      }
+      const before = coordsOf(lib.playerPos(raw));
+      yield* wanderHop(ctx, raw, "第 " + wandered + "/" + WANDER_LIMIT + " 段（" + before + " 五格内没有可走的门窗" +
+        skipNote(pick.skipped) + "）");
       continue; // 下一帧的 5 格门窗快照就是新位置周围的，立刻重新挑入口
     }
 
@@ -687,18 +833,33 @@ export function* run(params, ctx) {
     );
 
     const entered = yield* enterBy(ctx, entry);
+    const strikeKey = strikeKeyOf(entry);
     if (!entered.ok) {
-      // 进不去只记「这扇门窗别再来」，不记成已搜过的楼（同一栋楼的另一扇门还有机会）。
-      const openKey = entryKeyOf(entry);
-      if (openKey !== "") blocked[openKey] = true;
+      // 撞一次就记一次：同一个门口累计撞满 STRIKE_LIMIT 次就不再往这儿走，
+      // 并且当场走一小步离开这一带 —— 这一条就是「同一门口拉锯几十次」的止血钳。
+      const strikes = lib.numOf(STRIKES[strikeKey], 0) + 1;
+      if (strikeKey !== "") STRIKES[strikeKey] = strikes;
       lastReason = "进不去 " + coordsOf(entry) + "：" + entered.reason;
-      yield ctx.emit(lastReason + "，换下一栋", "warn");
+      const openKey = entryKeyOf(entry);
+      if (strikes >= STRIKE_LIMIT) {
+        if (openKey !== "") BLOCKED[openKey] = true;
+        yield ctx.emit(
+          lastReason + "（这个门口已经撞了 " + strikes + " 次，标记别再走），先离开这一带", "warn"
+        );
+        if (wandered < WANDER_LIMIT) {
+          wandered += 1;
+          yield* wanderHop(ctx, ctx.raw() || {}, "第 " + wandered + "/" + WANDER_LIMIT + " 段（离开撞不进去的门口）");
+        }
+        continue;
+      }
+      yield ctx.emit(lastReason + "，换下一个开口", "warn");
       continue;
     }
 
-    // 真进屋了才记 visited。
+    // 真进屋了才记 visited（持久表：下一次 run 也不会再把这栋当新楼）。
     const visitedKey = entered.key !== null && entered.key !== undefined ? entered.key : pick.key;
-    if (visitedKey !== null && visitedKey !== undefined) visited[visitedKey] = true;
+    if (visitedKey !== null && visitedKey !== undefined) VISITED[visitedKey] = true;
+    if (strikeKey !== "") delete STRIKES[strikeKey]; // 这扇门是能进的，把之前的不顺抹掉
 
     searched += 1;
     yield ctx.emit("进屋了，开始翻柜子", "act");

@@ -122,9 +122,9 @@
       "summary": "state.health 是 0..1 比例、state.bodyHealth 是 0..100 百分比，两者并存；此前 numOf(state.health, 100) 得到 1 再与 60 比较导致满血被误判濒死。新增 lib/metrics.js 统一出口（0..100 百分比），并把这个坑写进文件头注释，供后…"
     },
     "skills/search_area.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "原始 doors 快照只有 5 格半径，而探路一步 nav_head 14 格：这 14 格期间协程拿不到新快照，路过的房子一栋都抓不住（第 69 代实测从 (2152,6088) 一路走到 (2081,6053)，整代一栋楼没进）。把 WANDER_HOPS 降到 5（硬上限 6）、WANDER_LIMIT 提到 …"
+      "summary": "visited{} / blocked{} 之前是 run() 内的局部对象，每次重跑就清空；而人在室外时 state.buildingId 为 null，pickEntry 的 sameBuildingAs 判不出「这就是刚搜完的那栋」，出生楼被反复当成新楼：(2151,6095) 室外实测反复 navigate/…"
     },
     "lib/navdrive.js": {
       "version": 1,
