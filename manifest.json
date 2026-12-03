@@ -127,9 +127,9 @@
       "summary": "isWater 的最后一行是 holdsFluid，把「能装液体的空容器」也算成水，与文件头「water 档 = 真的装着能喝的水」自相矛盾；tierOf 因此把空纸杯 / 空玻璃杯 / 空热水瓶排进 water 档（4e6）排在螺丝刀（3e6）之前。改为 isWater / isDrinkable 都只认 hold…"
     },
     "skills/march.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "march 的 nav_head 与 trek 是同一类位移命令，同样会把 guard 正在生效的 grabbed_hold_peel 顶掉（本代 trek 实测：僵尸从拉开状态回到 0.43 米）。在主循环唯一的 nav_head 之前接上同一道贴身闸：判据 lib.armBandThreat、让路 lib.hol…"
+      "summary": "本代铁证：march 报「10 段都被近距离战斗打断」而最近僵尸 47.84 米、armed=false、intent=null、lease=0，combat.targetId 11413 不在 nearestZombies 里。旧①号判据只读 control.combat.stance 非空 + 相名，正是 mt-…"
     },
     "lib/stamina.js": {
       "version": 1,
