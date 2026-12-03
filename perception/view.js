@@ -28,6 +28,24 @@ const WALKABLE_CLEAR = 5;
 /** landmarks 每帧只看最近的几条，够导航挑目标就行。 */
 const LANDMARK_LIMIT = 5;
 
+/**
+ * landmarksTop 的条数：按**价值算分**排出来的前几名（第 39 代）。
+ * 与 LANDMARK_LIMIT 是两件不同的事：「最近的几条」和「最值得跑一趟的几条」不一定是同一批人。
+ * 现场铁证（同一帧 raw.landmarks 六条）：最近的五条是学校 22.8、消防局 77.3、教堂 175.7、
+ * 废车场 198.3、警察局 230.3 —— 一个 400 格内的超市只要排在第 6 位，
+ * 「按距离取 5 条」就会把它整个剪掉，技能于是永远看不见那个「一次补齐吃喝」的地方。
+ */
+const LANDMARK_TOP_LIMIT = 5;
+
+/**
+ * 一张地标表最多归一整这么多条：raw.landmarks 正常只有几条到十几条，
+ * 这个封顶只为防病态帧（几百条）把 5ms 预算撑爆，正常帧一条都不会被剪。
+ */
+const LANDMARK_SCAN_LIMIT = 64;
+
+/** 摘要尾巴那句括号里最多留几个字，别让一句价值描述把摘要撑成一本书。 */
+const LANDMARK_VALUE_MAX = 28;
+
 /** 数「现场还能不能弄到布」时，容器只算这个半径以内的（格）。 */
 const CLOTH_SOURCE_RADIUS = 8;
 
@@ -269,38 +287,153 @@ function needTags(vitals, needs) {
   return tags.join(" ");
 }
 
+/* ── 地标：距离与价值两套排法（第 39 代）──────────────────────────── */
+
 /**
- * 最近的地标。开局 raw.landmarks 常常是空数组，那就老实返回空数组，
- * 让 summaryText 一句话都不说，而不是拿 undefined 拼出一句假线索。
+ * 把 raw.landmarks 归一成一张**只含标量**的本地表（字段缺失就写 null，绝不拼出 undefined）。
+ *
+ * 价值分直接问 lib/travel.landmarkScore —— 全仓只有那一张价值表
+ * （种类分 + value 文字线索 − 距离代价），本文件**不再持有第二份口径**。
+ * 现场 raw.landmarks.value 是给人看的一句话（「大书包、图书杂志、食堂食物」），
+ * 所以 value 原样保留成字符串：摘要要靠它说「能拿到什么」。
+ *
+ * 归一一次、两套排序共用，避免「最近 5 条」和「最值 5 条」各扫一遍原始表。
+ * 已知字段缺失（kind / name / x / y / distance / direction）时安静降级，不抛错、不编造。
  */
-function readLandmarks(root) {
+function landmarkRowsOf(root) {
   const source = Array.isArray(root.landmarks)
     ? root.landmarks
     : lib.asList((root.landmarks || {}).landmarks);
-  const entries = [];
+  const scoreFn = typeof lib.landmarkScore === "function" ? lib.landmarkScore : null;
+  const rows = [];
   for (const mark of source) {
-    if (!mark) continue;
+    if (!mark || typeof mark !== "object") continue;
     const kind = textOf(mark.kind);
-    const name = textOf(mark.name) || kind || "地标";
-    const distance = roundOrNull(mark.distance, 1);
-    entries.push({
+    rows.push({
       id: mark.id === undefined ? null : plainValue(mark.id),
       kind: kind,
-      name: name,
+      name: textOf(mark.name) || kind || "地标",
       value: plainValue(mark.value),
       x: roundOrNull(mark.x, 0),
       y: roundOrNull(mark.y, 0),
       direction: textOf(mark.direction),
-      distance: distance
+      distance: roundOrNull(mark.distance, 1),
+      // 算分缺失（lib 那一块取不到）就是 null：排序自动退回按距离，绝不假装 0 分。
+      score: scoreFn ? scoreFn(mark) : null
     });
+    if (rows.length >= LANDMARK_SCAN_LIMIT) break;
   }
-  entries.sort((left, right) => {
-    const a = left.distance === null ? Infinity : left.distance;
-    const b = right.distance === null ? Infinity : right.distance;
-    if (a !== b) return a - b;
-    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
-  });
-  return entries.slice(0, LANDMARK_LIMIT);
+  return rows;
+}
+
+/** 距离读不到就当「无穷远」——它排在最后，但不会被判死。 */
+function landmarkDistance(entry) {
+  const distance = entry ? entry.distance : null;
+  return isNum(distance) ? distance : Infinity;
+}
+
+/** 价值分读不到就当「最低」——同样不判死，只是排在后面。 */
+function landmarkScoreOf(entry) {
+  const score = entry ? entry.score : null;
+  return isNum(score) ? score : -Infinity;
+}
+
+function landmarkNameOf(entry) {
+  return entry && typeof entry.name === "string" ? entry.name : "";
+}
+
+/** 近的先，同距离按名字：与旧版逐字一致的比较器。 */
+function byNearest(left, right) {
+  const a = landmarkDistance(left);
+  const b = landmarkDistance(right);
+  if (a !== b) return a - b;
+  const leftName = landmarkNameOf(left);
+  const rightName = landmarkNameOf(right);
+  return leftName < rightName ? -1 : leftName > rightName ? 1 : 0;
+}
+
+/** 分高的先，同分近的先，再同分按名字：与 lib/travel.rankLandmarks 同一条比较顺序。 */
+function byValue(left, right) {
+  const a = landmarkScoreOf(left);
+  const b = landmarkScoreOf(right);
+  if (a !== b) return b - a;
+  const da = landmarkDistance(left);
+  const db = landmarkDistance(right);
+  if (da !== db) return da - db;
+  const leftName = landmarkNameOf(left);
+  const rightName = landmarkNameOf(right);
+  return leftName < rightName ? -1 : leftName > rightName ? 1 : 0;
+}
+
+/**
+ * 地标板：一次归一，两份视图。
+ *   · nearest —— 最近的 LANDMARK_LIMIT 条（signals.landmarks，语义与旧版一字不差：按距离）；
+ *   · top     —— 算分最高的 LANDMARK_TOP_LIMIT 条（signals.landmarksTop，技能挑宏观目的地用）。
+ *
+ * 排序优先委托 lib.travel.rankLandmarks（唯一那份算分实现），
+ * 取不到时用本文件字面相同的比较器兜底，两条路都不会让地标凭空消失。
+ * 空表 / 字段缺失都只是安静返回空数组 —— 摘要一句话都不说，绝不报错。
+ */
+function readLandmarkBoard(root) {
+  const rows = landmarkRowsOf(root || {});
+  const nearest = rows.slice(0, rows.length).sort(byNearest).slice(0, LANDMARK_LIMIT);
+
+  let ordered;
+  const rank = typeof lib.rankLandmarks === "function" ? lib.rankLandmarks : null;
+  if (rank) {
+    const ranked = lib.asList(rank(rows, null, {}));
+    ordered = ranked.length === rows.length ? ranked : rows.slice(0, rows.length).sort(byValue);
+  } else {
+    ordered = rows.slice(0, rows.length).sort(byValue);
+  }
+  return { nearest: nearest, top: ordered.slice(0, LANDMARK_TOP_LIMIT) };
+}
+
+/** 两个地标是不是同一个地方：有 id 比 id，没 id 比「名字 + 坐标」。 */
+function sameLandmark(left, right) {
+  if (!left || !right) return false;
+  if (left.id !== null && right.id !== null && left.id !== undefined && right.id !== undefined) {
+    return String(left.id) === String(right.id);
+  }
+  if (landmarkNameOf(left) !== landmarkNameOf(right)) return false;
+  return left.x === right.x && left.y === right.y;
+}
+
+/** 方位词：raw 给英文罗盘字母就翻成中文，给的已经是「西 / 西南」就原样用。 */
+function landmarkPlaceWord(direction) {
+  const text = textOf(direction);
+  if (text === null) return "";
+  const upper = text.toUpperCase();
+  const cn = DIR_CN[upper];
+  return typeof cn === "string" ? cn : text;
+}
+
+/** 括号里那句「能拿到什么」：value 是真的文字才写，数字 / 缺失一律不出现。 */
+function landmarkValueNote(entry) {
+  const value = entry ? entry.value : null;
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (text === "") return "";
+  const clipped = text.length > LANDMARK_VALUE_MAX ? `${text.slice(0, LANDMARK_VALUE_MAX)}…` : text;
+  return `（${clipped}）`;
+}
+
+/**
+ * 摘要尾巴那句：「西面 23 格有学校（大书包、图书杂志、食堂食物）」。
+ *
+ * 说的是**算分第一**的那个地标（lib/travel 的算分，全仓唯一那份），
+ * 也就是「下一个宏观目的地值不值得跑一趟」的答案。距离 / 名字缺失就整句不出现 ——
+ * 缺数据不许编一个「0 格」出来骗观众。
+ */
+function valueLandmarkTail(board) {
+  const top = board && Array.isArray(board.top) && board.top.length > 0 ? board.top[0] : null;
+  if (!top) return "";
+  if (!isNum(top.distance)) return "";
+  const span = Math.max(0, Math.round(top.distance));
+  const word = landmarkPlaceWord(top.direction);
+  const where = word === "" ? "" : `${word}面 `;
+  const name = landmarkNameOf(top) || "地标";
+  return ` ${where}${span} 格有${name}${landmarkValueNote(top)}`;
 }
 
 function sectorRank(dir) {
@@ -878,7 +1011,12 @@ function routeText(sectors, raw) {
   return `可走方向 ${dirs.join("/")} ${reach} 格`;
 }
 
-function landmarkText(landmarks) {
+/**
+ * 「最近地标 学校 23m」——旧的按距离那一句，语义与第 39 代之前一字不差。
+ * 尾巴那句「西面 23 格有学校（…）」说的是算分第一的地标；
+ * 两者指同一个地方时由 project 里的 nearestMarkLine 把这一句让出去，避免同一件事说两遍。
+ */
+function nearestLandmarkText(landmarks) {
   if (landmarks.length === 0) return "";
   const first = landmarks[0];
   if (first.distance === null) return `最近地标 ${first.name}`;
@@ -1030,6 +1168,12 @@ export function project(raw) {
   // 门窗 + 容器只遍历一次：计数、最近门距离、箱内件数、锁着几扇、
   // 可翻 / 锁死的窗、每一扇锁门的方位都在这里出（第 37 代：方位要脚下这一格，所以把 state 传进去）。
   const openings = readOpenings(openingsList, boxes, state);
+  // 地标表也只归一一次，两套排法共用（第 39 代）：
+  //   · nearest —— 最近的 5 条（signals.landmarks，旧语义不变）；
+  //   · top     —— 算分最高的 5 条（signals.landmarksTop，技能挑宏观目的地用）。
+  const landmarkBoard = readLandmarkBoard(root);
+  // 摘要末尾那句「西面 23 格有学校（…）」；地标为空 / 缺距离时就是空串，一句话都不说。
+  const landmarkTail = valueLandmarkTail(landmarkBoard);
 
   const vitals = {
     // 第 36 代：只认真正的数字。旧写法 lib.roundNumber(state.bodyHealth) 在字段缺失时
@@ -1111,7 +1255,10 @@ export function project(raw) {
     // 这样「桥掉了」这件事在信号里也查得到，不必再去下钻原始快照。
     control: bridge,
     // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
-    landmarks: readLandmarks(root),
+    // landmarks 仍是按距离的最近 5 条（旧语义）；landmarksTop 是第 39 代新增的按价值算分前 5 条，
+    // 每条都是 { id, kind, name, value, x, y, direction, distance, score }。
+    landmarks: landmarkBoard.nearest,
+    landmarksTop: landmarkBoard.top,
     // 第 38 代：clearDist 仍是原始几何净空；doorDist / doorState 是新带的线索，
     // effectiveClear 由 routeText 折算后填进来（有效净空），绝不覆盖 clearDist。
     sectors: readSectors(root),
@@ -1134,8 +1281,13 @@ export function project(raw) {
   const feet = feetText(barefoot, feetWound);
   const openingsPart = openingsText(openings);
   const lockedPart = lockedDoorsText(openings);
+  // 尾巴那句已经点名了算分第一的地标时，就别再写一遍「最近地标 X」——
+  // 同一件事说两遍只会让直播间摘要更难读（第 39 代）。
+  const nearestMarkLine = landmarkTail !== "" && sameLandmark(landmarkBoard.nearest[0], landmarkBoard.top[0])
+    ? ""
+    : nearestLandmarkText(landmarkBoard.nearest);
   // routeText 拿 root 是为了把「几格处那扇门到底能不能过」问到 doors 快照（第 38 代）。
-  const extras = [gearText(signals.gear), routeText(signals.sectors, root), landmarkText(signals.landmarks)]
+  const extras = [gearText(signals.gear), routeText(signals.sectors, root), nearestMarkLine]
     .filter((piece) => piece !== "")
     .join(" ");
   // 第 36 代：生命段走 healthText —— 数字在时照旧「生命 100%」，
@@ -1144,6 +1296,7 @@ export function project(raw) {
   const world = extras === "" ? base : `${base} ${extras}`;
   // 桥没接管时，这句话必须落在最末尾：否则观众读到的是一份「正常」的身体，
   // 而每条 syscall 都在回 intent_lost。
-  const summaryText = `${world}${lockedPart}${controlText(bridge)}`;
+  // 第 39 代：地标那句（算分第一的地方 + 能拿到什么）紧贴着控制状态的告警之前落下。
+  const summaryText = `${world}${lockedPart}${landmarkTail}${controlText(bridge)}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }

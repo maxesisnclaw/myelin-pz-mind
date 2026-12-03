@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 19,
+      "version": 20,
       "revertCount": 0,
-      "summary": "第 38 代的收尾清理：上一版在 controlText 里给 faulted 那一行多包了一层 `bridge.faulted === true &&` 的重复判据（该分支已由外层 if 保证），输出与原先一字不差。这里把它还原成落地版原样，让本次改动只包含「可走方向的有效净空折算」，不留无关噪音。"
+      "summary": "补完上一提交留在 lib/travel.js 的另一半：view.js 现在把地标表归一一次，产出 signals.landmarks（最近 5 条，旧语义不变）与 signals.landmarksTop（按 lib/travel 的 landmarkScore / rankLandmarks 算分排出的前 5 条…"
     },
     "reflex/guard.js": {
       "version": 35,
