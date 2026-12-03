@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
+      "summary": "第 41、43 代两次死因相同：僵尸贴到 0.4~0.7 米时 reflex 下发的是步行 6~8 格 nav_head（步速不比僵尸快，退一步跟一步），或切 combat_stance(peel_retreat) 后原地站 5 秒被连咬 7 处、生命 55%→8%。本模块重写：贴脸一律 run:true 拉 12 …"
     },
     "lib/weapon.js": {
       "version": 2,
