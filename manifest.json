@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 1 世实测出一批精确阈值（导航 2.8/4.5 格中断、doors 5 格、急救 2.5 米、climb_window 假成功、空手 clear 零击杀）。整理成表，让下一世不必再用命去试。"
+      "summary": "第 73 代复核并新增了若干精确阈值：travel 每腿 3.0m 即返回、containers 仅 4 格导致假否定、peel 最空扇区指向城外、贴脸小距离导航被护栏抢占、被 7 只合围 12 秒 9 咬伤、查状态的时间成本；并给出「摘要有武器但 containers 报 0」时的正确取物流程。"
     },
     "knowledge/survival_playbook.md": {
       "version": 12,
