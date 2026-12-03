@@ -12,9 +12,9 @@
       "summary": "几何、8向罗盘、昼夜时钟与伤情汇总"
     },
     "lib/items.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "武器/背包/干净敷料/安全饮食/可撕衣物唯一真相源"
+      "summary": "weaponScore 原来耐久只占 35%，1/10 的圆头锤几乎和满耐久轮胎撬棍同分；改成 0.4+0.6*比例，并把「耐久 <20% = 不可用武器」统一成 lib 常量与判定，供感知与搜刮技能共用。"
     },
     "lib/menu.js": {
       "version": 1,
