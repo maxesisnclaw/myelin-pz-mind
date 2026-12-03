@@ -245,6 +245,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Georgie 负重上限只有 12 公斤（state.backBag 为 null），house_raid 会把容器类物品 transfer_item 进背包却从不 wear_item，于是背包成了死重、搜到三件就满。新增 skills/grab_bag.js：候选来自 raw.containers.containe…"
+    },
+    "skills/stock_dressings.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "上一代死于「有伤口时全屋没布」；make_bandage 只看伤口，永远不会在没伤时备货。本技能由预防触发（完全不读 injuries），用 lib.loot.tierOf / lib.isDressingItem 统一判据清点与选货，先撕包里的可撕布料、再翻 8 格内容器，撕布只认探针读到的 ISInventory…"
     }
   }
 }
