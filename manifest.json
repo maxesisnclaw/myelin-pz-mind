@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 36,
+      "version": 37,
       "revertCount": 3,
-      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
+      "summary": "第 41 代死因：僵尸贴到 0.28–0.6 米连咬 5 秒，guard 每帧都发同一条「走开 6 格」nav_head，还把自己正在跑的移动 abort 掉重发（轨迹里 6 次 abort/begin 交替），身体一步没挪、一刀没还手，7 处流血从 90% 掉到 0%。修法：贴脸且有武器时改用 combat_sta…"
     },
     "reflex/tactics.js": {
       "version": 12,
