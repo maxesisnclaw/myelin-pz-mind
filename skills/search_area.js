@@ -4,9 +4,12 @@ export const SKILL_META = {
     "Sweep a neighbourhood building by building: pick an unvisited building's exterior:true door/window, walk to it, " +
     "open the door or climb in (climb_window twice), run loot_building indoors, then leave through an exterior exit " +
     "(climb twice + nav_goto one tile outside + verify isOutside). Keeps its own visited{} of building ids so the same " +
-    "house is never cleared twice. Doors only show up inside a 5-tile snapshot radius, so when there is no candidate it " +
-    "hops up to 12 times (14 tiles each) toward the nearest landmark and re-picks after every hop. " +
-    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles.",
+    "house is never cleared twice. The last few tiles into a confirmed exterior door/window use a short dash " +
+    "(run:true, threatGuard:false) via lib.entryDashPlan so nav's 4.5-tile threat abort cannot bounce the player out of " +
+    "the doorway; long legs stay quiet with threatGuard:true. Doors only show up inside a 5-tile snapshot radius, so when " +
+    "there is no candidate it hops up to 12 times (14 tiles each) toward the nearest landmark and re-picks after every hop. " +
+    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a dasheable entrance " +
+    "is right there.",
   params: {
     maxBuildings: "how many buildings to fully search (default 6)",
     maxContainers: "containers per building handed to loot_building (default 12)",
@@ -174,26 +177,57 @@ function hasBackBag(raw) {
 // ── 进屋 ────────────────────────────────────────────────────────────────────
 // 走到入口格 → （锁门先解锁）开门 → 门用 nav_enter，窗用 climb_window 连两次。
 // 翻完还在室外且窗口给了里侧格，就再 nav_goto 一步进屋（insideSquare 有时与窗同格，跳过）。
+//
+// ── 第 71 代：最后 8 格改成「短冲刺进屋」─────────────────────────────────────
+// 实测死循环（消防局门口 (2074,6264)，门 open:true / locked:false / exterior:true，
+// 人就在 1.83 格内，一小时一次都没进屋）：
+//   control.events seq 916 与 930 都是 nav_interrupted_threat
+//     「two or more standing zombies within 4.5 tiles ahead or closing: walk interrupted」
+//   → nav_detour_begin mode=evade + peeled travelled 9.92 tiles（人被推出 20~30 格）
+//   → reflex/guard 立刻下发 combat/clear_pocket → preempted → navigate/goto → 又被中止 → 循环。
+// 也就是说：nav 自己的 threatGuard（前方 4.5 格内 2 只站立僵尸就中止步行）和 guard 的 peel
+// 针对同一批僵尸同时生效，叠成「走到门口就被推出去」的死圈，人永远晾在开阔地里。
+// 短距进屋必须反着读：这 8 格就是终点，而「开门进屋 + 随手关门」本身就是最有效的脱战手段
+// （墙一挡视线就断，动静也传不过墙）。在门口犹豫的每一秒才是真正的危险。
+// 判据全部集中在 lib.entryDashPlan（lib/doors.js）：8 格内 + 已确认可通的外墙门/窗 + 门前确有尸群
+// 才返回 dash=true（run:true / threatGuard:false）；长距离赶路、门前没人、锁死封死的开口
+// 一律回落到 run:false / threatGuard:true，安静步行。bleedGuard 在任何情况下都是 true。
 function* enterBy(ctx, entry) {
+  const plan = lib.entryDashPlan(ctx.raw() || {}, entry);
+  if (plan.dash) {
+    yield ctx.emit(
+      "门口有尸群，" + Math.round(plan.distance) + " 格冲刺进屋（这几格关掉导航威胁中止，进屋关门才是真脱战）",
+      "act"
+    );
+  }
+
   const navRes = yield ctx.call("nav_goto", {
     x: entry.x,
     y: entry.y,
     z: entry.z,
-    run: false,
+    run: plan.run,
     allowHop: true,
     allowWindow: entry.type === "window",
-    threatGuard: true,
+    threatGuard: plan.threatGuard,
     bleedGuard: true,
-    timeoutMs: 16000,
-    arrivalRadius: 1.4,
+    timeoutMs: plan.dash ? 7000 : 16000, // 冲刺必须是短动作，冲不到就退回安静走法
+    arrivalRadius: plan.dash ? 1.2 : 1.4,
   });
   if (!navRes || navRes.ok !== true) {
-    const approach = yield ctx.call("nav_approach", { x: entry.x, y: entry.y, z: entry.z, run: false, threatGuard: true });
+    const approach = yield ctx.call("nav_approach", {
+      x: entry.x,
+      y: entry.y,
+      z: entry.z,
+      run: false,
+      threatGuard: plan.threatGuard,
+    });
     if (!approach || approach.ok !== true) {
       return { ok: false, reason: "走不到入口 (" + Math.round(entry.x) + "," + Math.round(entry.y) + ")" };
     }
   }
 
+  // 抵达即进屋：开门 / 翻窗紧跟着做，绝不在门口站着犹豫（冲刺的噪音已经付出去了，
+  // 只有真的跨进门、把门带上，视线和声音才算被墙切断）。
   const fresh = freshDoor(ctx.raw() || {}, entry.objectKey) || entry;
   if (fresh.locked === true && fresh.open !== true) {
     yield ctx.call("door_toggle", { objectKey: entry.objectKey, op: "unlock" });
@@ -203,7 +237,7 @@ function* enterBy(ctx, entry) {
   }
 
   if (entry.type === "door") {
-    yield ctx.call("nav_enter", { x: entry.x, y: entry.y, run: false, threatGuard: true });
+    yield ctx.call("nav_enter", { x: entry.x, y: entry.y, run: false, threatGuard: plan.threatGuard });
   } else {
     for (let i = 0; i < ENTER_TRIES; i += 1) {
       yield ctx.call("climb_window", { objectKey: entry.objectKey });
@@ -223,7 +257,7 @@ function* enterBy(ctx, entry) {
         z: entry.z,
         run: false,
         allowHop: true,
-        threatGuard: true,
+        threatGuard: plan.threatGuard, // 已经跨过门槛，别再让 4.5 格中止把人推回街上
         bleedGuard: true,
         timeoutMs: 8000,
         arrivalRadius: 1.2,
@@ -346,10 +380,20 @@ export function* run(params, ctx) {
       );
     }
 
+    // 候选入口先算出来：下面「尸群太近就撤」要用它判断「近处就有可冲刺的门口」。
+    // pickEntry 只是读快照 + 记 visited，纯计算，放到前面没有副作用。
+    const pick = pickEntry(raw, visited, blocked);
+    const dashPlan = pick === null ? null : lib.entryDashPlan(raw, pick.entry);
+
     // 终止 3：6 格内站着 3 只以上僵尸，街区不是现在该扫的地方。
+    // 例外：8 格内就有一扇已确认可通的外墙门/窗（dashPlan.dash）—— 这正是「被尸群挡在门口」
+    // 的场景，此时把尸群当成进屋的理由而不是撤退的理由，让人冲进去关门脱战。
+    // 没有这条例外，第 71 代实测就是：门前 4 只站立僵尸 → 立刻 return done → 前台的技能链
+    // 又把身体送回门口 → 再次 done，一小时下来一栋楼都没进。
     const threats = lib.activeThreats(raw);
     const closeCount = threats.standingWithin(6);
-    if (closeCount >= 3) {
+    const dashReady = dashPlan !== null && dashPlan.dash === true;
+    if (closeCount >= 3 && !dashReady) {
       return ctx.done(
         "6 格内有 " + closeCount + " 只站立僵尸，先撤；在 " + coordsOf(pos) + "，已搜 " + searched + " 栋" +
           (lastReason ? "；" + lastReason : "")
@@ -375,7 +419,6 @@ export function* run(params, ctx) {
       continue;
     }
 
-    const pick = pickEntry(raw, visited, blocked);
     if (pick === null) {
       // 没候选 ≠ 没楼：doors 快照只有 5 格半径，站在空地/街心时它永远是空的。
       // 所以朝最近的建筑地标一路走，每走一段都回到循环顶部重读快照、重新 pickEntry。
@@ -421,7 +464,8 @@ export function* run(params, ctx) {
 
     const entry = pick.entry;
     yield ctx.emit(
-      "第 " + (searched + 1) + " 栋：去 " + coordsOf(entry) + " 的" + (entry.type === "door" ? "门" : "窗"),
+      "第 " + (searched + 1) + " 栋：去 " + coordsOf(entry) + " 的" + (entry.type === "door" ? "门" : "窗") +
+        (dashReady ? "（尸群挡在门口，" + Math.round(dashPlan.distance) + " 格冲刺进屋）" : ""),
       "act"
     );
 
