@@ -47,9 +47,9 @@
       "summary": "现场实证：架子上有威力 0.75 的哑铃，技能把它拿进包却没握上，最后握着 0.32 的开罐器仍回报「手上有了开罐器」。根因是用单次快照判定装备结果（装备是异步的，4Hz 快照还没轮到），且重试里调用 release_body 会主动交出身体。改为每次重新下发+回读，收尾诚实区分结果。"
     },
     "lib/value.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "新增 isRawCookableFood（有 food 字段、dangerousUncooked===true、rotten/burnt/poison/tainted 全 false），复用 isSafeFood 同一套字段口径并首行用 isEdibleFood 保证与「能吃」档互斥。isEdibleFood 对生肉…"
+      "summary": "新增全仓唯一的血量读数口径 healthPointsOf(raw, view)/healthPointsFrom(v)：state.bodyHealth 是 0–100 点数、state.health 是 0–1 比例（现场 bodyHealth=100、health=1），取值链最后一级必须做单位消歧 —— v>0…"
     },
     "skills/purge_dead_weight.js": {
       "version": 2,
