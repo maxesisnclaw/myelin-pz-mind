@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "同一现场第二层根因：10 秒里 guard 每几帧重发同一脚，输入没变所以输出永远是 N，撞墙成了稳定不动点。新增 escapeRanked(raw, {banned}) 交出完整优先顺序，escapeDir / escape / retreat / action 全部接受 banned；被拉黑的方位跳过，全部被拉黑…"
+      "summary": "第 45 代末段：guard 在 4.5 米发 zombie_near_retreat 用的是 run:false 步行 8 格，而普通僵尸步行与玩家同速，于是僵尸一直贴着 4 米不掉队，随后两只压到 0.3-0.5 米把生命从 91% 咬到 44.9%。给 retreat 加判据：最近的真威胁在 4 米内且 tar…"
     },
     "lib/weapon.js": {
       "version": 2,
