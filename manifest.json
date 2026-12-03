@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 42,
+      "version": 43,
       "revertCount": 3,
-      "summary": "第 46 代最后 4.6 秒 guard 一直挂着 clear_pocket：5 只僵尸压在 0.44~0.73 米，姿态一步没退，生命 87%→27.8%，伤口 2 处→7 处；同一条 reason 还把我手动下的 nav_head 立刻 abort 掉（黑盒 -5.4s 可见）。第 45 代加的 cornered…"
+      "summary": "第 47 代死因黑盒定位：「退无可退就还手」的守卫标志在被下发战斗姿态的同一帧被清掉，导致 cornered 每两帧翻转一次，guard 在 combat_stance 与 nav_head 之间以约 0.5 秒周期互相 abort，人全程站在 0.49 米不动、被咬成 7 处伤。改成持久锁存 + 单一时间轴 + 无…"
     },
     "reflex/tactics.js": {
       "version": 13,

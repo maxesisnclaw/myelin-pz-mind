@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 46 代：给「退无可退就还手」加时限）。
+ * reflex/guard.js —— 贴脸保命反射（第 47 代：修掉「打↔逃」自锁死循环）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -11,36 +11,47 @@
  *          guard 加 stuck 账本按帧号拉黑跑不动的方位。
  * 第 45 代：两只僵尸压在 0.55/0.69 米时「有未包扎流血伤口 → 永远不许还手」
  *          把唯一的脱身手段锁死。→ 加 cornered：贴身圈挤 2 只以上就还手。
+ * 第 46 代：cornered 无时限，变成站着被吃。→ 加 CORNERED_FIGHT_FRAMES /
+ *          CORNERED_BREAK_FRAMES（打 2 秒 → 逃 2 秒，交替）。
  *
- * ── 第 46 代要修的账：cornered 没有时间上限，变成站着被吃 ────────────
- * 黑盒末段（-6.6s → 0s）：
- *   [-6.6s] guard INTERRUPT nav_head -> combat_stance {clear_pocket} (cornered_fight_to_break_contact)
- *   [-5.4s] 我这边刚下的 nav_head 被同一条 reason 立刻 abort
- *   [-0.0s] 全程僵尸 0.44 ~ 0.73 米**一步没退**，生命 87% → 27.8%，
- *           伤口 2 处 → 7 处（手、前臂、上臂、上下躯干、头、颈）。
- * 也就是说：第 45 代加的 cornered 在「被 3~5 只夹死」时是个**死循环**——
- *   clear_pocket 在 0.46 米既推不开也挤不出，而它每 8 帧就续租一次，
- *   于是 guard 永远挂在 combat_stance 上，谁下的逃生指令都会被 abort。
- *   「退无可退就还手」本来是个**争取一次喘息**的短动作，不该变成永久姿态。
+ * ── 第 47 代要修的账：时限写了，但状态机在自毁，时限从没生效 ──────────
+ * 黑盒末段（-7.3s → 0s，僵尸全程停在 0.49 ~ 0.74 米）：
+ *   [-7.3s] guard -> combat_stance {clear_pocket} (cornered_fight_to_break_contact)
+ *   [-5.3s] guard INTERRUPT reason=zombie_at_arm_escape -> nav_head     ← 注意 reason
+ *   [-4.5s] guard -> combat_stance {clear_pocket} (cornered_fight_to_break_contact)
+ *   如此往复，生命 51% → 1.4%，伤口 1 处 → 7 处。
  *
- * 这一版给它装上硬时限与强制脱离窗口（两边都按帧数，不读时钟）：
- *   · 角斗最多连续 CORNERED_FIGHT_FRAMES(8 帧 ≈ 2 秒)；
- *   · 到点就**必须**脱离：开一个 CORNERED_BREAK_FRAMES(8 帧) 的脱离窗口，
- *     窗口里一律下发 run:true 的贴身冲刺（lib.flee.escape），不再续租 combat_stance；
- *   · 窗口过去还贴着脸，才允许再打一轮（打 2 秒 → 跑 2 秒，交替）。
- *   · 接触一解除（贴身圈里 0 只）立刻清账，下次重新从满额算起。
- * 这和第 43 代那条教训是同一条：**任何「原地处理」的分支都必须有时间上限**，
- * 否则它会把「逃生」永久地锁在门外。
+ * 关键证据：这几帧的 reason 是 `zombie_at_arm_escape`（**默认逃跑分支**），
+ * 而不是 `cornered_break_contact_window`。也就是说那些帧里 cornered 判定成了假。
+ * 根因是上一版 fight 分支里的这一行：
+ *     if (decision.action !== null) memo.guardEscapeBlocked = false;
+ * cornered 的成立条件依赖 guardEscapeBlocked，而这行在**下发战斗姿态的同一帧
+ * 就把它清掉**。于是：
+ *   第 N 帧   blocked=true  → cornered → 打 → 顺手把 blocked 清成 false
+ *   第 N+1 帧 contact=1、stuckDir=""、blocked=false → cornered 变假 → 默认逃跑
+ *            → interrupt:true → abort 掉上一帧刚下发的 combat_stance
+ *   第 N+8 帧 reconcileStuck 发现没挪动 → 重新置 blocked=true → 又进战斗
+ * 「打半秒 → 逃半秒 → 互相 abort」，身体一步没挪，第 46 代的时间上限根本没机会跑完。
+ *
+ * 第二个缺口：**单只僵尸贴身 + 血量 ≤ 70** 时没有任何分支负责还手
+ * （mayTradeBlows 卡 70 血，cornered 卡 latch），只剩「发起一次走不动的逃跑」。
+ * 站在四面墙里被咬，比挥斧头的期望损失大得多。
+ *
+ * 这一版的三处改动：
+ *   1. 锁存持久化：guardEscapeBlocked 只在**真的挪动了**或接触解除时清零，
+ *      绝不在下发姿态的那一帧自我清空（这就是死循环的引信）。
+ *   2. 单一时间轴：cornered 只走 corneredPhase（打 2 秒 → 逃 2 秒），
+ *      逃跑窗口用 FLEE_COOLDOWN 限流，不再每帧重发把上一脚顶掉。
+ *   3. 无路可逃就还手：逃跑窗口里 lib.flee.escape 给不出方向时，
+ *      不再返回空动作干耗，而是退回 clear_pocket 老实打（挥斧胜过站着挨咬）。
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
  * 整帧只扫一遍 nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 /
  * 1.3 米内只数 / 最近那只是否倒地或近战可达，不再反复调 hostilesWithin。
- * 对账（reconcileStuck）每帧只做一次，结果传给后面的分支复用。
  * 帧账本全是常数级读写，没有循环、没有数组重建。
  *
  * ── 保留的三条硬规则 ──────────────────────────────────────────
- * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格
- *     （第 46 代：retreat 不再奔跑 —— 一路狂奔会把整条街招来，本代就是这么死的）。
+ * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格。
  *     按 FLEE_COOLDOWN 限流；方向一律问 lib.flee.escapeRanked(raw, {banned})。
  * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、且已倒地或近战可达。
  * 三、姿态不粘着，且**任何战斗分支都有帧数上限**。
@@ -55,8 +66,7 @@ const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
 const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
 /**
  * 角斗的硬时限：最多连续这么多帧（4Hz → 2 秒）挂在 combat_stance 上。
- * 到点必须脱离 —— 否则 clear_pocket 在 0.46 米既推不开也挤不出，
- * 它会把「逃生」永久锁在门外（第 46 代 4.6 秒掉到 28% 的直接机制）。
+ * 到点必须脱离 —— 否则 clear_pocket 在 0.46 米既推不开也挤不出。
  */
 const CORNERED_FIGHT_FRAMES = 8;
 /** 强制脱离窗口：这么多帧里只许冲刺撤离，不许再续租战斗姿态。 */
@@ -186,10 +196,25 @@ function stuckBook(memo, raw) {
   return book;
 }
 
+/** 账本里还有没有仍然有效的拉黑方位 —— 有就说明「试过、挪不动」。 */
+function anyBanned(memo, raw) {
+  const book = memo.guardStuckDirs;
+  if (book === null || typeof book !== "object") return false;
+  const frame = frameOf(raw);
+  for (const dir of Object.keys(book)) {
+    const bannedAt = Number(book[dir]);
+    if (!Number.isFinite(frame)) return true;
+    if (Number.isFinite(bannedAt) && frame - bannedAt <= STUCK_TTL) return true;
+  }
+  return false;
+}
+
 /**
  * 对账：上一脚发出去之后人到底挪没挪。挪了清嫌疑；几乎没挪且已过 STUCK_FRAMES 帧，
  * 就把那个方位拉黑，并留下一笔 guardEscapeBlocked（= 身体证明自己挪不动）。
- * 返回被拉黑的方向，没有就是空串。
+ *
+ * 第 47 代：guardEscapeBlocked 是**持久锁存**，只有「真的挪动了」才清零。
+ * 谁都不许在别的地方把它抹掉 —— 那正是上一版死循环的引信。
  */
 function reconcileStuck(memo, raw) {
   const attempt = memo.guardEscapeAttempt;
@@ -318,39 +343,51 @@ export function step(view, raw, mem) {
   const info = scan(raw, view);
 
   if (info.nearest < ARM_REACH) {
-    // 每帧只对账一次，结果后面两个分支复用。
+    // 每帧只对账一次，结果后面几个分支复用。
     const stuckDir = reconcileStuck(memo, raw);
+    // 「身体证明自己挪不动」是持久锁存：只有真的挪动或接触解除才清零。
+    const blocked = memo.guardEscapeBlocked === true;
+    const cannotMove = blocked || stuckDir !== "";
+    // 账本里还有没过期的拉黑方位 = 前几帧试过、确实挪不动。
+    const noRoute = cannotMove || anyBanned(memo, raw);
 
-    // 贴身圈里 0 只 = 接触解除，角斗账本清空，下次重新从满额算起。
-    if (info.contact === 0) {
+    if (info.contact === 0 && !noRoute) {
+      // 贴身圈里 0 只且路是通的 = 接触解除，角斗账本清空，下次重新从满额算起。
       memo.guardCornered = null;
       memo.guardEscapeBlocked = false;
     }
 
     const cornered = healthOf(view, raw) > CORNERED_MIN_HEALTH
-      && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && (stuckDir !== "" || memo.guardEscapeBlocked === true)));
+      && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && noRoute));
 
     if (cornered) {
       const phase = corneredPhase(memo, raw);
+      const frame = frameOf(raw);
 
-      // ★ 第 46 代：打满 2 秒就必须脱离。窗口里只许冲刺，不许再续租姿态 ——
-      // clear_pocket 在 0.46 米推不开也挤不出，无限续租会把逃生永久锁在门外。
+      // ★ 必须脱离的窗口：只许冲刺撤离，绝不续租姿态。
+      //   限流 FLEE_COOLDOWN，避免每帧重发把上一脚顶掉（第 41 代的老坑）。
       if (phase === "break") {
+        const lastFlee = Number(memo.guardFleeFrame);
+        const cooled = !Number.isFinite(frame) || !Number.isFinite(lastFlee)
+          || frame - lastFlee >= FLEE_COOLDOWN_FRAMES;
         const move = lib.flee && typeof lib.flee.escape === "function" ? lib.flee.escape(raw) : null;
         if (move) {
-          memo.guardFleeFrame = frameOf(raw);
+          if (!cooled) return { interrupt: false, reason: "", action: null };
+          memo.guardFleeFrame = frame;
           return {
             interrupt: true,
             reason: "cornered_break_contact_window",
             action: issueEscape(memo, raw, move),
           };
         }
-        return { interrupt: false, reason: "", action: null };
+        // ★ 无路可逃（四面墙 / 全被拉黑）：退回老实还手。
+        //   站在原地看着被咬，损失远大于挥斧头硬换。
+        return stanceAction(memo, raw, "cornered_no_exit_fight");
       }
 
-      const decision = stanceAction(memo, raw, "cornered_fight_to_break_contact");
-      if (decision.action !== null) memo.guardEscapeBlocked = false;
-      return decision;
+      // 注意：这里**不再**清 guardEscapeBlocked。清掉就等于把下一帧的 cornered 掀翻，
+      // 让默认逃跑分支插进来 abort 掉刚下发的姿态 —— 那正是第 47 代的死循环。
+      return stanceAction(memo, raw, "cornered_fight_to_break_contact");
     }
 
     if (mayTradeBlows(view, raw, info)) {
@@ -358,14 +395,14 @@ export function step(view, raw, mem) {
     }
 
     // 默认路径：能跑就跑。限流，绝不顶掉自己正在跑的位移。
-    const frame = frameOf(raw);
     const lastFlee = Number(memo.guardFleeFrame);
-    if (Number.isFinite(frame) && Number.isFinite(lastFlee) && frame - lastFlee < FLEE_COOLDOWN_FRAMES) {
+    if (Number.isFinite(frameOf(raw)) && Number.isFinite(lastFlee)
+      && frameOf(raw) - lastFlee < FLEE_COOLDOWN_FRAMES) {
       return { interrupt: false, reason: "", action: null };
     }
     const move = lib.flee && typeof lib.flee.action === "function" ? lib.flee.action(raw) : null;
     if (!move) return { interrupt: false, reason: "", action: null };
-    memo.guardFleeFrame = frame;
+    memo.guardFleeFrame = frameOf(raw);
     return {
       interrupt: true,
       reason: stuckDir !== "" ? "zombie_stuck_switch_" + stuckDir : "zombie_at_arm_escape",
