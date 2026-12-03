@@ -17,9 +17,9 @@
       "summary": "第 60 代整代死在 guard 自身的分支抖动上：unarmedShoveStep 的入口是 nearest<1.7、unarmedExitStep 的入口是 nearest>=1.7，两条分支在 1.7 米边界每帧互踢，且各自 interrupt:true 会把对方正在跑的动 aborted 掉。黑盒 [-8.9…"
     },
     "reflex/tactics.js": {
-      "version": 20,
+      "version": 21,
       "revertCount": 0,
-      "summary": "补上一版自己的缺口：lib.flee.unarmedExit 在「没有任何 zombies===0 且 clearDist>=10 的扇区」时返回 null，上一版会直接把 no_escape_route 交出去、人站着不动。现在返回 null 让调用方落到 fleeStep 兜底（按净空挑一扇静默走开）；贴身圈让路…"
+      "summary": "第 62 代第二个结构性死因：guard 在贴身圈与空手脱离态里刻意返回 {interrupt:false, action:null}（意为「这一帧我不动手」），但求值链把 action:null 读成「方向盘空出来了」，于是 tactics 紧接着补一条 nav_head，把刚被受理的 ISHandcraftAct…"
     },
     "reflex/motion.js": {
       "version": 14,

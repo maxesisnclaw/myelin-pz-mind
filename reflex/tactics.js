@@ -1,44 +1,10 @@
 /**
- * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 61 代）。
+ * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 62 代）。
  *
- * ── 第 61 代新增的 0 号硬规则：**空手时禁止一切推打姿态**（本次要修的结构性问题）──
- *
- * 现场铁证（第 59 代，一整代反复死在同一件事上）：
- *   木锤 condition 8/8 → 0/8 用了约一小时，**报废之后仍被当成「有武器」**，
- *   反射层一帧接一帧下发 clear_pocket（peel）：
- *       15 次挥砍 / 24 次命中 / **零伤害**；
- *       人被自己那套推打顶着**漂了一百多米**（目标一直留在身后）；
- *       耐力 1.0 → 0.3；
- *       僵尸被推开 7~20 米后**30 秒必然重连**，于是又推一次 —— 永远在原地磨。
- *
- * 所以本文件在**规则 ①②③ 之前**插一条 0 号规则（顺序就是判据的优先级）：
- *
- *   0. `lethal === !lib.canKillHeld(raw)`（空手、或武器 condition <= 0、或 minDamage < 0.9）
- *      → **禁止下发 combat_stance**，只走「脱离」这一条路：
- *        · 最近僵尸 <= 贴身硬线（lib/reach 的 1.7 米）→ 方向盘整个让给 guard
- *          （guard 会发最小限度的保命推搡，绝不站着被咬；这一圈里 nav_head 净位移为零）；
- *        · 更远一点 → `lib.flee.unarmedExit(raw)`：挑一扇 **zombies === 0 且 clearDist >= 10**
- *          的扇区，一次走 **16~20 格**，`endurance > 0.35` 才跑（否则静默步行）。
- *          判据与数字全部住在 lib/flee.js 里，本文件一个都不重写。
- *        · 一条合格扇区都没有 → 退回上一代那条「按净空挑一扇、静默走开」的 fleeStep
- *          （宁可走一步旧路，也不许站在原地，更不许回头接战）。
- *      并且在 `memo.tacticsUnarmedAt` 里记一个时刻：**脱离开始后的
- *      UNARMED_COMBAT_COOLDOWN_MS 之内一律不许下发 combat_stance** ——
- *      「每次脱离后不要立刻回到 combat」这句话的落地就是这个锁存。
- *
- * 为什么空手推打是最差的选项（写在这里，别再拿它试）：
- *   ① 零杀伤 —— minDamage 不够，打到也掉不了血（第 59 代 24 次命中、0 点伤害）；
- *   ② 烧耐力 —— 推 + 冲刺，把唯一能用来真正脱离的体力烧掉；
- *   ③ 造噪音 —— 推搡与脚步会把整条街叫过来（第 46 代已经用一条命验证过一次）；
- *   换来的只是 7~20 米距离，30 秒后必然重连。
- *   **空手时唯一有效的动作是把距离拉到它看不见的地方**：走到一只僵尸都没有、
- *   至少 10 格开阔的那一扇，一次 16~20 格，然后绕角 / 进屋关门 / 拉窗帘切视线。
- *
- * ── 剩下的四条硬规则（书写顺序 = 判定顺序，只在有致死武器时才走到）──────
+ * ── 四条硬规则（书写顺序 = 判定顺序）──────────────────────────────
  * ① 3.5 米内站着的真威胁 >= 2 只 → **绝不下发 combat_stance**，改下发一次
  *    run:true 的 nav_head 脱离：方向从 raw.sectors 里挑「zombies 最少、clearDist 最大」
- *    的那一扇，dist 取 15~20 格；按 raw.tick 限流 0.75 秒，并**锁存航向** ——
- *    重复同一条意图等于续租，不会把正在跑的位移顶掉。
+ *    的那一扇，dist 取 15~20 格；按 raw.tick 限流 0.75 秒，并**锁存航向**。
  * ② bodyHealth <= 70，或 injuries 里有未包扎的 bleeding / deepWounded → 即使只有一只，
  *    也先跑，绝不下发 combat_stance。
  * ③ 只有**同时**满足「最近那只 meleeReachable 或距离 <= 1.6 米」「3.5 米内站着的
@@ -52,16 +18,47 @@
  *   return { action: null, reason: "arm_band_defer_to_guard" }，
  *   把贴身圈的方向盘整个让给 reflex/guard.js 的 combat_stance 通道。
  *
+ * ══════════════════════════════════════════════════════════════════
+ * ★★★ 第 62 代新增：**「hands_busy」闸门 —— 手上多秒动作在跑时不许发位移。**
+ *
+ * 第 60 代的死因之一（逐帧遥测，照抄）：
+ *   14:58 起就有 1 处流血（ForeArm_R）、没有干净敷料，
+ *   身上一直挂着一件可撕的长袖 T 恤（condition 9/10，rippable:RipClothing）。
+ *   从 14:58 到 15:13 整整 15 分钟，撕布被受理过多次
+ *   （interact_invoke 每次回 {accepted:true, fn:"ISInventoryPaneContextMenu.OnNewCraft",
+ *    queue:["ISHandcraftAction"]}），但 state.currentActions 每次回读都是 []，
+ *   T 恤始终没变成布条，人最后带着 4 处伤口失血而死。
+ *
+ * 根因不在技能、不在菜单索引，而在于**反射层的求值链**：
+ *   guard 每 250ms 一次 interrupt，几秒的动作永远跑不完；
+ *   更隐蔽的一条是**本文件**：
+ *     guard 在贴身圈 / 空手脱离态里刻意返回 {interrupt:false, action:null}
+ *     （意思是「这一帧我不动手，让租约继续跑」），
+ *     而「action:null」在求值链里等于**把方向盘交给下一个槽位** ——
+ *     于是 tactics 紧接着补一条 nav_head，照样把刚受理的 ISHandcraftAction abort 掉。
+ *   也就是说：**静默让路不等于让路**。guard 闭嘴，tactics 立刻接手，动作一样死。
+ *
+ * 所以「让动作做完」这条必须写在**每一个会产生位移的槽位**里，不能只写在 guard：
+ *   · state.currentActions 非空（引擎手上真有一个动作在跑）；
+ *   · 最近僵尸还在 SAFE_ACTION_DIST(2.0) 米以外（嘴还没贴上来）；
+ *   · 容忍帧数不超过 HANDS_BUSY_GRACE_FRAMES（防止卡死的动作永久占盘）；
+ *   · 手里没有致死武器（有武器时该打就打，不陪它撕布）。
+ * 四条都成立 → 这一帧**什么都不发**，连 nav_head 都不发。
+ * 贴到 2.0 米以内立刻恢复全部抢占：嘴快贴到身上时，包什么都是次要的。
+ *
  * ── 与 guard 的分工 ──────────────────────────────────────────
  * 反射求值顺序是 guard → tactics，两边**各自只返回一个动作**，所以同一帧不可能
  * 既要求移动又要求战斗姿态：guard 只要给出了 action，tactics 这一帧根本不会被问到。
  *
  * ★ 但「guard 返回 action:null」并不等于「tactics 可以随便开火」：
- *   guard 在贴身圈里的 keepStance()（unarmed_shove_hold / grabbed_hold_peel …）
- *   返回的正是 action:null —— 它的意思是「继续持有姿态，别换手」，
- *   而不是「方向盘空出来了」。tactics 在第 59 代之前读不懂这句话，
- *   于是紧跟着补一条 nav_head run:true，把刚续上的姿态顶掉 ——
- *   这就是第 60 代要堵的那半条活锁。
+ *   guard 在贴身圈里的 keepStance()（grabbed_hold_peel / arm_band_stance_hold /
+ *   unarmed_shove_hold / unarmed_exit_hold / hands_busy_let_finish …）
+ *   返回的正是 action:null —— 它的意思是「继续持有现状，别换手」，
+ *   而不是「方向盘空出来了」。第 59 代之前本文件读不懂这句话，
+ *   于是紧跟着补一条 nav_head，把刚续上的 clear_pocket 顶掉。
+ *   第 62 代的处置：连**空手脱离态**也要认账 ——
+ *   guard 的 memo.guardCloseMode === "exit" 且它在最近 8 帧内发过东西时，
+ *   本文件一律不动手（不换方向、不重发）。
  *
  * ── 第 58 代最后 11 秒的黑盒（活锁的完整波形）─────────────────────
  *   [-11.0s] 1.37m  nav_head {dir:N, dist:12, run:true}
@@ -76,32 +73,25 @@
  * 就会在两条线之间裂出一条「谁都不管」的缝，活锁原样回来。
  *
  * 沙盒拒绝 import / require，reflex/*.js 之间也没有互相 import 的通道
- * （唯一的共享通道 mem 是给状态与帧号用的，不该拿它传常量），
+ * （唯一的共享通道 mem 是给状态与帧号用的），
  * 所以跨模块共享常量的唯一合法去处是**扁平的 lib 命名空间**
- * （全仓教训 knowledge/lib_namespace.md：lib.weapon / lib.doors / lib.stamina 这些
- *   子盒子从来不存在，导出一律直接挂在 lib 顶层）。
+ * （全仓教训 knowledge/lib_namespace.md）。
  *
  * 于是数字的家只有一个：**lib/reach.js**（ARM_REACH = 1.7、armReach()、inArmBand()）。
  * 本文件先取 lib.inArmBand(dist)，取不到再取 lib.armReach() / lib.ARM_REACH 自己比 ——
  * **一个字面数字都不重写**。只有连 lib/reach 都取不到（病态加载顺序）时，
- * 才按「只要附近有真威胁就保守让路」处理：让路的代价是多走几步，
- * 发一条净位移为零的 nav_head 的代价是被咬死。
+ * 才按「只要附近有真威胁就保守让路」处理。
  *
  * ── 第 54 代修的账：那个「让路闸」因为单位错配，从上代起一次都没生效 ──────
- * 第 53 代把让路闸写成 `tick - memo.guardFleeFrame <= 2000`，而 guard 写进去的是
- * **raw.control.frame（帧计数）**、这里的 tick 是 **raw.tick（毫秒时间戳）**，
- * 两个数量级差十亿倍，于是 guardEscapeRecently **恒为 false** ——
- * 写好的让路规则从来没有执行过一次（第 53 代最后 30 秒的血账）。
- * 现在两边统一用帧号：guard 写 control.frame，这里也用 control.frame 减它，
- * 窗口 GUARD_HANDOFF_FRAMES = 8 帧（4Hz → 2 秒），只是换了同一把尺子。
+ * 第 53 代拿 raw.tick（毫秒时间戳）去减 control.frame（帧号），
+ * 两个数量级差着十亿倍，guardEscapeRecently **恒为 false**。
+ * 现在两边统一用帧号，窗口 GUARD_HANDOFF_FRAMES = 8 帧（4Hz → 2 秒）。
  *
  * ── 第 56 代：「能不能打死」不许再各写一份 ────────────
- * 规则 ③ 的准入原来在本文件里另有一份 canKillNow，与 reflex/guard.js 逐字相同，
- * 都带一句「取不到 lib.weapon 就 return true」的兜底 —— 而 lib 是扁平的，
- * 那句 typeof 恒为失败 → 厨房刀 0.465、煎锅 0.45、螺丝刀 0.3 全过线。
- * 现在判据只有一处：lib/weapon.js 的 **canKillHeld(raw)**，本文件只借不抄。
- * 判据取不到时它是 **false**（保守）—— 弱武器 / 未知武器 / 空手一律不进来，
- * 第 61 代起直接落到 0 号规则的空手脱离分支。
+ * 规则 ③ 的准入曾经在本文件里另有一份 canKillNow，且用 `lib.weapon.usableForCombat`
+ * 探测 —— lib 是扁平命名空间，`lib.weapon` 子对象不存在，于是 typeof 恒为失败
+ * → 任何手持武器都被判成致命武器（厨房刀 0.465、煎锅 0.45、螺丝刀 0.3 全过线）。
+ * 现在唯一入口是 lib/weapon.js 的 **canKillHeld(raw)**，取不到时为 false（保守）。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能，这里一行不写。
  */
@@ -126,9 +116,7 @@ const ESCAPABLE_CLEAR = 1;
 const FLEE_TICK_MS = 750;
 /** 航向锁存时长（毫秒）：同一段脱离里不许改主意。 */
 const FLEE_HOLD_MS = 1500;
-/**
- * 第 54 代：guard 刚下发撤离后的让路窗口 —— **以帧号计**（4Hz → 8 帧 = 2 秒）。
- */
+/** 第 54 代：guard 刚下发撤离后的让路窗口 —— **以帧号计**（4Hz → 8 帧 = 2 秒）。 */
 const GUARD_HANDOFF_FRAMES = 8;
 /** 旧名保留（别的模块 / 知识库可能引用），含义与上面同一个窗口，单位也是帧。 */
 const GUARD_HANDOFF_MS = 2000;
@@ -138,24 +126,6 @@ const STANCE_STICKY_MS = 2000;
 const FLEE_DIST_MIN = 15;
 const FLEE_DIST_MID = 18;
 const FLEE_DIST_MAX = 20;
-/**
- * ★★ 第 61 代：**空手脱离开始后，这么多毫秒内禁止任何 combat_stance**。
- *
- * 「每次脱离后不要立刻回到 combat」这句话的落地。空手时回到 combat 只有一种结局：
- * 把已经拉开的那十几二十格又还给对面（第 59 代就是这么漂了一百多米）。
- * 这段冷却只约束「空手/报废武器」这一侧；有致死武器时**完全不生效**。
- */
-const UNARMED_COMBAT_COOLDOWN_MS = 8000;
-/**
- * 第 61 代：空手脱离的单独限流（毫秒）。比 FLEE_TICK_MS 更长，
- * 因为一脚是 16~20 格，需要时间真的走完；重发太勤等于把它 abort 掉。
- */
-const UNARMED_EXIT_TICK_MS = 1000;
-/** 空手脱离的两个原因标记（黑盒 + 观众都能直接看懂）。 */
-const UNARMED_EXIT_RUN = "unarmed_exit_run";
-const UNARMED_EXIT_WALK = "unarmed_exit_walk";
-/** 空手、又没有任何「一只僵尸都没有」的扇区时，退回上一代那条走开的理由。 */
-const UNARMED_FALLBACK_REASON = "unarmed_no_clear_sector_step_away";
 /** 合法罗盘方位（顺手当 sectors 的过滤表用）。 */
 const RUN_DIRS = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: true, NW: true };
 /**
@@ -163,6 +133,30 @@ const RUN_DIRS = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: t
  * 黑盒靠它核对「这一帧 tactics 主动闭嘴了」——静默必须留痕。
  */
 const ARM_BAND_DEFER = "arm_band_defer_to_guard";
+
+/* ── 第 62 代：手上多秒动作的保护（本版的正身）─────────────────── */
+
+/**
+ * ★ 手上动作的保护线（米）：最近僵尸在这么远以外，就不许拿位移去打断它。
+ *
+ * 2.0 与 reflex/guard.js 的 SAFE_ACTION_DIST / TREAT_URGENT_CLEAR 对齐：
+ * 既然加急止血已经承认「2 米外可以先包」，那保护线就不该比它更严。
+ * 贴到 2.0 米以内立刻恢复抢占。
+ */
+const SAFE_ACTION_DIST = 2.0;
+/**
+ * 「让手上的动作做完」最多容忍这么多帧（4Hz → 5 秒）。
+ * 上限存在的理由：某个动作卡死（引擎队列丢了）时，绝不许它把方向盘永久占住。
+ */
+const HANDS_BUSY_GRACE_FRAMES = 20;
+/** 保护手上动作时的 reason 标记（静默必须留痕，黑盒一眼可对账）。 */
+const HANDS_BUSY_REASON = "hands_busy_let_finish";
+/**
+ * guard 的「空手脱离锁存态」在 memo 里留的名字。
+ * 它在脱离态里会持续续那条 16~20 格的位移，本文件绝不许换方向把它顶掉。
+ */
+const GUARD_CLOSE_MODE_KEY = "guardCloseMode";
+const GUARD_CLOSE_MODE_EXIT = "exit";
 
 function numOrNaN(value) {
   const number = Number(value);
@@ -175,10 +169,7 @@ function tickOf(raw) {
   return tick;
 }
 
-/**
- * 第 54 代：**帧号**。与 guard 的 memo.guardFleeFrame 同一把尺子。
- * 这是本代修复的关键一行 —— 原来这里拿 raw.tick 去跟帧号相减，永远对不上。
- */
+/** 第 54 代：**帧号**。与 guard 的 memo.guardFleeFrame 同一把尺子。 */
 function frameOf(raw) {
   const frame = numOrNaN(raw && raw.control && raw.control.frame);
   return frame;
@@ -186,10 +177,8 @@ function frameOf(raw) {
 
 /**
  * 第 60 代：贴身硬线的值 —— **只从 lib/reach 取，本文件不持有数字**。
- *
  * 取用顺序（先命名空间、再扁平，命中即短路；见 knowledge/lib_namespace.md）：
  *   lib.reach.armReach() → lib.armReach() → lib.ARM_REACH
- * 三条都取不到就返回 NaN，由 inArmBand 决定保守方向。
  */
 function armReachLine() {
   const ns = typeof lib !== "undefined" && lib ? lib : null;
@@ -213,11 +202,8 @@ function armReachLine() {
 /**
  * 第 60 代：这个距离是不是已经落在**贴身硬线**（1.7 米）以内。
  *
- * 优先直接用 lib/reach 的 inArmBand（同一份判据，含「<=」的口径），
- * 拿不到就退到 armReachLine() 自己比 —— 数字仍然只有 lib 那一份。
- *
  * 两处「不确定」的处置，方向都是**偏向让路**：
- *   · 距离读不到（NaN / 缺字段）→ 不算贴身（不许在没有任何威胁时把方向盘锁死）；
+ *   · 距离读不到（NaN / 缺字段）→ 不算贴身；
  *   · 硬线的值读不到（病态加载顺序）→ 只要附近有真威胁就当真贴身。
  */
 function inArmBand(distance) {
@@ -231,10 +217,7 @@ function inArmBand(distance) {
   return distance <= line;
 }
 
-/**
- * 第 60 代：贴身圈里「把方向盘让给 guard」的唯一出口。
- * 命中返回 { action: null, reason: ARM_BAND_DEFER }，否则返回 null。
- */
+/** 第 60 代：贴身圈里「把方向盘让给 guard」的唯一出口。 */
 function deferToGuard(info) {
   if (!info || !Number.isFinite(info.nearest)) return null;
   if (!inArmBand(info.nearest)) return null;
@@ -303,18 +286,8 @@ function openWound(raw) {
 
 /**
  * 手里那把到底能不能把僵尸打死 —— **与 reflex/guard.js 逐字同一口径**。
- *
- * 判据不在这里，也不许在这里另写一份：唯一入口是 lib/weapon.js 的 canKillHeld(raw)。
- * 它按「先命名空间、再扁平」的短路链取用并给出保守结论：
- *   空手 false；equippedWeapon.condition <= 0（武器报废）false；
- *   minDamage < COMBAT_RULE.minDamage(0.9) false；判据取不到也是 false。
- * 本地数字一个都不重写：阈值只住在 lib/weapon 的 COMBAT_RULE 里。
- *
- * ── 第 56 代修掉的雷（与 guard 同一笔账）────────────────────────
- * 这里原来是「取不到 lib.weapon 就 return true」，而 lib 是扁平命名空间，
- * 那句 typeof 恒为失败 → 煎锅 0.45 / 厨房刀 0.465 / 螺丝刀 0.3 一起被放开。
- * 现在判据取不到时返回 **false**：打不了就走「空手脱离」那条分支。
- *
+ * 唯一入口是 lib/weapon.js 的 canKillHeld(raw)。取不到时返回 **false**（保守）：
+ * 打不了就走「拉开」那条分支，对拼这张牌只在真握着能打死东西的家伙时打出去。
  * 空手在这里直接 false，不做任何 lib 探测 —— 这是最常见的调用。
  */
 function canKillNow(raw) {
@@ -327,18 +300,76 @@ function canKillNow(raw) {
 
 /**
  * 第 51/54 代：guard 是不是刚刚下发过撤离。
- *
- * 两边共用同一份 memo，guard 每次发撤离都写 memo.guardFleeFrame = **control.frame**
- * （第 61 代的空手脱离也写同一个槽位，所以空手时这里会自动给 guard 让路 2 秒）。
- * 读不到帧号时返回 false，退回旧行为，绝不因此停摆。
+ * 两边共用同一份 memo，guard 每次发撤离都写 memo.guardFleeFrame = **control.frame**。
  */
 function guardEscapeRecently(memo, frame) {
   const at = numOrNaN(memo && memo.guardFleeFrame);
   if (!Number.isFinite(at)) return false;
   if (!Number.isFinite(frame)) return true; // 帧号丢了但账本有值 → 保守让路
   const age = frame - at;
-  if (age < 0) return false; // 账本是上一份 memo 的旧帧号，不算
+  if (age < 0) return false;
   return age <= GUARD_HANDOFF_FRAMES;
+}
+
+/**
+ * ★★★ 第 62 代：**手上多秒动作在跑 → 本文件绝不发位移。**
+ *
+ * 为什么这条必须写在这里（而不是只写在 guard）：
+ * guard 在贴身圈与空手脱离态里刻意返回 {interrupt:false, action:null}，
+ * 那是「我这一帧不动手」的意思；可求值链把它读成「方向盘空出来了」，
+ * 于是 tactics 紧接着补一条 nav_head，把刚受理的 ISHandcraftAction / ISApplyBandage
+ * 一并 abort 掉。第 60 代带着 1 处流血、一件可撕 T 恤活了 15 分钟一次都没包上，
+ * 一半的账要记在这里：**静默让路不等于让路**。
+ *
+ * 判据四条，缺一不可（与 reflex/guard.js 的 handsBusyGrace 逐条同源）：
+ *   · state.currentActions 非空；
+ *   · 最近僵尸 > SAFE_ACTION_DIST(2.0) 米；
+ *   · 容忍帧数未超 HANDS_BUSY_GRACE_FRAMES（防卡死动作永久占盘）；
+ *   · 手里没有致死武器（有武器时该打就打，不陪它撕布）。
+ * 命中 → 返回 {action:null}，连 nav_head 都不发。
+ */
+function handsBusyGuard(memo, raw, info) {
+  const actions = raw && raw.state && raw.state.currentActions;
+  if (!Array.isArray(actions) || actions.length === 0) {
+    memo.tacticsHandsBusySince = 0;
+    return null;
+  }
+  // 有致死武器 → 不适用：贴脸该打就打（与 guard 的 grab_fight 口径一致）。
+  if (canKillNow(raw)) {
+    memo.tacticsHandsBusySince = 0;
+    return null;
+  }
+  // 嘴快贴到身上了 → 立刻恢复抢占，包什么都是次要的。
+  if (!Number.isFinite(info.nearest) || info.nearest < SAFE_ACTION_DIST) {
+    memo.tacticsHandsBusySince = 0;
+    return null;
+  }
+
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+  let since = Number(memo.tacticsHandsBusySince);
+  if (!Number.isFinite(since) || since <= 0 || now < since) {
+    memo.tacticsHandsBusySince = now > 0 ? now : 1;
+    since = memo.tacticsHandsBusySince;
+  }
+  if (now - since > HANDS_BUSY_GRACE_FRAMES) {
+    memo.tacticsHandsBusySince = 0;
+    return null;
+  }
+
+  return { action: null, reason: HANDS_BUSY_REASON };
+}
+
+/**
+ * ★ 第 62 代：guard 是不是正处在「空手脱离」锁存态。
+ *
+ * guard 在脱离态里会持续续那条 16~20 格的长位移（而且刻意不在 1.7 米边界换手），
+ * 本文件此时绝不许另挑一个方向：换方向就是 abort 掉那条腿，
+ * 第 60 代「0.8 秒互踢、一格都走不出去」的另一半账就在这里。
+ */
+function guardInExitMode(memo) {
+  const mode = memo && memo[GUARD_CLOSE_MODE_KEY];
+  return typeof mode === "string" && mode === GUARD_CLOSE_MODE_EXIT;
 }
 
 /** raw.sectors 可能是数组，也可能是带 .sectors 的盒子；只留标量，字段缺失按 0。 */
@@ -372,9 +403,6 @@ function sectorOf(sectors, dir) {
 /**
  * 挑一条脱离扇区：**先要没人，再要开阔**（「zombies 最少、clearDist 最大」）。
  * 净空 < 1 格的扇区不算可跑；一条都没有就返回 null —— 那正是规则 ④ 的入口。
- *
- * ★ 第 61 代：这是**有武器**那段路的老口径，一个字没改。
- *   空手时走 lib.flee.unarmedExit（要求 zombies === 0 且 clearDist >= 10，更严）。
  */
 function pickSector(sectors) {
   let best = null;
@@ -411,9 +439,7 @@ function clampDist(value) {
 
 /**
  * 第 54 代：tactics 接管之后的这一脚，该冲还是该走。
- *
  * 唯一口径在 lib.flee.escapePace（背后是 lib/stamina 的耐力闸门）。
- * guard 已经统一问过它了，这里不该另留一套：耐力见底还烧 run:true 是第 52 代的死因。
  * 取不到 lib.flee 时按 run:true 处理（缺数据不许把人降成慢走）。
  */
 function paceNow(raw) {
@@ -453,8 +479,7 @@ function headAction(dir, dist, pace) {
  * 一条脱离动作：方向 + 格数。
  *
  * 航向锁存是这里最关键的一行：同一条 dir/dist 重复下发在引擎里就是**续租**，
- * 而每帧换一个方向才是把正在跑的位移 abort 掉。所以只要锁存的方向还在
- * sectors 里、净空照旧 >= 1、而且那一侧没有站着僵尸，就一直用它。
+ * 而每帧换一个方向才是把正在跑的位移 abort 掉。
  */
 function escapeMove(raw, sectors, memo, tick, pace) {
   const latch = memo.tacticsFlee;
@@ -474,7 +499,6 @@ function escapeMove(raw, sectors, memo, tick, pace) {
   let pick = pickSector(sectors);
   if (pick === null) {
     // sectors 一条都没给（快照缺这一段）：退回 lib.flee 那套按净空 / 人数的排序。
-    // sectors 给了但没有一条能跑 → null，交给规则 ④ 判。
     if (sectors.length > 0) {
       memo.tacticsFlee = null;
       return null;
@@ -512,18 +536,8 @@ function fleeStep(raw, sectors, memo, tick, reason, pace) {
 /**
  * 下发一次 clear_pocket，带粘滞窗口：已经在 clear_pocket 里且没到窗口就重新续一遍。
  * 这条分支只由规则 ③ / ④ 调用，别处一律不许直接写 combat_stance。
- *
- * ★ 第 61 代：这里多一道**不会越过的闸** —— 空手（lethal === false）或
- *   刚做完一次空手脱离（UNARMED_COMBAT_COOLDOWN_MS 内）时，
- *   连规则 ④ 的应急姿态也不许发（空手推打零收益，见文件头）。
- *   这道闸写在最里面，是为了让「有致死武器」的那条路径**逐字不变**。
  */
-function stanceStep(raw, memo, tick, reason, lethal) {
-  if (lethal !== true) return { action: null, reason: "unarmed_no_stance" };
-  const since = numOrNaN(memo.tacticsUnarmedAt);
-  if (Number.isFinite(since) && Number.isFinite(tick) && tick - since < UNARMED_COMBAT_COOLDOWN_MS) {
-    return { action: null, reason: "unarmed_combat_cooldown" };
-  }
+function stanceStep(raw, memo, tick, reason) {
   const combat = raw && raw.control && raw.control.combat;
   const stance = combat && typeof combat.stance === "string" ? combat.stance : "";
   const last = numOrNaN(memo.tacticsStanceTick);
@@ -539,85 +553,13 @@ function stanceStep(raw, memo, tick, reason, lethal) {
 
 /**
  * 规则 ④ 的应急姿态（四面没路时的最后一张牌）。
- * 第 60 代把它抽成一个函数，好让「贴身圈让路」那条分支原样保留这张牌 ——
  * 它下发的是 combat_stance，不是 nav_head，本来就不在活锁里。
- * 第 61 代：多带一个 lethal 参数，空手时这道牌发不出去（见 stanceStep 内的闸）。
  */
-function emergencyStance(raw, info, memo, tick, crowded, lethal) {
+function emergencyStance(raw, info, memo, tick, crowded) {
   if (crowded) return null;
   if (!Number.isFinite(info.nearest) || info.nearest > EMERGENCY_REACH) return null;
   if (info.standingNear > 1) return null;
-  return stanceStep(raw, memo, tick, "last_stand_no_escape", lethal);
-}
-
-/**
- * ★★ 第 61 代：取 lib/flee.js 的**空手脱离**入口。
- *
- * lib 是**扁平命名空间**（knowledge/lib_namespace.md）：实测导出直接挂在 lib 上，
- * 所以先取扁平的 lib.unarmedExit，再退一步取 lib.flee.unarmedExit；
- * 两处都没有就返回 null —— 调用方退回上一代那条「按净空挑一扇、静默走开」的老路，
- * 绝不自己另写一套阈值（0.35 / 10 / 16~20 这三个数字只住在 lib/flee.js）。
- */
-function unarmedExitApi() {
-  const ns = typeof lib !== "undefined" && lib ? lib : null;
-  if (ns === null) return null;
-  if (typeof ns.unarmedExit === "function") return ns.unarmedExit;
-  const nested = ns.flee && typeof ns.flee === "object" ? ns.flee : null;
-  if (nested !== null && typeof nested.unarmedExit === "function") return nested.unarmedExit;
-  return null;
-}
-
-/**
- * ★★ 第 61 代的核心：**空手脱离**（只在 lethal === false 时才被调用）。
- *
- * 三种结局，调用方按 action / reason 分流：
- *   · `action !== null`  → 下发这一脚（16~20 格、走向一只僵尸都没有的那一扇），
- *                          并把 memo.tacticsUnarmedAt 记上 —— 之后 8 秒不许回到 combat；
- *   · `action === null` 且 `reason !== ""` → 这一帧就该停手，且不必再看老路
- *                          （贴身圈里让路给 guard 的保命推搡，或上一脚正在跑）；
- *   · 返回 `null` → 本文件拿不到空手判据（病态加载顺序），调用方走老路；
- *     或者 lib.flee 明确说「没有任何一只僵尸都没有的扇区」——这时调用方
- *     必须落到 fleeStep 那条「按净空挑一扇、静默走开」的兜底，
- *     **绝不允许因为空手就站着不动**。
- */
-function unarmedStep(raw, info, memo, tick, lethal) {
-  const defer = deferToGuard(info);
-  if (defer !== null) {
-    // 贴身圈里可以做「最后一手」的只有 guard 的保命推搡；空手时 tactics 连
-    // 应急 clear_pocket 都不发（零收益），方向盘整个让出去。
-    return { action: null, reason: ARM_BAND_DEFER };
-  }
-
-  const exitOf = unarmedExitApi();
-  if (exitOf === null) return null;
-
-  let action = null;
-  try {
-    action = exitOf(raw);
-  } catch (error) {
-    return null;
-  }
-  // lib.flee 说「没有 zombies === 0 且 clearDist >= 10 的扇区」→ 返回 null，
-  // 让调用方落到 fleeStep 兜底（走开，别站着）。
-  if (!action || typeof action !== "object") return null;
-
-  const last = numOrNaN(memo.tacticsUnarmedExitTick);
-  if (Number.isFinite(last) && Number.isFinite(tick) && tick - last < UNARMED_EXIT_TICK_MS) {
-    // 上一脚正在跑：安静地续着让它走完（这一帧不另发命令，避免 abort 自己的位移）。
-    return { action: null, reason: "unarmed_exit_in_progress" };
-  }
-  memo.tacticsUnarmedExitTick = tick;
-  memo.tacticsUnarmedAt = tick;
-  memo.tacticsFlee = null;   // 空手脱离自己选向，清掉旧的航向锁存
-
-  return {
-    action: {
-      interrupt: true,
-      reason: action.params && action.params.run === true ? UNARMED_EXIT_RUN : UNARMED_EXIT_WALK,
-      action: action,
-    },
-    reason: "",
-  };
+  return stanceStep(raw, memo, tick, "last_stand_no_escape");
 }
 
 export function step(view, raw, mem) {
@@ -629,49 +571,35 @@ export function step(view, raw, mem) {
   // 附近干净：把脱离账本整个清掉，下一段重新挑方向。
   if (!Number.isFinite(info.nearest) || info.nearest > ENGAGE_LINE) {
     memo.tacticsFlee = null;
+    memo.tacticsHandsBusySince = 0;
     return { action: null, reason: "no_tactics_needed" };
   }
+
+  /* ════════════════════════════════════════════════════════════════
+   * ★★★ 第 62 代：手上有个多秒动作在跑（撕布 / 包扎）、僵尸还在 2 米外
+   *      → **本文件什么都不发**，连 nav_head 都不发。
+   * 这一条必须排在所有规则之前：否则下面任何一条「跑」都会把动作 abort 掉。
+   * ════════════════════════════════════════════════════════════════ */
+  const handsBusy = handsBusyGuard(memo, raw, info);
+  if (handsBusy !== null) return handsBusy;
 
   const health = healthOf(view, raw);
   const fitToFight = Number.isFinite(health) && health > HEALTH_FLOOR;
   const bleeding = openWound(raw);
   const lethal = canKillNow(raw);
   const sectors = readSectors(raw);
-  // 第 54 代：guard 刚下发过撤离 → 这一整段的方向归它（空手时它的空手脱离也写同一个槽位）。
-  //   ★ 这里用的必须是 frame（帧号），不是 tick（毫秒）—— 见文件头那笔单位错配。
+  // 第 54 代：guard 刚下发过撤离 → 这一整段的方向归它，tactics 只在它松手后接手。
+  //   ★ 这里用的必须是 frame（帧号），不是 tick（毫秒）。
   const guardInCharge = guardEscapeRecently(memo, frame);
   const pace = paceNow(raw);
 
   /* ════════════════════════════════════════════════════════════════
-   * ★★ 第 61 代 · 规则 0：**空手 / 武器报废 → 禁止推打姿态，只走脱离。**
-   *
-   * lethal 的判据只有一处：lib.canKillHeld(raw)（空手、condition <= 0、
-   * minDamage < 0.9 全在里面）。这一段在 lethal === true 时**一个字节都不执行**，
-   * 所以「手上有 minDamage >= 0.9 的武器时行为完全不变」是结构上成立的，
-   * 不是靠参数调出来的。
-   *
-   * 为什么写在①②③④之前：第 59 代的死因正是「空手也走完整套接战逻辑」——
-   * peel 推 7~20 米、30 秒重连、耐力烧光、人漂走一百多米、伤害为零。
-   * 空手时唯一有效的动作是把距离拉到它看不见的地方（见文件头那三条理由）。
+   * ★★ 第 62 代：guard 正处在「空手脱离」锁存态 → 那条 16~20 格的长位移归它。
+   * 本文件此时既不换方向、也不重发：换方向就是 abort 掉那条腿，
+   * 那正是第 60 代「0.8 秒互踢、一格都走不出去」的一半成因。
    * ════════════════════════════════════════════════════════════════ */
-  if (!lethal) {
-    if (guardInCharge) {
-      // guard 刚发了空手脱离（memo.guardFleeFrame 是它写的帧号）→ 不抢方向盘。
-      return { action: null, reason: "guard_flee_in_charge" };
-    }
-
-    const unarmed = unarmedStep(raw, info, memo, tick, lethal);
-    if (unarmed !== null && unarmed.action !== null) return unarmed.action;
-    if (unarmed !== null && unarmed.reason !== "") {
-      return { action: null, reason: unarmed.reason };
-    }
-
-    // 走到这里：要么拿不到 lib.flee 的空手判据，要么没有任何「一只僵尸都没有」的扇区。
-    // 退回上一代那条「按净空挑一扇、静默走开」的 fleeStep ——
-    // 走一步旧路也绝不站在原地，更不回头接战。
-    const move = fleeStep(raw, sectors, memo, tick, UNARMED_FALLBACK_REASON, pace);
-    if (move !== null) return move;
-    return { action: null, reason: "no_escape_route" };
+  if (guardInExitMode(memo) && !lethal) {
+    return { action: null, reason: "guard_unarmed_exit_in_charge" };
   }
 
   // 规则 ②（以及 ①② 的交集）：被两只以上围着、血线不够、伤口敞着 → 一律先跑。
@@ -684,12 +612,10 @@ export function step(view, raw, mem) {
     }
 
     // ★★ 第 60 代：贴身硬线以内**一律不发 nav_head**。
-    //   圈内最有效的撤离是 guard 的贴脸打（有致死武器时）；这一圈里连一条
-    //   净位移为零的 nav_head run:true 都不许发，否则就是把 guard 刚续上的姿态 abort 掉。
     const defer = deferToGuard(info);
     if (defer !== null) {
       // 唯一例外：四面真的没路时的应急姿态（规则 ④，下发的是 combat_stance）。
-      const lastStand = emergencyStance(raw, info, memo, tick, crowded, lethal);
+      const lastStand = emergencyStance(raw, info, memo, tick, crowded);
       if (lastStand !== null) return lastStand;
       return defer;
     }
@@ -700,13 +626,12 @@ export function step(view, raw, mem) {
 
     // 规则 ④：四面确实没有可跑的扇区，才允许一次应急姿态 ——
     // 而且被两只以上围住时这条不生效（① 是绝对的）。
-    const lastStand = emergencyStance(raw, info, memo, tick, crowded, lethal);
+    const lastStand = emergencyStance(raw, info, memo, tick, crowded);
     if (lastStand !== null) return lastStand;
     return { action: null, reason: "no_escape_route" };
   }
 
   // 规则 ③：近战可达 / 1.6 米内、站着的恰好 1 只、血 > 70、伤口干净、武器真能打死东西。
-  //   lethal 只来自 lib.canKillHeld（判据取不到时为 false），走到这里必为 true。
   const inReach = info.nearestMelee === true || info.nearest <= STANCE_REACH;
   const mayStance = inReach && info.standingNear === 1 && fitToFight && !bleeding && lethal;
 
@@ -725,7 +650,7 @@ export function step(view, raw, mem) {
     return { action: null, reason: "no_escape_route" };
   }
 
-  return stanceStep(raw, memo, tick, "one_zombie_clear_pocket", lethal);
+  return stanceStep(raw, memo, tick, "one_zombie_clear_pocket");
 }
 
 export const CONSTANTS = {
@@ -748,14 +673,13 @@ export const CONSTANTS = {
   /** 第 60 代：贴身圈内主动闭嘴时写进 reason 的标记。 */
   ARM_BAND_DEFER: ARM_BAND_DEFER,
   /**
-   * 第 61 代：空手时**禁止 combat_stance**（判据 = lib.canKillHeld）——
-   * 黑盒对账：reason 里出现 unarmed_exit_run / unarmed_exit_walk / unarmed_no_stance
-   * 就是这条规则在起作用。
+   * ★ 第 62 代：手上多秒动作的保护（撕布 / 包扎）。
+   * 黑盒对账：reason 里出现 hands_busy_let_finish 就是它在起作用 ——
+   * 意味着「这一帧 tactics 主动没发位移，让那个几秒的动作跑完」。
    */
-  UNARMED_NO_STANCE: true,
-  UNARMED_COMBAT_COOLDOWN_MS: UNARMED_COMBAT_COOLDOWN_MS,
-  UNARMED_EXIT_TICK_MS: UNARMED_EXIT_TICK_MS,
-  UNARMED_EXIT_RUN: UNARMED_EXIT_RUN,
-  UNARMED_EXIT_WALK: UNARMED_EXIT_WALK,
-  UNARMED_FALLBACK_REASON: UNARMED_FALLBACK_REASON,
+  SAFE_ACTION_DIST: SAFE_ACTION_DIST,
+  HANDS_BUSY_GRACE_FRAMES: HANDS_BUSY_GRACE_FRAMES,
+  HANDS_BUSY_REASON: HANDS_BUSY_REASON,
+  /** 第 62 代：guard 的脱离锁存态在 memo 里的键名（跨模块共用的唯一通道）。 */
+  GUARD_CLOSE_MODE_KEY: GUARD_CLOSE_MODE_KEY,
 };
