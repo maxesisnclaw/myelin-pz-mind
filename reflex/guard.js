@@ -1,7 +1,25 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 59 代：贴身圈只发姿态 + 失血优先）。
+ * reflex/guard.js —— 贴脸保命反射（第 60 代：咬伤可救，加一条「包咬伤」支）。
  *
- * ── 第 59 代的血账（本次要修的就是这一笔，逐帧铁证）───────────────
+ * ── 第 60 代修的是**两个基于错误前提的分支**（不是调参）───────────
+ * 前提错了，后面每一条判据都会跟着错。这一代逐帧实测推翻了两句老话：
+ *
+ * 一、**「伤口被咬就等死」是错的。** 第 59 代当场回读到：
+ *      包扎前 Torso_Lower：bleeding:true, bitten:true, woundInfected:true, bandaged:false
+ *      撕抹胸拿到干净 Base.RippedSheets → bandage{emergency:true} accepted →
+ *      下一帧同一部位：bleeding:false, **bitten:false**, bandaged:true,
+ *      pain 50.09 → 20.91（woundInfected 仍 true，那是要抗生素的另一件事）。
+ *    也就是说 bitten 是**可逆字段**，而旧代码里「只有咬伤、没在流血」的伤口
+ *    根本没有任何一条分支去处理它（止血支只数 bleeding）—— 白白放掉一个可以压住的窗口。
+ *    现在新增 biteTreatStep：只有咬伤、血还厚时，僵尸 > 6 米就当场包。
+ *
+ * 二、**摘要那句「有敷料 N 件」不可信。** 同一帧摘要写「有敷料 2 件」，
+ *    包里唯一两件是 Base.RippedSheetsDirty（脏布条）与 Base.DishCloth（抹布），
+ *    bandage 回 queued:[] + untreatedForLackOfBandages —— 一件都用不上。
+ *    所以 hasCleanDressing 的本地兜底词表按引擎字段重写：抹布一律不算，
+ *    脏的一律不算，穿在身上的 base:bandage 贴图也不算（第 20 代的老坑）。
+ *
+ * ── 第 59 代的血账（本文件的主体，本次没动）──────────────────────
  * 那一代活了约 10 分钟、击杀 4 只，最后 11 秒的黑盒轨迹是这样的：
  *
  *   [-11.0s] 1.37m  guard -> nav_head {"dir":"N","dist":12,"run":true}   ← abort 掉 combat_stance
@@ -18,13 +36,13 @@
  * 数次在 0.05~0.5 米被四只僵尸围着，靠姿态硬扛 5 秒只掉 0.5% 血。
  * 也就是说**手是有效的，被打断才致死**。
  *
- * ── 第 58 代（活过这一代之后立刻归档的那一代）的第二种死法 ──────────
+ * ── 第 58 代（活过那一代之后立刻归档的那一代）的第二种死法 ──────────
  * 那一次不是被咬死，是**流血死**，而且发生得比任何一次咬伤都安静：
  *
  *   [-14.7s] 生命 73.9%  流血 4 处  有敷料 1 件  最近僵尸 0.41m
- *   [-5.2s] 生命 23.9%   流血 5 处  有敷料 1 件  最近僵尸 1.07m（已经出到室外）
- *   [-2.9s] 生命 13.2%   流血 5 处  有敷料 1 件  最近僵尸 5.10m ← 终于过 5 米线
- *   [-0.2s] 生命  0.2%   流血 5 处  有敷料 1 件  最近僵尸 10.31m
+ *   [-5.2s]  生命 23.9%  流血 5 处  有敷料 1 件  最近僵尸 1.07m（已经出到室外）
+ *   [-2.9s]  生命 13.2%  流血 5 处  有敷料 1 件  最近僵尸 5.10m ← 终于过 5 米线
+ *   [-0.2s]  生命  0.2%  流血 5 处  有敷料 1 件  最近僵尸 10.31m
  *
  * 僵尸体在最后 5 秒已经一路退到 10 米开外，人却没有拿出那件敷料 ——
  * 因为止血分支的闸门是固定的 `TREAT_CLEAR_DIST = 5 米`：僵尸退到 5 米外时
@@ -33,7 +51,7 @@
  * 四分钟就能从满血流到零；而一只 4 米外的僵尸走过来要三秒。等它退到 5 米
  * 再动手，等于把命押在「它一定不会再回来」上。
  *
- * ── 本版的两条铁律 ────────────────────────────────────────────
+ * ── 本版的铁律（一条都没放宽）─────────────────────────────────
  * 一、**ARM_REACH(1.7 米) 以内，只允许返回 combat_stance，绝不发 nav_head。**
  *     · 手里能致死 → grab_fight（续租 clear_pocket 打）
  *     · 打不疼 → peel（**无条件续租**，不再有「没进展就让路」的投降分支）
@@ -45,6 +63,8 @@
  *    流血 >= 3 处，或者生命 <= 60%：闸门从 5 米降到 **2 米**，并且这一支排在
  *    撤离分支**之前**（否则「僵尸在 3~5 米」会一直抢占，人一边退一边流干）。
  *    生命 <= 35%：闸门放宽到 **8 米** —— 这时候宁可站着包，也不许再跑了。
+ * 三、**只有咬伤时守 6 米这条线**（第 60 代）：`bitten:true` 且没在流血、血还厚，
+ *    僵尸 > 6 米就当场包；两档距离（6 米 vs 撤离的 5 米）不重叠，不会互相穿越。
  *
  * ── 保留的硬规则（别回退）────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
@@ -53,7 +73,8 @@
  *    枪是 ranged，killPowerOf 恒 0 —— 这个口径正确，枪走 invokeFirearmBand 独立通路。
  * 四、姿态靠**续租**维持，新鲜度只认自己下发的帧账 —— 绝不看 control.combat.stance
  *    （那是租约到期后仍留着的旧值，第 55 代因此 10 秒一动不动）。
- * 五、「有没有绷带」只认 lib.dressing 的口径（抹布不是绷带，第 55 代血账）。
+ * 五、「有没有绷带」只认引擎字段：扁平 lib.carriedDressingCount → 逐件 lib.isDressingItem
+ *    且非脏 → 最后才是本地兜底（抹布 / 脏布条 / 绷带贴图一律不算，第 55 / 59 / 60 代血账）。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资、开枪全归上层技能。
  */
@@ -76,7 +97,7 @@ const PEEL_HOLD_DIST = ARM_REACH;
 const GLUE_HOLD_FRAMES = 4;
 /**
  * 贴身持有最多这么多帧（4Hz → 6 秒）没有进展就……**仍然续租**。
- * 第 59 代把它降级成纯审计字段：投降分支已被删除（见文件头「本版的两条铁律」）。
+ * 第 59 代把它降级成纯审计字段：投降分支已被删除（见文件头「本版的铁律」）。
  * 保留常量是为了老的黑盒对账脚本不炸。
  */
 const GLUE_HOLD_MAX = 24;
@@ -122,6 +143,18 @@ const TREAT_DESPERATE_HEALTH = 35;  // 生命 <= 35% = 拼命
 const TREAT_DESPERATE_CLEAR = 8.0;  // 拼命时宁可站着包，僵尸多远都不许再换成逃跑
 /** 加急止血的最短重发间隔（4Hz → 1 秒），避免每帧刷一条 bandage。 */
 const TREAT_REISSUE_FRAMES = 4;
+/**
+ * ★★ 第 60 代新增：**包咬伤的安全距离（米）**。
+ *
+ * 铁证：第 59 代僵尸 > 6 米时 `bandage{emergency:true}` 当场 accepted
+ * （queued 里 ISApplyBandage 带 bandageItemId），下一帧同一部位 bitten 由 true 变 false、
+ * bleeding 转 false、pain 50.09 → 20.91。贴身（< 1.7 米）时不许调 ——
+ * 那一圈归 peel，嘴不在身上才轮得到低头包。
+ *
+ * 和撤离线（FLEE_LINE = 5 米）**刻意不重叠**：这一支只要 >= 6 米，
+ * 撤离支只在 <= 5 米动手，5~6 米之间谁都不抢，不存在互相穿越 1.3/1.7 那种缝。
+ */
+const BITE_TREAT_CLEAR = 6.0;
 const STUCK_FRAMES = 8;         // 上一脚过了这么多帧才有资格判「跑不动」
 const STUCK_MOVE = 1.2;         // 位移少于这么多格 = 基本没挪
 const STUCK_TTL = 48;           // 拉黑的有效帧数
@@ -283,19 +316,30 @@ function threatDelta(memo, raw, nearest) {
   return before - nearest;
 }
 
-/** 有没有被感染的伤口 / 未包扎的流血 —— 只用来约束「非贴身」的还手。 */
+/**
+ * 有没有**还敞着、会拖死人的**伤口 —— 只用来约束「非贴身」的还手。
+ *
+ * ★ 第 60 代改口径：**已经包上的咬伤不再算伤口**。
+ * 第 59 代逐帧实测：干净布条包上之后同一部位 bitten 由 true 变 false、bandaged 变 true、
+ * pain 50.09 → 20.91，所以「被咬 = 永久失去还手资格」这个前提是错的。
+ * 但**还在流血 / 还没包的咬伤**照旧一律拦住 —— 带着敞开的伤口去换血，
+ * 第 54/55/57 代各用一条命验证过一次。
+ * woundInfected 仍算（那是要抗生素的、真会持续掉血的状态），这条一个字没放宽。
+ */
 function woundedBadly(view, raw) {
   const injuries = Array.isArray(raw && raw.state && raw.state.injuries) ? raw.state.injuries : [];
   for (let i = 0; i < injuries.length; i += 1) {
     const injury = injuries[i];
     if (!injury) continue;
+    const bandaged = injury.bandaged === true;
     if (injury.woundInfected === true || injury.infected === true) return true;
-    if (injury.bleeding === true && injury.bandaged !== true) return true;
-    if (injury.bitten === true) return true;
+    if (injury.bleeding === true && !bandaged) return true;
+    // 咬伤：已经包住的不再算（第 60 代），没包的仍算。
+    if (injury.bitten === true && !bandaged) return true;
   }
   if (injuries.length > 0) return false;
   const wounds = (view && view.signals && view.signals.wounds) || [];
-  return Array.isArray(wounds) && wounds.some((w) => w && (w.infected === true || (w.bleeding === true && w.bandaged !== true)));
+  return Array.isArray(wounds) && wounds.some((w) => w && (w.infected === true || ((w.bleeding === true || w.bitten === true) && w.bandaged !== true)));
 }
 
 function hasBleeding(view) {
@@ -304,7 +348,7 @@ function hasBleeding(view) {
 }
 
 /**
- * ★ 第 59 代新增：数一数**还没包扎的流血伤口**有几处。
+ * 数一数**还没包扎的流血伤口**有几处。
  *
  * 为什么要数而不是只判「有没有」：止血的紧迫程度完全由处数决定。
  * 1 处流血可以边退边等安全窗口；3 处以上必须立刻停下包，
@@ -335,48 +379,123 @@ function bleedingCount(view, raw) {
 }
 
 /**
- * 包里有没有引擎真正认的绷带（Bandage / RippedSheets 这类）。
+ * ★★ 第 60 代新增：数一数**还没包扎的咬伤**有几处（bitten === true 且 bandaged !== true）。
  *
- * ★ 第 59 代修正取用方式：这里原来写的是 `lib.dressing.carriedDressingCount`，
- *   而 **lib 是扁平命名空间**（全仓教训 knowledge/lib_namespace.md，已经踩过三次），
- *   那个路径从未解析成功过 —— 也就是说这几代一直靠下面的兜底正则在做判断。
- *   现在先取扁平名，再退命名空间，最后才用兜底正则，三层顺序写死。
- *
- * 口径（第 55 代铁证，别再放宽）：抹布 Base.DishCloth 遥测算「有敷料」，
- * 而 bandage{emergency:true} 回 queued:[] + untreatedForLackOfBandages，一帧都没包上，
- * 7 处流血流到死。**抹布不是绷带**，必须先把布撕成 RippedSheets。
+ * 第 59 代逐帧铁证（这是本函数存在的全部理由）：
+ *   bandage{emergency:true} 之前 Torso_Lower: bleeding:true, bitten:true, bandaged:false
+ *   → 撕出干净 Base.RippedSheets → bandage accepted →
+ *   下一帧 Torso_Lower: bleeding:false, **bitten:false**, bandaged:true, pain 50.09 → 20.91。
+ * 也就是说咬伤这个字段是**可逆的**，只要在感染扩散前用干净敷料包上。
+ * 旧代码只数 bleeding，于是「只有咬伤、没在流血」的伤口一条分支都不会碰它 ——
+ * 本来能压住的窗口就这么放走了。
  */
-function hasCleanDressing(raw) {
+function biteCount(view, raw) {
+  const injuries = Array.isArray(raw && raw.state && raw.state.injuries) ? raw.state.injuries : [];
+  let count = 0;
+  let authoritative = false;
+  for (let i = 0; i < injuries.length; i += 1) {
+    const injury = injuries[i];
+    if (!injury) continue;
+    authoritative = true;
+    if (injury.bitten === true && injury.bandaged !== true) count += 1;
+  }
+  if (authoritative) return count;
+
+  const wounds = (view && view.signals && view.signals.wounds) || [];
+  if (!Array.isArray(wounds)) return 0;
+  for (let i = 0; i < wounds.length; i += 1) {
+    const wound = wounds[i];
+    if (wound && wound.bitten === true && wound.bandaged !== true) count += 1;
+  }
+  return count;
+}
+
+/** 引擎显式说是脏的（名字 / 全名带 dirty / soiled）：引擎不收它当干净敷料。 */
+const DIRTY_DRESSING_HINT = /dirty|soiled|bloody|血污|肮脏|脏/i;
+/** 本地兜底只认这两种绷带类名字（抹布 / 洗碗布 / 毛巾一律不在里面）。 */
+const CLEAN_DRESSING_HINT =
+  /bandage|bandaid|band-aid|adhesive|gauze|ripped_?sheets?|sterilized|绷带|创可贴|纱布|布条/i;
+
+/**
+ * 背包里到底有几件**引擎真的会用的干净敷料**（唯一入口，三层回退）。
+ *
+ * ★ 第 60 代改写（这一条是本代实测的现场账）：
+ *   同一帧 `state.health` 88.3%，而摘要写「有敷料 2 件」；
+ *   背包里那两件是 `Base.RippedSheetsDirty`（脏布条）与 `Base.DishCloth`（抹布），
+ *   `bandage{emergency:true}` 回 `{queued:[], untreatedForLackOfBandages:["Torso_Lower"]}`
+ *   —— 一件都用不上，一帧都没包上。所以：
+ *     · 抹布（DishCloth / DishTowel / HandTowel / WashCloth / 抹布）**不算**；
+ *     · 脏的（RippedSheetsDirty / BandageDirty / 名字带脏）**不算**；
+ *     · 穿在身上的 base:bandage 贴图（第 20 代那个坑）**不算**；
+ *     · 用光的（drainable.usesLeft <= 0）**不算**。
+ *
+ * 三层顺序写死（lib 是扁平命名空间，全仓教训 knowledge/lib_namespace.md）：
+ *   ① 扁平 `lib.carriedDressingCount(raw)` —— 唯一权威实现（lib/dressing.js 已按上面四条收窄）；
+ *   ② 逐件问 `lib.isDressingItem` 且 `lib.isDirtyDressing` 为假 —— 形状变了也不失明；
+ *   ③ 本地兜底：只认绷带类名字 + 引擎 medical.canBandage，并排掉脏 / 贴图 / 用光。
+ * 「取不到」时返回 0（宁可安静，也不许刷一发注定失败的 bandage）。
+ */
+function cleanDressingCount(raw) {
   const ns = typeof lib !== "undefined" && lib ? lib : null;
   if (ns !== null) {
-    let count = null;
     if (typeof ns.carriedDressingCount === "function") {
       try {
         const read = Number(ns.carriedDressingCount(raw));
-        if (Number.isFinite(read)) count = read;
+        if (Number.isFinite(read)) return Math.max(0, read);
       } catch (error) {
-        count = null;
+        // 掉到下一层
       }
     }
-    if (count === null && ns.dressing && typeof ns.dressing.carriedDressingCount === "function") {
+    if (typeof ns.isDressingItem === "function") {
+      const items = Array.isArray(raw && raw.inventory && raw.inventory.items) ? raw.inventory.items : [];
+      let count = 0;
       try {
-        const read = Number(ns.dressing.carriedDressingCount(raw));
-        if (Number.isFinite(read)) count = read;
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          if (!item) continue;
+          if (ns.isDressingItem(item) !== true) continue;
+          if (typeof ns.isDirtyDressing === "function" && ns.isDirtyDressing(item) === true) continue;
+          count += 1;
+        }
+        return count;
       } catch (error) {
-        count = null;
+        // 掉到下一层
       }
     }
-    if (Number.isFinite(count)) return count > 0;
   }
+
   const items = Array.isArray(raw && raw.inventory && raw.inventory.items) ? raw.inventory.items : [];
+  let count = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
-    const text = String((item && (item.fullType || item.name)) || "");
-    // 只认引擎承认的绷带类；抹布 / 洗碗布 / 破布**不在**这里（第 55 代实测引擎不收）。
-    if (/bandage|bandaid|band-aid|gauze|ripped_?sheets?|sterilized|绷带|创可贴|纱布|布条/i.test(text)
-      && !/dirty|soiled|血污|脏/i.test(text)) return true;
+    if (!item) continue;
+    // 穿在身上的一律不算：那是装备，不是手上能用的敷料。
+    if (item.equipped === true) continue;
+    // base:bandage 槽位 = 缠在身上的绷带贴图（第 20 代：被算成敷料，于是整条找布的路被关掉）。
+    const clothing = item.clothing;
+    const slot = clothing && typeof clothing === "object" ? String(clothing.bodyLocation || "") : "";
+    if (slot !== "" && /bandage/i.test(slot)) continue;
+    // 用光的布包不住伤口。
+    const drainable = item.drainable;
+    if (drainable && typeof drainable === "object") {
+      const left = Number(drainable.usesLeft);
+      if (Number.isFinite(left) && left <= 0) continue;
+    }
+    const text = String(item.fullType || "") + " " + String(item.name || "");
+    if (DIRTY_DRESSING_HINT.test(text)) continue;
+    const medical = item.medical;
+    if (medical && medical.canBandage === true) {
+      count += 1;
+      continue;
+    }
+    if (CLEAN_DRESSING_HINT.test(text)) count += 1;
   }
-  return false;
+  return count;
+}
+
+/** 手里有没有一件引擎真的会用的干净敷料 —— hasCleanDressing 的唯一实现。 */
+function hasCleanDressing(raw) {
+  return cleanDressingCount(raw) > 0;
 }
 
 /** 非贴身还手：血量够、伤口干净、武器真能打死东西、只一只、且已在近战距离。 */
@@ -607,6 +726,7 @@ function stanceAction(memo, raw, reason) {
  * 返回 interrupt:false + action:null，意思是**这一帧不动作**，
  * 让上一次下发的 combat_stance 租约继续跑完 —— 而不是像第 58 代那样
  * 掉进「默认路径：能跑就跑」再发一个会 abort 姿态的 nav_head。
+ * （让路必须留痕、必须带 reason，见 knowledge/close_quarters.md 6.3。）
  */
 function keepStance(reason) {
   return { interrupt: false, reason: reason, action: null };
@@ -831,6 +951,43 @@ function urgentTreatStep(memo, view, raw, info, health) {
   };
 }
 
+/**
+ * ★★ 第 60 代新增：**包咬伤**。`bitten:true` 是可逆的，只要干净敷料、只要够安全。
+ *
+ * 逐帧铁证（第 59 代当场）：
+ *   包扎前 Torso_Lower: bleeding:true, bitten:true, woundInfected:true, bandaged:false, pain:50.09
+ *   用脏布条 → bandage 回 queued:[] + untreatedForLackOfBandages（引擎不收脏的）
+ *   撕抹胸得到干净 Base.RippedSheets → bandage accepted →
+ *   下一帧同一部位 bitten:false, bleeding:false, bandaged:true,
+ *   pain 50.09 → 20.91（woundInfected 仍 true，那是抗生素的事，不是失败）
+ *
+ * 所以这一支只做三件事、只在自己那一格距离带上动手：
+ *   · 有未包的咬伤（biteCount > 0）；
+ *   · 手上有**引擎真的会用**的干净敷料（cleanDressingCount > 0，抹布 / 脏布条不算）；
+ *   · 最近僵尸 >= BITE_TREAT_CLEAR(6 米) —— 贴身圈归 peel，低头包会把命交出去。
+ * 出血那几档交给 urgentTreatStep 先判（它更急，闸门更松），这里只兜「只有咬伤、血还厚」。
+ * 距离带 6 米与撤离线 5 米刻意不重叠，杜绝第 58 代那种两条分支互相穿越的活锁。
+ */
+function biteTreatStep(memo, view, raw, info) {
+  const bites = biteCount(view, raw);
+  if (bites <= 0) return null;
+  if (!hasCleanDressing(raw)) return null;
+  if (!Number.isFinite(info.nearest)) return null;
+  if (info.nearest < BITE_TREAT_CLEAR) return null;
+
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+  const next = Number(memo.guardBiteTreatNext);
+  if (Number.isFinite(next) && now < next) return null;
+  memo.guardBiteTreatNext = now + TREAT_REISSUE_FRAMES;
+
+  return {
+    interrupt: true,
+    reason: "bite_treat_" + bites,
+    action: { name: "bandage", params: { emergency: true } },
+  };
+}
+
 /** 第 48 代：UI 平面兜底 —— 本帧第一件事。 */
 function uiInterrupt(raw, memo) {
   if (typeof lib === "undefined" || !lib || !lib.ui) return null;
@@ -891,6 +1048,7 @@ export function step(view, raw, mem) {
    * 于是流血 1 → 5 处、感染 1 → 6 处，人就在 0.2~1.5 米之间被磨死。
    * 这一圈里被三代实测证明有效的手只有一只：peel（推搡 + 脱离 + 顺势踩）。
    * 所以从此**这一圈里不会再有第二个来源去抢方向盘**，活锁的物理条件消失。
+   * （第 60 代的包咬伤支要求 >= 6 米，压根进不了这一圈。）
    * ════════════════════════════════════════════════════════════════ */
   if (info.nearest < ARM_REACH) {
     const stuckDir = reconcileStuck(memo, raw);
@@ -961,6 +1119,15 @@ export function step(view, raw, mem) {
   const urgentTreat = urgentTreatStep(memo, view, raw, info, health);
   if (urgentTreat !== null) return urgentTreat;
 
+  /* ════════════════════════════════════════════════════════════════
+   * ★★ 包咬伤（第 60 代新增）：只有咬伤、没在流血、血还厚的那一档。
+   * bitten 是**可逆字段**（干净布条包上就 true→false、pain 50→21），
+   * 所以这里不是「抢救性收尾」，就是一条普通的包扎支。
+   * 距离带 >= 6 米，与撤离线（<= 5 米）不重叠 —— 不会重演 1.3/1.7 那种活锁。
+   * ════════════════════════════════════════════════════════════════ */
+  const biteTreat = biteTreatStep(memo, view, raw, info);
+  if (biteTreat !== null) return biteTreat;
+
   // 2.2~5 米：静默步行拉开，同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
     // 握着上膛的枪、僵尸正好落在枪的交战带里 → 别拿撤离命令顶掉开火，
@@ -1019,6 +1186,10 @@ export const CONSTANTS = {
   TREAT_URGENT_CLEAR: TREAT_URGENT_CLEAR,
   TREAT_DESPERATE_HEALTH: TREAT_DESPERATE_HEALTH,
   TREAT_DESPERATE_CLEAR: TREAT_DESPERATE_CLEAR,
+  /** 第 60 代：包咬伤的安全线（米）—— bitten:true 可逆，>= 6 米就动手。 */
+  BITE_TREAT_CLEAR: BITE_TREAT_CLEAR,
+  /** 第 60 代：咬伤不再是「永久失去还手资格」（已包住的不算伤口）。 */
+  BITE_REVERSIBLE: true,
   GLUE_HOLD_FRAMES: GLUE_HOLD_FRAMES,
   GLUE_HOLD_MAX: GLUE_HOLD_MAX,
   GLUE_PROGRESS_EPS: GLUE_PROGRESS_EPS,
