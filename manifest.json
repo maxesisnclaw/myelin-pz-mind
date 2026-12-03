@@ -247,9 +247,9 @@
       "summary": "钥匙圈（category=Container、capacity=1、canBeEquipped=null、挂在 base:belt）被旧判据 isCarrier 当成背包候选，整趟 wear_item 全撞 not_equippable，负重上限依旧 12。改为 reviewCarrier 四条硬线：有可读 capa…"
     },
     "skills/stock_dressings.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "上一代死于「有伤口时全屋没布」；make_bandage 只看伤口，永远不会在没伤时备货。本技能由预防触发（完全不读 injuries），用 lib.loot.tierOf / lib.isDressingItem 统一判据清点与选货，先撕包里的可撕布料、再翻 8 格内容器，撕布只认探针读到的 ISInventory…"
+      "summary": "第 56 代实测：长袖T恤 equipped:true 时菜单只有 OpenHandcraftWindow / onInspectClothing / onUnEquip / onDropItems / onPlaceItemOnGround / onPutItems / 子菜单头，没有撕开项；执行 onUnEqui…"
     },
     "skills/stop_bleeding.js": {
       "version": 1,
