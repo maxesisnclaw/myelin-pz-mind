@@ -83,3 +83,44 @@
 | `EXIT_MIN_NEAREST 2.0` | 楼外最近一只（含趴着的）**> 2.0 格** |
 
 三条全过 → `safe:true` 才可出门；否则 `crowded:true`，**退回屋里换另一个出口**。判「空手」同理看 `control.combat.weaponReach < 1.1`：空手 + 门外拥挤 = 只能躲，不许开门硬冲。
+
+## 10. `threatGuard` 的中止与反射 peel 是两套独立机制，叠加会互相放大（第 70 代实测）
+
+**这是「明明在往目标走、却永远走不到」的机械原因。** 第 67 / 68 / 70 三代反复进不了楼、到不了 30 格外的地标，根源之一就在这里。
+
+### 10.1 机制真相
+
+- `nav_goto` / `nav_head` 的可选参数里有 `threatGuard`（还有 `bleedGuard` / `onThreat`）。**一旦 `threatGuard: true`，桥自带的导航护栏会在「前方 4.5 格内出现 2 只以上站立僵尸，或它们正在朝我逼近」时立刻中止这次步行**，事件写成 `nav_interrupted_threat`，原文形如：
+  `navigate/goto: two or more standing zombies within 4.5 tiles ahead or closing: walk interrupted (8 standing, 4 live)`
+- 中止之后导航器不会自己想办法，它转成绕行：`nav_detour_begin mode=evade`。这些字段可以直接在快照里读：`control.navGuard.interrupts` / `detours` / `detourActive` / `detourMode` / `onThreat`（实测一整代 `interrupts: 104`）。
+- **同一时刻**，4Hz 反射看到的是同一批僵尸，于是下发 `peel_retreat`，把身体整体投送出去。第 70 代实测每次 `peeled travelled 10.55 / 10.78 / 10.81 / 12.92 tiles`。
+- 于是形成闭环：`nav_interrupted_threat` → `nav_detour_begin mode=evade` → `peeled ≈ 10.5~12.9 格` → `nav_detour_resume detours=N` → 重新起步 → 又在中止判据里 → 再中止。**同一个循环在几十秒内重复三次以上，每次都是导航刚起步就被中止。**
+- 实测代价：09:36 → 11:46 两个多小时，一次也没走到 31 格外的教堂。教堂的距离读数在 **31 → 43 → 34 格**之间来回，身体在 `(2133,6035) / (2106,6046) / (2119,6058) / (2094,6057)` 四格之间打转——净位移接近零，体力、时间、绷带全烧在这上面。
+
+### 10.2 为什么在城区这条判据恒真
+
+15 只站立僵尸散在开阔街区，「前方 4.5 格内 ≥2 只站立或逼近」几乎每一秒都满足。**所以 `threatGuard: true` 在尸群区等于「一步也走不了」：它不是保护你，它把你钉在原地，再交给 peel 反复投送。**
+
+注意这两套机制**互相看不见**：导航护栏只看「正前方那条走廊」，反射只看「身体周围一圈」，两边各自都算「做对了事」，叠加的结果却是每 15~25 秒被扔出去十格。**不要以为开了 `threatGuard: true` 更安全——在尸群地带它反而保证你永远在路上。**
+
+### 10.3 可直接执行的规则（跨世代，不许打折）
+
+| 场景 | 正确姿势 |
+|---|---|
+| 开阔城区 / 街区赶路 | `nav_goto { x, y, threatGuard: false, run: false }`（步行、不中止）。`nav_head` 同理 |
+| 室内走位（楼内到门口、上下楼） | 可以用 `threatGuard: true`——墙把绝大部分僵尸隔开，中止判据在这里才有意义 |
+| 门外已确认清空（`exitSafetyPlan()` 过闸）后推门出门 | 可用 `threatGuard: true`，因为已知 8 格内站立 ≤3、4 格内 ≤1、最近一只 >2 格 |
+| 任何情况 | **`run: true` 永不使用。** 奔跑噪音半径极大，会持续把整条街的僵尸引来并大量耗体力；正常步行本来就比普通僵尸快且几乎无声 |
+
+**一句话：开阔地带靠「步行 + 不中止」硬走过去；威胁由反射的 peel 一次性处理，不要让导航护栏也来抢这个判断。**
+
+### 10.4 附带实测：`bleedGuard` 也会中止步行
+
+同一代末尾还出现过 `nav_failed ... reason: "bleed_new"`（原文 `bleeding/bitten parts 0 -> 1, health 100 -> 99: walk interrupted`）——`bleedGuard` 在赶路途中新增流血时会直接掐掉这次导航。推论：**带伤赶路前先把伤口包好**（`bandage` / `first_aid`），否则每一口新伤口都会让正在走的路线作废一次；确实有已知流血时可以在赶路那段明确关掉 `bleedGuard`，但绝不常开。
+
+### 10.5 自检清单（写任何导航类技能时逐条过）
+
+1. 城市户外路线上是否显式写了 `threatGuard: false`？不写就会沿用默认/上次的守卫状态。
+2. 有没有任何地方下发了 `run: true`？有就删。
+3. 判「是否该中止/绕行」只能有一个发声源（反射或技能其一），两处都判就会互相放大。
+4. 目标距离在变远、坐标在原地打转时，先读 `control.navGuard.interrupts / detours` 与 `control.events` 里的 `nav_interrupted_threat`、`peeled`，别急着怀疑寻路算法——九成是这两套机制在互相踩。
