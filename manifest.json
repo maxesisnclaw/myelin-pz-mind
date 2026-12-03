@@ -17,9 +17,9 @@
       "summary": "第 39 代：healthStrict 的取值链最后一级直接采信 raw.state.health，但那是 0–1 比例、bodyHealth 才是 0–100 点数（现场 bodyHealth=100、health=1）；bodyHealth 一缺失只剩 health=0.62 时会把「六成血」读成「0.62 血」…"
     },
     "reflex/tactics.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "healthOf 里 Number(vitals.health) || 0 把缺失/null 的血压成 0：接战判据 health > 70 恒不成立（有真武器也绝不接战），而 landingGate / meleeGate 的濒死例外（<=20 / <=15）却因此恒成立，把该让路的帧误放行。改为 realNumb…"
+      "summary": "第 39 代：healthOf / bodyHealthOf 原有一份与 guard 第 35 代同源的取值链，最后一级直接采信 raw.state.health（0–1 比例），而 bodyHealth 才是 0–100 点数（现场 bodyHealth=100、health=1）。bodyHealth 缺失只剩 …"
     },
     "reflex/motion.js": {
       "version": 12,

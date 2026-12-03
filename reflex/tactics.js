@@ -121,6 +121,33 @@
  *      Number(null) === 0，又把「缺数据」变回「血 0」，闸门那条路等于没修。本代一并
  *      改成 realNumber，取不到返回 null。
  *   五、没有新增每帧遍历，没有改任何常量数值，其它分支语义原样不动。
+ *
+ * ── 第 39 代：血量链最后一级没有**单位**消歧（第三次同源缺陷）──────
+ * 第 20 代把「缺数据当成 0 血」堵住了，本次要堵的是它的孪生病：**比例当成点数**。
+ * 现场铁证：
+ *   · state.bodyHealth = 100 —— 0–100 的**点数**刻度（0 就是死）；
+ *   · state.health     = 1   —— 0–1 的**比例**刻度。
+ * 两处取值链（本文件第 20 代的 healthOf / bodyHealthOf、reflex/guard 第 35 代的
+ * healthStrict）的最后一级都写着「raw.state.health 有数字就采信」，谁都没写单位。
+ * 平时 bodyHealth 在，链在前面就命中了，看不出来；可只要 bodyHealth 整个字段缺失、
+ * 只剩 state.health = 0.62，链路就把「六成血」读成「0.62 血」：
+ *   · 接战判据 health > FIGHT_HEALTH(70) → 恒不成立，手持真武器也绝不接战；
+ *   · landingGate 的 ESCAPE_HEALTH(20)、meleeGate 的 MELEE_ESCAPE_HEALTH(15)
+ *     两个濒死例外 → 恒成立，该让路的那一帧反而被放行打断 ——
+ *     一次搬运、一刀，就这么被自己人顶掉（和第 20 代一模一样的后果）。
+ * 这已经是同一个病第三次落地（第 20 代 tactics、第 35 代 guard、本次），
+ * 病根始终是**同一份链抄了两份，谁都没写单位**。
+ * → 一、本文件不再持有自己的血量链：healthPointsOf 一律转交
+ *      lib/value.healthPointsOf(raw, view)（取值链 + 单位消歧，全仓唯一一份：
+ *      v > 0 且 v ≤ 1 → 乘 100；v > 1 → 原样点数；v === 0 → 仍是 0；都没有 → null）；
+ *   二、bodyHealthOf(raw) = lib.healthPointsOf(raw, null)：只看 raw 的那几个字段，
+ *      单位消歧与新链逐字同一份，绝不各写一遍；
+ *   三、返回值的单位永远是 0–100 点数，null 仍然是「不知道」（第 20 代的三条口径
+ *      一个字都没改：未知不接战、两道闸门的濒死例外都要求 non-null）；
+ *   四、lib 缺一块时两个函数都返回 null —— 宁可说「不知道」，也绝不在这里再抄第三份；
+ *   五、常量一个数值都没动（FIGHT_HEALTH 70 / ESCAPE_HEALTH 20 /
+ *      MELEE_ESCAPE_HEALTH 15 都是点数刻度的门槛），本帧行为零变化：
+ *      现场 bodyHealth = 100，走的还是点数那一档，结果仍是 100。
  */
 
 const WEAPON = { minDamage: 0.9, minRange: 0.95, minConditionRatio: 0.2 };
@@ -214,7 +241,8 @@ function threatsOf(view) {
  * 只认「真的是个数字」的字段 —— **本文件唯一的数感判据**（第 16 代立的规矩）。
  * Number(null) === 0，把「一只威胁都没有」读成「僵尸贴脸」，也把「血量未知」读成「血 0」。
  * null / undefined / 空串 / 布尔 / NaN / Infinity 一律不算数，返回 null（=「没有这个数」）。
- * 血量与距离都走这一条，不许再出现第二套 Number(...) || 0 的写法。
+ * 距离走这一条，不许再出现第二套 Number(...) || 0 的写法。
+ * 血量另有一条更严的路：lib/value.healthPointsOf（第 39 代：连单位一起管）。
  */
 function realNumber(value) {
   if (typeof value === "number" && isFinite(value)) return value;
@@ -257,46 +285,44 @@ function standingNearby(view) {
   return realNumber(threats.standingNearby) || 0;
 }
 
+/* ── 血量读数：全仓唯一口径在 lib/value.healthPointsOf（第 39 代）──── */
+
 /**
- * raw 上的原始血量：state.bodyHealth → state.health，两级都只认 realNumber。
- * 取不到返回 null（「不知道」），**绝不返回 0** ——
- * 0 在这个文件里是「已经死了」，缺数据不是死了。
+ * raw 上的原始血量，单位是 **0–100 点数**；取不到返回 null（「不知道」）。
  *
- * 第 20 代之前这里对两个字段用 Number()：state.bodyHealth 为 null 时
- * Number(null) === 0，闸门那条路等于把「血 0」的误判又原样请了回来。
+ * 第 20 代这里曾是「state.bodyHealth → state.health，两级都只认 realNumber」，
+ * 但最后一级漏了**单位**：state.bodyHealth 是 0–100 点数，state.health 是 0–1 比例
+ * （现场铁证 bodyHealth = 100、health = 1）。只认 number 的话，
+ * bodyHealth 一缺失、只剩 state.health = 0.62，这里就返回 0.62 ——
+ * 调用方会把它当成「0.62 分的血」，两道闸门的濒死例外全部误判开放行。
+ *
+ * 所以现在只转交 lib.healthPointsOf(raw, null)：value(view) 传 null 表示
+ * 「只看 raw 的原始字段」，单位消歧与新链逐字同一份（v > 0 且 v ≤ 1 → 乘 100）。
+ * 本文件不再持有第二个血量实现；lib 缺一块就返回 null（不知道），
+ * 宁可保守，也绝不在这里再抄第三份。
  */
 function bodyHealthOf(raw) {
-  const state = (raw || {}).state || {};
-  const body = realNumber(state.bodyHealth);
-  if (body !== null) return body;
-  return realNumber(state.health);
+  if (typeof lib.healthPointsOf === "function") return lib.healthPointsOf(raw, null);
+  return null;
 }
 
 /**
- * 这一帧的血量。取不到就是 null（「不知道」），绝不当成 0。
+ * 这一帧的血量，单位是 **0–100 点数**；取不到就是 null（「不知道」），绝不当成 0。
  *
- * 顺序（第 20 代）：
- *   1) signals.vitals.health       —— 感知层的投影值；
- *   2) signals.vitals.bodyHealth   —— 投影层若另给了一份原始字段；
- *   3) raw.state.bodyHealth → raw.state.health（同一个 bodyHealthOf）。
- * 全都取不到 → null。
- *
- * 为什么投影层的 0 还要核一遍 raw：perception 的 vitals.health 是
- * lib.roundNumber(state.bodyHealth) 算出来的，而 roundNumber(null) === 0。
- * 原始字段缺失时，投影层给出的正是一个完美的「血 0」—— 这正是第 20 代要还的债。
- * 所以 0 必须有 raw 里的一个真 0 字段背书才采信；没有的话继续往下回退，最终给 null。
+ * 第 20 代在这里修的是「缺数据当成 0 血」；第 39 代修的是它的孪生兄弟
+ * 「比例当成点数」—— 同一个病第三次落地（第 20 代本文件、第 35 代 guard、本次），
+ * 病根是同一份取值链抄了两份、谁都没写单位。
+ * 现在链只有一份，住在 lib/value.healthPointsOf：
+ *   1) 投影值 signals.vitals.health（0 必须由 raw 背书，且单位先定源）；
+ *   2) 投影值 signals.vitals.bodyHealth（同上）；
+ *   3) raw.state.bodyHealth（0–100 点数，原样）→ raw.state.health（0–1 比例，乘 100）；
+ *   4) 全取不到 → null。
+ * 本文件只转交，返回 null 的语义仍然是「不知道」：
+ * 接战一律要求 non-null，两道闸门的濒死例外也都要求 non-null。
  */
 function healthOf(view, raw) {
-  const vitals = (view && view.signals && view.signals.vitals) || {};
-
-  const projected = realNumber(vitals.health);
-  if (projected !== null && projected !== 0) return projected;
-
-  const projectedBody = realNumber(vitals.bodyHealth);
-  if (projectedBody !== null && projectedBody !== 0) return projectedBody;
-
-  // raw 里的原始字段：真有 0 就采信 0（那是真的死了/濒死），没有就是 null。
-  return bodyHealthOf(raw);
+  if (typeof lib.healthPointsOf === "function") return lib.healthPointsOf(raw, view);
+  return null;
 }
 
 /** 手上这把东西能不能真的打：伤害或射程得像样，耐久还剩两成。 */
@@ -589,6 +615,8 @@ function realNearestHostile(raw) {
  *
  * 第 20 代：health 取不到就是 null（「不知道」），这时例外**视为不满足**，
  * 照旧让路 —— 绝不能因为「不知道血量」就当成「已经濒死」而放行打断。
+ * 第 39 代：这里的 health 已经是 0–100 点数（比例值会先换算），
+ * 所以 state.health = 0.62 再也不会被当成「0.62 分的血」骗开这条例外。
  */
 function landingGate(raw) {
   if (!landingBusy(raw)) return false;
@@ -705,6 +733,7 @@ function surroundedCount(raw) {
  *
  * 第 20 代：health 为 null（「不知道」）时例外**视为不满足**，
  * 照旧让这一刀落地 —— 缺数据不是濒死，不能拿它当打断的理由。
+ * 第 39 代：health 的单位已是 0–100 点数，MELEE_ESCAPE_HEALTH(15) 一个数值都没动。
  */
 function meleeGate(raw) {
   if (!meleeBusy(raw)) return false;
@@ -731,6 +760,7 @@ export function step(view, raw, mem) {
   const nearest = nearestHostile(view, raw);
   const standing = standingNearby(view);
   // 第 20 代：血量取不到就是 null（「不知道」），不再是「血 0」。
+  // 第 39 代：单位一律 0–100 点数，0.62 这种比例值先换算成 62。
   const health = healthOf(view, raw);
   const armed = usableWeapon(view);
 
