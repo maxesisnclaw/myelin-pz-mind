@@ -122,9 +122,9 @@
       "summary": "第 13 代实测：手持木桩（近战均伤 0.53、触及 0.85 米、5/5 满耐久），usableForCombat 靠「伤害或射程二选一」的射程支路放行，tactics 于是反复下发 clear_pocket，人站在原地被 4 只僵尸轮流咬，3 分钟 66%→0%，control.combat.targetId 恒…"
     },
     "lib/loot.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "house_raid 在洗衣房报「没找到能拿的东西」，屋里两块 Base.DishCloth 抹布（可撕成绷带）与 Base.Socks 因为 tierOf 返回 null 被整队跳过；第 7 代死因之一就是缺敷料撕不出布。新增 fabric 档（布料/可撕衣物）：TIER_RANK 排在 medical 之后、wa…"
+      "summary": "厨房 14 个容器复发 5ms 超预算的 lib 侧成因：判档记忆按物品 id 存，而 id 每件都不同，14 本摆同样货的架子就要把同一种罐头拆 14 遍正则，记忆等于没有。新增 fillBoxKey（容器货色签名，只看前 12 件、最多 8 个 fullType，成本与箱子大小无关，签名原地写回槽位）与 cand…"
     },
     "skills/march.js": {
       "version": 3,
