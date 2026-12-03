@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 62,
+      "version": 63,
       "revertCount": 3,
-      "summary": "第 60 代整代死在 guard 自身的分支抖动上：unarmedShoveStep 的入口是 nearest<1.7、unarmedExitStep 的入口是 nearest>=1.7，两条分支在 1.7 米边界每帧互踢，且各自 interrupt:true 会把对方正在跑的动 aborted 掉。黑盒 [-8.9…"
+      "summary": "修 urgentTreatStep 的顺序死角：它排在 ARM_REACH 贴身圈大段之后，且自身距离闸门 nearest<clear 在圈内必然返回 null，双重死角导致第 58 代抱 5 处流血、僵尸贴脸时一次未包而流血致死。改为加急包扎排在贴身圈之前、圈内用「peel 连续 TREAT_PEEL_STALL_…"
     },
     "reflex/tactics.js": {
       "version": 21,
