@@ -57,9 +57,9 @@
       "summary": "tactics.js 的血量/体力阈值此前被拉到与 guard 同级的 80/55，且 staminaFloor 手写 0.25 小数；统一改为 lib.healthPct/lib.endurancePct 的百分数阈值 65/35（tactics 管中距离，比 guard 贴脸标准宽），并用 lib.toRatio…"
     },
     "skills/combat_engage.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "受控60Hz清怪(1-2只)或主动甩怪脱离"
+      "summary": "combat_engage.js 三处直接 yield combat_stance（peel 模式、条件不利撤退、clear_pocket）绕过 lib.requestStance，会顶掉正在跑的租约。改为统一走 lib.requestStance；false 时不当失败：已有人握着身体就静等数帧再看战果，身体空着就…"
     },
     "skills/eat_drink.js": {
       "version": 1,
