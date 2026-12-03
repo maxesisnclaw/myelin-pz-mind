@@ -295,6 +295,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 55 代实测：背包两块 Base.DishCloth（usesLeft 0.3 / 0.7）被遥测报成「有敷料 2 件」，而 bandage{emergency:true} 回 untreatedForLackOfBandages，一帧没包上，7 处流血流到死。把这条反证、可执行判据清单与正确的止血操作顺序写进知…"
+    },
+    "lib/reach.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 58 代最后 11 秒的活锁有两个来源，guard 与 tactics 都要用「贴身 1.7 米」这条线来判；沙盒禁用 import/require，反射之间也没有传常量的通道，所以跨模块共享的唯一合法去处是扁平的 lib 命名空间。新增 lib/reach.js 作为这条硬线的唯一一份数字（ARM_REACH …"
     }
   }
 }
