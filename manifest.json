@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "本世六次尝试止血全部被贴脸护栏打断，一次也没成功包上；把\"止血前必须先拉开到 3.5m 内 0 只或进屋\"这条可操作的量化条件写清，供下一世直接照做。"
+      "summary": "本世实测推翻\"咬伤必死\"的旧结论（包扎后 bitten 转 false 且止血），并从源码确认 care_self 在 2.5m 内有僵尸就中止急救——这是下一世能活下来的关键量化条件。"
     }
   }
 }
