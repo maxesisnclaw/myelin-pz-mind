@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 45 代：加「退无可退就还手」）。
+ * reflex/guard.js —— 贴脸保命反射（第 46 代：给「退无可退就还手」加时限）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -9,40 +9,41 @@
  * 第 44 代：方向选成正对僵尸的 N 扇区（nearestZombie 0.46），且「跑不动→重算还是 N」
  *          形成稳定不动点。→ lib.flee 改按 near+open+crowd 打分（窄不再否决），
  *          guard 加 stuck 账本按帧号拉黑跑不动的方位。
+ * 第 45 代：两只僵尸压在 0.55/0.69 米时「有未包扎流血伤口 → 永远不许还手」
+ *          把唯一的脱身手段锁死。→ 加 cornered：贴身圈挤 2 只以上就还手。
  *
- * ── 第 45 代要修的账（本代真正的死因）──────────────────────────
- * 黑盒末段（-13 s → 0 s）：
- *   [-11.7s] guard -> nav_head {"dir":"NW","dist":8,"run":false} (zombie_near_retreat)
- *   [-9.5s]  guard INTERRUPT zombie_at_arm_escape -> nav_head {"dir":"SW","dist":12,"run":true}
- *   [-9.2s..-0.9s] 僵尸 0.32 → 0.30 → 0.31 → 0.33 → 0.44 米一路贴身，
- *                   **guard 再无任何决策**，生命 91% → 44.9%，
- *                   伤口 2 处 → 8 处（双手 / 双前臂 / 双上臂 / 上躯干 / 头），疼 100。
- * 死因不是方向错了（第 44 代已修），是**「跑不掉」这个局面 guard 没有第三个选项**：
- *   mayTradeBlows 规定「有未包扎的流血伤口 → 永远不许还手」。这条在 2~5 米时完全正确；
- *   但两只僵尸已经贴到 0.55 / 0.69 米（meleeReachable:true）时，逃跑在物理上已不可能 ——
- *   身体被顶住，nav_head 下去也挪不动。这时还在反复「跑」，等于把唯一能
- *   打断接触的手段（近战）锁死，只能站着被吃。
+ * ── 第 46 代要修的账：cornered 没有时间上限，变成站着被吃 ────────────
+ * 黑盒末段（-6.6s → 0s）：
+ *   [-6.6s] guard INTERRUPT nav_head -> combat_stance {clear_pocket} (cornered_fight_to_break_contact)
+ *   [-5.4s] 我这边刚下的 nav_head 被同一条 reason 立刻 abort
+ *   [-0.0s] 全程僵尸 0.44 ~ 0.73 米**一步没退**，生命 87% → 27.8%，
+ *           伤口 2 处 → 7 处（手、前臂、上臂、上下躯干、头、颈）。
+ * 也就是说：第 45 代加的 cornered 在「被 3~5 只夹死」时是个**死循环**——
+ *   clear_pocket 在 0.46 米既推不开也挤不出，而它每 8 帧就续租一次，
+ *   于是 guard 永远挂在 combat_stance 上，谁下的逃生指令都会被 abort。
+ *   「退无可退就还手」本来是个**争取一次喘息**的短动作，不该变成永久姿态。
  *
- * ── 这一版加的第三条规则：退无可退就还手（cornered）─────────────
- * 判据只用可观测事实：
- *   一、贴身圈 ≤ CONTACT_DIST(1.3 米) 内 ≥ 2 只真威胁 → 已经被夹住；
- *   二、或贴身圈内 ≥ 1 只，且上一脚逃生被 reconcileStuck 记成「跑不动」→ 身体证明挪不动；
- *   三、并且血量还撑得住（> CORNERED_MIN_HEALTH 10）—— 濒死时还手只是换个死法，仍优先跑。
- * 满足就切 clear_pocket 打断接触，不受 woundedBadly 限制：被咬住不放时，
- * 「不许换伤」是奢侈，先活下来才有伤口可谈。接触一解除立刻回到逃跑分支。
- * 姿态仍带 STANCE_STICKY_FRAMES 粘滞，不会每帧重复下发。
+ * 这一版给它装上硬时限与强制脱离窗口（两边都按帧数，不读时钟）：
+ *   · 角斗最多连续 CORNERED_FIGHT_FRAMES(8 帧 ≈ 2 秒)；
+ *   · 到点就**必须**脱离：开一个 CORNERED_BREAK_FRAMES(8 帧) 的脱离窗口，
+ *     窗口里一律下发 run:true 的贴身冲刺（lib.flee.escape），不再续租 combat_stance；
+ *   · 窗口过去还贴着脸，才允许再打一轮（打 2 秒 → 跑 2 秒，交替）。
+ *   · 接触一解除（贴身圈里 0 只）立刻清账，下次重新从满额算起。
+ * 这和第 43 代那条教训是同一条：**任何「原地处理」的分支都必须有时间上限**，
+ * 否则它会把「逃生」永久地锁在门外。
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
- * 第 45 代第一次提交就是因为超预算被门禁拒了。现在**整帧只扫一遍**
- * nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 / 1.3 米内只数 /
- * 最近那只是否倒地或近战可达，不再反复调 hostilesWithin。
+ * 整帧只扫一遍 nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 /
+ * 1.3 米内只数 / 最近那只是否倒地或近战可达，不再反复调 hostilesWithin。
  * 对账（reconcileStuck）每帧只做一次，结果传给后面的分支复用。
+ * 帧账本全是常数级读写，没有循环、没有数组重建。
  *
  * ── 保留的三条硬规则 ──────────────────────────────────────────
- * 一、能跑就跑（默认）：<= 2.2 米冲刺 12 格；2.2~5 米步行 8 格。按 FLEE_COOLDOWN 限流；
- *     方向一律问 lib.flee.escapeRanked(raw, {banned})，跳过账本里跑不动的方位。
- * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、且已倒地或正好在近战距离。
- * 三、姿态不粘着。
+ * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格
+ *     （第 46 代：retreat 不再奔跑 —— 一路狂奔会把整条街招来，本代就是这么死的）。
+ *     按 FLEE_COOLDOWN 限流；方向一律问 lib.flee.escapeRanked(raw, {banned})。
+ * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、且已倒地或近战可达。
+ * 三、姿态不粘着，且**任何战斗分支都有帧数上限**。
  * 另外：附近干净（> 5 米）且在流血、有干净敷料时才蹲下包扎。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
@@ -52,6 +53,14 @@ const ARM_REACH = 1.7;          // 米：已经贴脸
 const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被顶住走不动
 const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
 const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
+/**
+ * 角斗的硬时限：最多连续这么多帧（4Hz → 2 秒）挂在 combat_stance 上。
+ * 到点必须脱离 —— 否则 clear_pocket 在 0.46 米既推不开也挤不出，
+ * 它会把「逃生」永久锁在门外（第 46 代 4.6 秒掉到 28% 的直接机制）。
+ */
+const CORNERED_FIGHT_FRAMES = 8;
+/** 强制脱离窗口：这么多帧里只许冲刺撤离，不许再续租战斗姿态。 */
+const CORNERED_BREAK_FRAMES = 8;
 const FLEE_LINE = 5;            // 米：这条线以内都要撤离
 const FLEE_COOLDOWN_FRAMES = 4;
 const STANCE_STICKY_FRAMES = 8;
@@ -273,6 +282,37 @@ function stanceAction(memo, raw, reason) {
   };
 }
 
+/**
+ * 角斗的帧账本：打 CORNERED_FIGHT_FRAMES 帧，就必须进 CORNERED_BREAK_FRAMES 帧的脱离窗口。
+ * 返回 "fight"（还能打）/ "break"（必须脱离）。
+ * 只读写常数级字段，没有循环。
+ */
+function corneredPhase(memo, raw) {
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+  let book = memo.guardCornered;
+  if (book === null || typeof book !== "object") {
+    book = { since: now, breakUntil: -1 };
+    memo.guardCornered = book;
+  }
+
+  const breakUntil = Number(book.breakUntil);
+  if (Number.isFinite(breakUntil) && now < breakUntil) return "break";
+
+  let since = Number(book.since);
+  if (!Number.isFinite(since) || since < 0 || since > now) {
+    book.since = now;
+    since = now;
+  }
+  if (now - since >= CORNERED_FIGHT_FRAMES) {
+    // 打完一轮：开脱离窗口，把这一轮计时清零，窗口过后才允许再打。
+    book.breakUntil = now + CORNERED_BREAK_FRAMES;
+    book.since = now + CORNERED_BREAK_FRAMES;
+    return "break";
+  }
+  return "fight";
+}
+
 export function step(view, raw, mem) {
   const memo = mem || {};
   const info = scan(raw, view);
@@ -281,18 +321,37 @@ export function step(view, raw, mem) {
     // 每帧只对账一次，结果后面两个分支复用。
     const stuckDir = reconcileStuck(memo, raw);
 
-    // ★ 第 45 代：退无可退就还手。放在非贴身还手之前 ——
-    // 被咬住不放时，woundedBadly 不该再是禁令，先打断接触才有伤口可谈。
+    // 贴身圈里 0 只 = 接触解除，角斗账本清空，下次重新从满额算起。
+    if (info.contact === 0) {
+      memo.guardCornered = null;
+      memo.guardEscapeBlocked = false;
+    }
+
     const cornered = healthOf(view, raw) > CORNERED_MIN_HEALTH
       && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && (stuckDir !== "" || memo.guardEscapeBlocked === true)));
+
     if (cornered) {
+      const phase = corneredPhase(memo, raw);
+
+      // ★ 第 46 代：打满 2 秒就必须脱离。窗口里只许冲刺，不许再续租姿态 ——
+      // clear_pocket 在 0.46 米推不开也挤不出，无限续租会把逃生永久锁在门外。
+      if (phase === "break") {
+        const move = lib.flee && typeof lib.flee.escape === "function" ? lib.flee.escape(raw) : null;
+        if (move) {
+          memo.guardFleeFrame = frameOf(raw);
+          return {
+            interrupt: true,
+            reason: "cornered_break_contact_window",
+            action: issueEscape(memo, raw, move),
+          };
+        }
+        return { interrupt: false, reason: "", action: null };
+      }
+
       const decision = stanceAction(memo, raw, "cornered_fight_to_break_contact");
       if (decision.action !== null) memo.guardEscapeBlocked = false;
       return decision;
     }
-
-    // 接触解除：那条「跑不动」的证据过期，下一次重新赌。
-    if (info.contact === 0) memo.guardEscapeBlocked = false;
 
     if (mayTradeBlows(view, raw, info)) {
       return stanceAction(memo, raw, "one_zombie_trade_blows");
@@ -314,7 +373,10 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 2.2~5 米：慢退拉开（不奔跑，不引尸潮），同样限流 + 对账。
+  // 接触线外：角斗账本不再成立。
+  memo.guardCornered = null;
+
+  // 2.2~5 米：静默步行拉开（第 46 代：不再奔跑），同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
     const frame = frameOf(raw);
     const lastFlee = Number(memo.guardFleeFrame);
@@ -344,3 +406,14 @@ export function step(view, raw, mem) {
 
   return { interrupt: false, action: null };
 }
+
+export const CONSTANTS = {
+  ARM_REACH: ARM_REACH,
+  CONTACT_DIST: CONTACT_DIST,
+  CORNERED_CROWD: CORNERED_CROWD,
+  CORNERED_MIN_HEALTH: CORNERED_MIN_HEALTH,
+  CORNERED_FIGHT_FRAMES: CORNERED_FIGHT_FRAMES,
+  CORNERED_BREAK_FRAMES: CORNERED_BREAK_FRAMES,
+  FLEE_LINE: FLEE_LINE,
+  FLEE_COOLDOWN_FRAMES: FLEE_COOLDOWN_FRAMES
+};
