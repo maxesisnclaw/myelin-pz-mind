@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 48,
+      "version": 49,
       "revertCount": 3,
-      "summary": "第 51 代铁证：被抱住时 clear_pocket 的 peel 能把距离从 0.4 米拉到 7.9 米（retreatFrames 155），而 guard 的 run:true 冲刺在被抓状态下净位移为 0（最近距离 0.07~0.86 米摆动十余次）。最致命的一帧是 guard 把正在 peel 的战斗姿态 …"
+      "summary": "第52代：三个撤离分支（角斗脱离窗口、默认贴身逃跑、2.2~5米撤退）在发动作前统一问 lib.flee.escapePace，耐力见底时动作降成 run:false 步行并在 reason 尾巴加 |low_endurance_walk；限流、航向锁存、拉黑账本、ARM_REACH/CONTACT_DIST/GRA…"
     },
     "reflex/tactics.js": {
       "version": 14,

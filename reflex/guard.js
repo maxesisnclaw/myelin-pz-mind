@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 51 代：不许用冲刺顶掉正在起作用的推搡）。
+ * reflex/guard.js —— 贴脸保命反射（第 52 代：耐力见底时把冲刺换成静默步行）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -26,7 +26,7 @@
  * 8.6 秒里 6 次 run:true，最近距离始终 0.3~0.75 米，生命 79%→39%。
  * 于是加了有时限的挣脱窗口（grabbed_shove_free，推 1 秒 → 冲 2 秒）。
  *
- * ── 第 51 代要修的账：那个挣脱窗口几乎没被用上，因为冲刺先把它顶掉了 ──
+ * ── 第 51 代修的账：那个挣脱窗口几乎没被用上，因为冲刺先把它顶掉了 ──
  * 第 50 代最后 12.5 秒的原始轨迹（每一行都是真的）：
  *   [-12.5s] guard INTERRUPT busy=combat_stance reason=zombie_at_arm_escape
  *            → abort(call) combat_stance reason=guard preempted a sustained call
@@ -46,7 +46,7 @@
  *   · 而第 51 代之前，guard 会在贴身瞬间把正在 peel 的战斗姿态 abort 掉，
  *     换成那个无效的冲刺 —— 把自己唯一的活路亲手掐了。
  *
- * 本版第三条硬规则（新）：**贴身且武器打不疼时，绝不抢占正在跑的 clear_pocket。**
+ * 第 51 代第三条硬规则：**贴身且武器打不疼时，绝不抢占正在跑的 clear_pocket。**
  *   触发（同时）：① !lethal（含空手）；② contact >= 1 且 nearest <= GRAB_DIST(0.9 米)；
  *   动作：若 control.combat.stance 已经是 clear_pocket → 这一帧什么都不发
  *        （interrupt:false、action:null），让引擎把 peel 跑完；
@@ -54,17 +54,32 @@
  *   硬上限：连续持有超过 GLUE_HOLD_MAX 帧（24 帧 = 6 秒）仍未拉开，
  *        就放弃持有、退回原来的「能跑就跑」，绝不无限等 —— 死等的形状
  *        第 43 代已经吃过一次（原地站 5 秒，伤口 1 → 7 处）。
- *   为什么 0.9 米这条线：它比 CONTACT_DIST(1.3) 更紧，只覆盖「已经抱在身上、
- *   引擎不接受位移」的那一段；1.0~1.3 米之间离得开，仍然交给冲刺。
+ *
+ * ── 第 52 代要修的账：耐力见底还在空烧冲刺 ────────────────────────
+ * 现场铁证：endurance 掉到 1（满值约 100，也就是约 1%），guard 却一帧接一帧
+ * 下发 run:true 的 nav_head；角色一步没拉开，仅剩的耐力被烧光，
+ * 紧接着 march 两次被打断在第 0 步 —— 上层技能连路都起不了步。
+ *
+ * 冲刺本质是「烧耐力换距离」。耐力见底时它换不回距离，只剩代价。
+ * 所以本代只改一件事：**这一脚该冲还是该走，不再由 guard 自己拍**，
+ * 一律问 lib.flee.escapePace（它背后是 lib/stamina 那份全仓唯一的耐力闸门）。
+ *   · pace.run === true  → 原样（贴脸仍冲刺，2.2~5 米仍静默步行）；
+ *   · pace.run === false → lib.flee 已经把动作降成 run:false 的静默步行，
+ *     guard 在 reason 尾巴上加 `|low_endurance_walk` 标记，黑盒一眼可核。
+ * 限流、航向锁存、拉黑账本、ARM_REACH / CONTACT_DIST / GRAB_DIST 一个字都没改：
+ * 步行时仍然按 FLEE_COOLDOWN_FRAMES 限流，绝不每帧重发。
+ * 也没有新增任何「站桩」分支 —— 步行仍是移动（nav_head 照旧下发）。
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
  * UI 层：只在 raw.ui 有字段时扫一遍 windows（现场 9 条），命中即返回。
  * 僵尸层：整帧只扫一遍 nearestZombies，一次循环同时算出 nearest / 2.5 米内只数 /
  * 1.3 米内只数 / 最近那只是否倒地或近战可达。
  * 帧账本全是常数级读写，没有循环、没有数组重建；威胁趋势追踪每帧只写两个数。
+ * 耐力判据每帧只解析一次函数（stamina 取用不计入循环），没有新增遍历。
  *
  * ── 保留的硬规则 ──────────────────────────────────────────────
- * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格。
+ * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格；
+ *     耐力见底时 <- 两者都降成 run:false 步行（第 52 代）。
  *     按 FLEE_COOLDOWN 限流；方向一律问 lib.flee.escapeRanked(raw, {banned})，
  *     并且**锁存航向**（FLEE_HEADING_TTL），不许每帧改主意。
  * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、已倒地或近战可达，
@@ -124,6 +139,11 @@ const FLEE_HEADING_TTL = 32;
 /** 威胁趋势：这么多帧里最近距离缩水超过 CLOSING_EPS 米 = 真的在逼近。 */
 const CLOSING_FRAMES = 6;
 const CLOSING_EPS = 0.4;
+/**
+ * 第 52 代：耐力见底时写进 reason 的标记（与 lib.flee.CONSTANTS 同一串字符）。
+ * reason 的约定是「基础原因|标记」，见 escapeReason。
+ */
+const LOW_ENDURANCE_TAG = "low_endurance_walk";
 
 /** 整帧唯一一次僵尸扫描：nearest / 2.5 米只数 / 1.3 米只数 / 最近那只的细节。 */
 function scan(raw, view) {
@@ -438,6 +458,68 @@ function issueEscape(memo, raw, action) {
   return { name: "nav_head", params: Object.assign({}, params, { dir: dir }) };
 }
 
+/**
+ * 第 52 代：这一脚该冲还是该走 —— 唯一口径在 lib.flee.escapePace
+ * （它背后是 lib/stamina 的耐力闸门，全仓共用一份判据）。
+ *
+ * 返回 { run, tag, endurance }。取不到 lib.flee（旧桥 / 加载顺序异常）时
+ * 一律按 { run:true, tag:"" } 处理 —— 缺数据不许把人降成慢走。
+ * 每帧只调一次，没有循环。
+ */
+function paceOf(raw) {
+  const flee = typeof lib !== "undefined" && lib ? lib.flee : null;
+  if (!flee || typeof flee.escapePace !== "function") return { run: true, tag: "", endurance: null };
+  let verdict = null;
+  try {
+    verdict = flee.escapePace(raw);
+  } catch (error) {
+    return { run: true, tag: "", endurance: null };
+  }
+  if (!verdict || typeof verdict !== "object") return { run: true, tag: "", endurance: null };
+  if (verdict.run === false) {
+    const tag = typeof verdict.tag === "string" && verdict.tag !== "" ? verdict.tag : LOW_ENDURANCE_TAG;
+    return { run: false, tag: tag, endurance: verdict.endurance };
+  }
+  return { run: true, tag: "", endurance: verdict.endurance };
+}
+
+/**
+ * reason 的约定：基础原因，耐力见底降成步行时在后面加 `|low_endurance_walk`。
+ * 之所以写进 reason 而不是别处：动作账本只留 reason 这一栏，
+ * 黑盒核对（以及直播间观众）看一眼 reason 就知道这一脚是被耐力降速的。
+ */
+function escapeReason(base, pace) {
+  if (!pace || pace.run !== false || pace.tag === "") return base;
+  return base + "|" + pace.tag;
+}
+
+/** 步行档给的距离：耐力见底时不要那一口气 12 格，按静默步行的 8 格走。 */
+function walkDistOf(flee) {
+  if (flee && flee.CONSTANTS && Number.isFinite(flee.CONSTANTS.WALK_TILES)) {
+    return flee.CONSTANTS.WALK_TILES;
+  }
+  return 8; // 与 lib/flee.js 的 WALK_TILES 同一数字，仅在 lib 缺块时兜底。
+}
+
+/**
+ * 第 52 代：把「耐力见底」落到动作参数上。
+ * lib.flee.escape / action 已经自己会降速（见 lib/flee.js 的 escapePace），
+ * 这里再兜一次底 —— 万一别处给的 action 还是 run:true，也在这里改成步行。
+ * 只改「怎么走」，**不改方向**：方向仍由 issueEscape 的航向锁存决定。
+ */
+function applyPace(action, pace) {
+  if (!action || !action.params || !pace || pace.run !== false) return action;
+  if (action.params.run !== true) return action;
+  const flee = typeof lib !== "undefined" && lib ? lib.flee : null;
+  return {
+    name: action.name,
+    params: Object.assign({}, action.params, {
+      run: false,
+      dist: walkDistOf(flee),
+    }),
+  };
+}
+
 /** 切战斗姿态；同一姿态在粘滞窗口内不重复下发。 */
 function stanceAction(memo, raw, reason) {
   const frame = frameOf(raw);
@@ -614,6 +696,9 @@ export function step(view, raw, mem) {
   const health = healthOf(view, raw);
   const lethal = canKillNow(raw);
   const closing = threatDelta(memo, raw, info.nearest) > CLOSING_EPS;
+  // 第 52 代：耐力闸门 —— 本帧只问一次，后面所有撤离分支共用同一个结论。
+  // 见底时这一脚降成静默步行，并且 reason 带上 low_endurance_walk 标记。
+  const pace = paceOf(raw);
 
   if (info.nearest < ARM_REACH) {
     // 每帧只对账一次，结果后面几个分支复用。
@@ -668,12 +753,13 @@ export function step(view, raw, mem) {
 
         const move = lib.flee && typeof lib.flee.escape === "function" ? lib.flee.escape(raw) : null;
         memo.guardFleeFrame = frame;
+        const baseReason = mayStand
+          ? "cornered_break_contact_window"
+          : (lethal ? "low_health_keep_moving" : "weak_weapon_keep_moving");
         return {
           interrupt: true,
-          reason: mayStand
-            ? "cornered_break_contact_window"
-            : (lethal ? "low_health_keep_moving" : "weak_weapon_keep_moving"),
-          action: issueEscape(memo, raw, move),
+          reason: escapeReason(baseReason, pace),
+          action: issueEscape(memo, raw, applyPace(move, pace)),
         };
       }
 
@@ -687,6 +773,8 @@ export function step(view, raw, mem) {
     }
 
     // 默认路径：能跑就跑。限流，绝不顶掉自己正在跑的位移。
+    // 第 52 代：能不能冲刺问 pace（耐力见底 → 静默步行），限流门槛一个字没改，
+    // 步行时同样按 FLEE_COOLDOWN_FRAMES 限流，不许每帧重发。
     const lastFlee = Number(memo.guardFleeFrame);
     if (Number.isFinite(frameOf(raw)) && Number.isFinite(lastFlee)
       && frameOf(raw) - lastFlee < FLEE_COOLDOWN_FRAMES) {
@@ -697,8 +785,11 @@ export function step(view, raw, mem) {
     memo.guardFleeFrame = frameOf(raw);
     return {
       interrupt: true,
-      reason: stuckDir !== "" ? "zombie_stuck_switch_" + stuckDir : "zombie_at_arm_escape",
-      action: issueEscape(memo, raw, move),
+      reason: escapeReason(
+        stuckDir !== "" ? "zombie_stuck_switch_" + stuckDir : "zombie_at_arm_escape",
+        pace
+      ),
+      action: issueEscape(memo, raw, applyPace(move, pace)),
     };
   }
 
@@ -723,10 +814,12 @@ export function step(view, raw, mem) {
       if (move) {
         memo.guardFleeFrame = frame;
         const stuck = reconcileStuck(memo, raw);
+        const baseReason = stuck !== "" ? "zombie_stuck_switch_" + stuck : "zombie_near_retreat";
         return {
           interrupt: false,
-          reason: stuck !== "" ? "zombie_stuck_switch_" + stuck : "zombie_near_retreat",
-          action: issueEscape(memo, raw, move),
+          // 这一档本来就是步行；耐力见底时同样打上标记，便于黑盒把「为什么慢」对上账。
+          reason: escapeReason(baseReason, pace),
+          action: issueEscape(memo, raw, applyPace(move, pace)),
         };
       }
     }
@@ -765,5 +858,6 @@ export const CONSTANTS = {
   FLEE_COOLDOWN_FRAMES: FLEE_COOLDOWN_FRAMES,
   FLEE_HEADING_TTL: FLEE_HEADING_TTL,
   CLOSING_FRAMES: CLOSING_FRAMES,
-  CLOSING_EPS: CLOSING_EPS
+  CLOSING_EPS: CLOSING_EPS,
+  LOW_ENDURANCE_TAG: LOW_ENDURANCE_TAG
 };
