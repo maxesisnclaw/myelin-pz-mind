@@ -122,9 +122,9 @@
       "summary": "背包分支要在「已经有包了」时判断换不换，于是出现了第二条「值不值得换上」的逻辑。这类分支最容易漂的就是比较前的两道闸门（手头那件读不到分数、两侧数据齐全度不一致），所以把武器那套已经用两条命换来的规则抽成 compareUpgrade 供两条分支共用；同时把 hasMinDamage / heldWeaponOf 从…"
     },
     "lib/loot.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "现场证据：一趟搜了 2 栋楼、看过 185 件、拿了 8 件（3 武器 3 食物 2 饮料），背包一件都没拿，因为选货表里根本没有「category=Container 且有 bag 字段」这一档，背包被直接判成 null 跳过；而角色负重上限只有 12、已经 6.18。另一头必须同时挡住钥匙圈这种 capacity…"
+      "summary": "现场实测（knowledge/backpack.md）：穿书包前后 state.maxWeight 恒为 12，塞货进 inv:&lt;id&gt; 后 inventoryWeight 12.27→9.61。所以背包的收益是容量 + weightReduction 折扣，不是更高的上限。清掉本文件里「背包抬高负重上限…"
     },
     "skills/march.js": {
       "version": 4,
