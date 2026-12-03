@@ -117,9 +117,9 @@
       "summary": "第 46 代死因：11 分钟里连续 run:true 在同一街区绕圈（教堂地标始终 63~85m 没走远），僵尸数从 4 只涨到 9 只以上，最后被夹住咬死。第 45 代把「4 米内有僵尸在追就冲刺」写进 retreat，等于把逃跑变成持续咆哮，噪音把半条街拉过来。步行与普通僵尸同速只意味着「拉不开」，不等于「会被咬…"
     },
     "lib/weapon.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 13 代实测：手持木桩（近战均伤 0.53、触及 0.85 米、5/5 满耐久），usableForCombat 靠「伤害或射程二选一」的射程支路放行，tactics 于是反复下发 clear_pocket，人站在原地被 4 只僵尸轮流咬，3 分钟 66%→0%，control.combat.targetId 恒…"
+      "summary": "背包分支要在「已经有包了」时判断换不换，于是出现了第二条「值不值得换上」的逻辑。这类分支最容易漂的就是比较前的两道闸门（手头那件读不到分数、两侧数据齐全度不一致），所以把武器那套已经用两条命换来的规则抽成 compareUpgrade 供两条分支共用；同时把 hasMinDamage / heldWeaponOf 从…"
     },
     "lib/loot.js": {
       "version": 5,
