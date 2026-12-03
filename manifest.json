@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 46,
+      "version": 47,
       "revertCount": 3,
-      "summary": "guard 的 mayTradeBlows 用 2.5 米口径、cornered 站桩只卡血量>55，都比 tactics 的 3.5 米松，导致「贴脸就打」抢先下单、人被 4~5 只围住站桩掉血到 67.8%。本代统一人数口径为「3.5 米内站立的真威胁」，站桩门槛与 tactics 第 50 代逐条相同（武器能致…"
+      "summary": "第49代末段黑盒：8.6 秒内下发 6 次 run:true 冲刺，最近距离始终 0.3~0.75 米、地标位移≈0、生命 79%→39%，证明「被抓状态下冲刺完全无效」。第49代把 cornered 站桩彻底关死后，武器打不疼（开罐器均伤 0.4、空手）的场面只剩「一直冲一直被抱」一条死路。本版为「武器打不疼 + …"
     },
     "reflex/tactics.js": {
       "version": 14,
