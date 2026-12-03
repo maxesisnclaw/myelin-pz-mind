@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 38,
+      "version": 39,
       "revertCount": 3,
-      "summary": "第 43 代黑盒轨迹：僵尸 3.1→1.7→1.07 米逼近时 tactics 给的是 run:false 步行 8 格（拉不开），随后 guard 打断切 clear_pocket，身体在 0.4~0.5 米原地站了 5 秒，伤口 1→7 处含 Neck，生命 55%→8% 倒地。规则改为：血量<=70 或有感染伤…"
+      "summary": "第 44 代黑盒：10 秒里 guard 每隔 1 秒重发同一脚 nav_head dir=N，而 N 扇区 nearestZombie=0.46，位置没变所以 escapeDir 每次算出来还是 N —— 撞墙成了稳定不动点。现在 guard 记账 guardEscapeAttempt{dir,x,y,frame}…"
     },
     "reflex/tactics.js": {
       "version": 13,
