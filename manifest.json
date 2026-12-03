@@ -2,9 +2,9 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "可通行门窗分级、开着的外门与未拉窗帘检测"
+      "summary": "entryCandidates 丢掉了 edges 的 buildingId/buildingDefId，导致 travel 无法区分自家门窗和别家门窗；补齐这两个只读字段（纯新增，不影响现有调用方）。"
     },
     "lib/geo.js": {
       "version": 1,
