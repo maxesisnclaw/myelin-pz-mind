@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 15,
+      "version": 16,
       "revertCount": 0,
-      "summary": "实测在学校附属平房里翻了 3 件就报\"1 栋楼是空的\"，而主楼在 20 格外还有大书包和食堂食物。根因是把 containers 快照半径（几格、无房间名）当成了建筑内容量的判据。现在 lootPhase 的\"翻空了\"只表示这一片翻空了；交给新增的 explorePhase 在楼内按 doors 路标（每扇能过的门/…"
+      "summary": "现场铁证：一趟报「拿走 8 件（武器 3、食物 5）」，回读发现食物里盐与胡椒粉都是 0 卡，真正的腊肠（330 卡）反而没地方放；同时背包里躺着 25 条碎布条（2.5kg，占负重上限 21%）。根因是判档只问「这是哪一类」不问「我是不是已经够了」：食物档只要有 food 字段就算食物，布料走 medical 档无…"
     },
     "skills/enter_and_loot.js": {
       "version": 3,
