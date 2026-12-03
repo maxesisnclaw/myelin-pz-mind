@@ -285,6 +285,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 57 代握着已上膛的霰弹枪和 25 发子弹，被一只僵尸从 1.56 米贴到 0.39 米咬到 27% 死亡，一枪没放，击杀数 0——这已是连续第三代被单只僵尸咬死而毫无击杀。根因是枪的能力完全没有通路：lib/weapon 的 killPowerOf/usableForCombat 对 ranged 一律返回 0…"
+    },
+    "knowledge/close_quarters.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "连续三代（54/55/57）都是被单只僵尸在 1.7 米内咬死、击杀数恒为 0，但表现病灶各不相同，且第 57 代握着一把已上膛的霰弹枪仍然没开出一枪。把三代逐帧数据、peel 有效的铁证（0.4→7.86 米、1.03→5.31 米）、nav_head 在 1.7 米内反效果（1.56→0.39 米）、contro…"
     }
   }
 }
