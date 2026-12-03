@@ -12,6 +12,20 @@
  *     现在每握一次都重新下发、重新回读（每次下发天然隔了一帧），
  *     并且收尾时诚实区分「握上了想要的」和「只握到了差的」。
  *  4) 重试不再调用 release_body：那会把身体交还出去，技能等于自己把自己停了。
+ *  5) 这一版修的是「桥不接指令被胖成够不到」：
+ *     以前 nav_approach / transfer_item 失败一律 emit「够不到 X」/「没拿起来 X」，
+ *     control.paused = true 或者 error 原文是 intent_lost 的时候，
+ *     身体一步都没动过，收尾却说「翻了一圈也没能握上像样的家伙」——
+ *     前台据此会以为附近真没家伙，而其实是桥根本没接指令。
+ *     现在判据只走 lib.bridge，一个字都不自己抄：
+ *       · lib.bridge.bridgeDown(raw)          —— 只认 control.paused === true；
+ *       · lib.bridge.isBridgeRefusal(r, raw) —— 只认 error 原文有 intent_lost /
+ *                                                intent rejected，或游戏暂停；
+ *       · lib.bridge.refusalText(raw, r)     —— 收队那句话（含实况与 armed 提示）；
+ *       · lib.bridge.armedHint(raw)          —— armed=false 时的一句人话提示。
+ *     命中就立刻收队：不把这件武器记成够不到，也不换下一把。
+ *     armed = false 明确**不是**停止条件 —— 它只说明 cerebellum 此刻没抓着方向盘，
+ *     nav_approach / transfer_item / equip_weapon 照样会被接受，所以只打一行提示。
  */
 
 export const SKILL_META = {
@@ -23,6 +37,57 @@ export const SKILL_META = {
     tries: "how many times to retry a failed equip (default 4)"
   }
 };
+
+/** armed = false 时唯一的那行提示：说清它只是提示，然后照常找家伙。 */
+const ARMED_ONLY_HINT = "armed=false 只作提示，一次性操作照样会被接受，先照常找家伙";
+
+/**
+ * lib.bridge 的唯一入口。「桥到底还接不接指令」的判据只此一份，
+ * 本文件只借不抄 —— 抄一份就会出现「这边说能动、那边说动不了」。
+ */
+function bridgeOf() {
+  const shared = lib.bridge;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+function controlOf(raw) {
+  const control = (raw || {}).control;
+  return control && typeof control === "object" ? control : null;
+}
+
+/**
+ * 桥断了没有（别再发任何意图）。判据在 lib.bridge.bridgeDown：只认 control.paused === true。
+ * armed === false 明确不算 —— 它不是「桥不接指令」的证据。
+ * 取不到 lib.bridge 时按同一口径保守判（只认 paused），绝不退回 armed 硬停。
+ */
+function bridgeDown(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.bridgeDown === "function") return shared.bridgeDown(raw) === true;
+  const control = controlOf(raw);
+  return control !== null && control.paused === true;
+}
+
+/** 这一次失败是不是「桥根本不接指令」（只认 intent_lost / intent rejected / 游戏暂停）。 */
+function isBridgeRefusal(result, raw) {
+  if (!result || result.ok === true) return false;
+  const shared = bridgeOf();
+  if (shared && typeof shared.isBridgeRefusal === "function") return shared.isBridgeRefusal(result, raw) === true;
+  return bridgeDown(raw);
+}
+
+/** 收队那句话（含 control 实况与 armed 提示）。 */
+function refusalText(raw, result) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.refusalText === "function") return String(shared.refusalText(raw, result) || "");
+  return "桥没接管，身体动不了";
+}
+
+/** armed=false 的人话提示；armed 为真时返回空串。 */
+function armedHint(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.armedHint === "function") return String(shared.armedHint(raw) || "");
+  return "";
+}
 
 /** 平均伤害打底，掉耐久按比例打折；枪没有子弹就是废铁，直接跳过。 */
 function weaponScore(item) {
@@ -67,6 +132,13 @@ export function* run(params, ctx) {
   const maxWeight = Number(vitals.maxWeight) || 11;
   let carried = Number(vitals.inventoryWeight) || 0;
 
+  // 出发前先看桥：只有游戏暂停才算硬停。armed = false 只打一行提示。
+  if (bridgeDown(raw)) {
+    yield ctx.emit("身体动不了，先如实收队", "warn");
+    return ctx.done(refusalText(raw, null));
+  }
+  if (armedHint(raw) !== "") yield ctx.emit(ARMED_ONLY_HINT, "warn");
+
   const pockets = lib.asList((raw.inventory || {}).items);
   const candidates = [];
   for (const item of pockets) {
@@ -88,7 +160,7 @@ export function* run(params, ctx) {
   }
 
   if (candidates.length === 0) {
-    return ctx.done("附近没有能用的家伙，先空着手");
+    return ctx.done("附近没有能用的家伙，先空着手" + armedHint(raw));
   }
 
   candidates.sort((a, b) => b.score - a.score);
@@ -106,7 +178,6 @@ export function* run(params, ctx) {
     const name = nameOf(pick.item);
 
     if (pick.from !== "inventory") {
-      // 已经在下一次快照里被捡过就不必再跑一趟。
       const box = pick.box;
       const approach = yield ctx.call("nav_approach", {
         x: box.x,
@@ -115,6 +186,12 @@ export function* run(params, ctx) {
         standoff: 1
       });
       if (!approach || approach.ok !== true) {
+        // 桥根本不接指令：身体一步都没动过，这不是「够不到」，立刻收队。
+        const failedRaw = ctx.raw() || {};
+        if (isBridgeRefusal(approach, failedRaw)) {
+          yield ctx.emit("指令被拒，身体动不了", "warn");
+          return ctx.done(refusalText(failedRaw, approach));
+        }
         yield ctx.emit("够不到 " + name, "miss");
         continue;
       }
@@ -128,6 +205,11 @@ export function* run(params, ctx) {
         to: "inventory"
       });
       if (!taken || taken.ok !== true) {
+        const failedRaw = ctx.raw() || {};
+        if (isBridgeRefusal(taken, failedRaw)) {
+          yield ctx.emit("指令被拒，身体动不了", "warn");
+          return ctx.done(refusalText(failedRaw, taken));
+        }
         yield ctx.emit("没拿起来 " + name, "miss");
         continue;
       }
@@ -137,6 +219,8 @@ export function* run(params, ctx) {
 
     // 每次重试都重新下发并重新回读：装备是异步的，一帧之内看不到结果很正常。
     let heldThis = false;
+    let refused = false;
+    let refusal = null;
     for (let attempt = 0; attempt < tries; attempt += 1) {
       const result = yield ctx.call("equip_weapon", { itemId: pick.item.id });
       const after = heldWeapon(ctx.raw() || {});
@@ -145,6 +229,13 @@ export function* run(params, ctx) {
         break;
       }
       if (!result || result.ok !== true) {
+        // 桥根本不接指令：再重试一百次也还是同一句话，立刻收队。
+        const failedRaw = ctx.raw() || {};
+        if (isBridgeRefusal(result, failedRaw)) {
+          refused = true;
+          refusal = failedRaw;
+          break;
+        }
         // 桥拒绝了就再来一次，别用别的武器垫背。
         continue;
       }
@@ -152,7 +243,13 @@ export function* run(params, ctx) {
 
     if (heldThis) {
       yield ctx.emit("握紧 " + name, "act");
-      return ctx.done("手上有了 " + name + "（威力 " + pick.score.toFixed(2) + "）");
+      const hint = armedHint(ctx.raw() || {});
+      return ctx.done("手上有了 " + name + "（威力 " + pick.score.toFixed(2) + "）" + hint);
+    }
+
+    if (refused) {
+      yield ctx.emit("指令被拒，身体动不了", "warn");
+      return ctx.done(refusalText(refusal || ctx.raw() || {}, null));
     }
 
     if (equippedSomething === null) equippedSomething = name;
@@ -166,5 +263,5 @@ export function* run(params, ctx) {
       "只握住了 " + nameOf(final) + "，没能握上 " + nameOf(best.item)
     );
   }
-  return ctx.done("翻了一圈也没能握上像样的家伙");
+  return ctx.done("翻了一圈也没能握上像样的家伙" + armedHint(ctx.raw() || {}));
 }

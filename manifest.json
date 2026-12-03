@@ -42,9 +42,9 @@
       "summary": "技能里两处要害：(1) needsCare 不认 woundInfected（只认 infected），双脚 woundInfected 被当成「不需要处理的伤」；(2) dressingCount 自己抄了一份只认 bandage/绷带/纱布 的正则，三块抹布被判成零敷料并报「身上没有绷带」，容器候选也是同一份窄判…"
     },
     "skills/arm_up.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "现场实证：架子上有威力 0.75 的哑铃，技能把它拿进包却没握上，最后握着 0.32 的开罐器仍回报「手上有了开罐器」。根因是用单次快照判定装备结果（装备是异步的，4Hz 快照还没轮到），且重试里调用 release_body 会主动交出身体。改为每次重新下发+回读，收尾诚实区分结果。"
+      "summary": "原来 nav_approach / transfer_item 失败一律报「够不到 X」「没拿起来 X」，游戏暂停或 error 原文 intent_lost 时会被洗成「翻了一圈也没能握上像样的家伙」，让前台以为附近真没武器。改为统一走 lib.bridge（bridgeDown / isBridgeRefusal…"
     },
     "lib/value.js": {
       "version": 5,
