@@ -235,6 +235,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Brandon 死时 inventoryWeight 11.51 而 maxWeight 掉到 11，长期超重导致移速被拖慢、同速僵尸总能贴上；全仓没有任何槽位会把包袱卸掉。新增 lib/weight.js 作为唯一的减重口径（软线 maxWeight*0.85、扔货顺序、保命禁扔清单），价值一律复用 lib/loo…"
+    },
+    "lib/bridge.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场证据：control.armed=false、intent=null、paused=false 时 transfer_item 仍返回 ok:true 并真的把牛奶/干酪/烤肠/塔克饼搬进背包，而各技能里各抄一份的 bridgeDown 把 armed===false 当硬停，导致 fridge_grab 提前 …"
     }
   }
 }
