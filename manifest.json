@@ -122,9 +122,9 @@
       "summary": "背包分支要在「已经有包了」时判断换不换，于是出现了第二条「值不值得换上」的逻辑。这类分支最容易漂的就是比较前的两道闸门（手头那件读不到分数、两侧数据齐全度不一致），所以把武器那套已经用两条命换来的规则抽成 compareUpgrade 供两条分支共用；同时把 hasMinDamage / heldWeaponOf 从…"
     },
     "lib/loot.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "现场实测：6 个没有液体的空杯子被当 water 档搬进背包，负重从 4.84 涨到 6.73，白占 1.1 公斤。根因是 isWater 把「能装水的容器」等同于「装着水」。新增全仓唯一的 isDrinkable（真有可饮液体）与 isEmptyContainer（空容器），tierOf 的 water 档只认 i…"
+      "summary": "现场铁证：building 18 kitchen 搜完之后背包里躺着 PlasticCup / GlassTumbler×2 / GlassWine / HotWaterBottle 共 6 个空杯子（fluid.amount 全为 0），却被记成「水 7」；同栋楼里真正有水的只有 JuiceBoxOrange(0.…"
     },
     "skills/march.js": {
       "version": 4,
