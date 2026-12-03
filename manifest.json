@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "本世最后阶段实测：4 处伤口中两处同时流血，health 几分钟内从 100% 掉到 67%，而包扎因被围困反复被打断。这是下一世必须知道的失血节奏。"
+      "summary": "本世六次尝试止血全部被贴脸护栏打断，一次也没成功包上；把\"止血前必须先拉开到 3.5m 内 0 只或进屋\"这条可操作的量化条件写清，供下一世直接照做。"
     }
   }
 }
