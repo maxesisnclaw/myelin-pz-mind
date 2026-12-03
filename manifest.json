@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 1 世因空手出门、在僵尸密集街区反复找门，最终在 peel 脱离时被咬感染致死。把这条完整的致命错误链和可复用的找门流程沉淀成下一世可直接照做的攻略。"
+      "summary": "补充本世最后时刻的实测：被 16 只僵尸围住时 care_self(first_aid) 会被贴脸护栏反复打断，止血必须优先在安静环境完成。"
     }
   }
 }
