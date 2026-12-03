@@ -7,9 +7,9 @@
       "summary": "shape() 归一化时没有透传 haveKey / canUnlock，导致 entryDashPlan 对「锁着但能开」的外墙门一律判 passable=false（entryCandidates 在原始字段上放行了这类门，归一化后却看不到了）。补上两个布尔字段，让唯一判据读到真实状态，不新增任何阈值。"
     },
     "lib/geo.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 65/67 代的直接死因都是傍晚没进屋：15:30 后才开始找房子、被 peel 反复抛出去，18:30 天黑时仍在开阔地。lib/geo.js 增加 isEveningRush(raw)（15:30 之后 + isOutside，按 timeOfDay 优先、gameTime 字符串缓存解析）、eveningR…"
+      "summary": "第 72 代实测：从 (2159,6113) 出发，最近的 5 个地标全是 kind=junkyard（废车场/汽修，引擎事实：默认 0 容器、桥不扫车厢、空手勿去），lib.nearestLandmarkDir 把它们当成建筑方向，search_area 的 wanderDir 一路指向东南 sectors.SE（…"
     },
     "lib/items.js": {
       "version": 4,
