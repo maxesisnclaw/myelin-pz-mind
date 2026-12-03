@@ -10,6 +10,18 @@ export const SKILL_META = {
 
 const SLEEP_FN = "ISWorldObjectContextMenu.onSleep";
 
+// 床键实测格式（后台实测 accepted:true / bedType goodBed）：
+//   bed:<floor(x)>,<floor(y)>,<round(z)>:<index>，index 从 1 开始
+// 键用的是「床自己所在的格子」，不是玩家格子；床离玩家 1~2 格是常态，
+// 所以按玩家当前格做半径 3 的螺旋扫描，逐个试键即可命中。
+const BED_RADIUS = 3;
+const BED_INDEX_MAX = 2;
+const MAX_TILE_TRIES = 32;
+const MAX_SLEEP_CALLS = 50;
+const MAX_REFUSALS = 3;
+const WALK_TO_BED_TICKS = 120;
+const SECOND_NAP_TICKS = 60;
+
 function spiralTiles(cx, cy, radius) {
   const out = [];
   for (let r = 0; r <= radius; r += 1) {
@@ -23,9 +35,23 @@ function spiralTiles(cx, cy, radius) {
   return out;
 }
 
-function isMissingBed(reply) {
-  const err = String((reply && reply.error) || "").toLowerCase();
-  return err.indexOf("object_not_found") >= 0 || err.indexOf("not_found") >= 0;
+function bedKey(tile, z, index) {
+  return "bed:" + Math.floor(tile.x) + "," + Math.floor(tile.y) + "," + Math.round(z) + ":" + index;
+}
+
+// sleep 的应答可能是 {ok, accepted, bedType} 也可能是 {ok, data:{accepted, ...}}，两种都认。
+function readReply(reply) {
+  const data = reply && reply.data && typeof reply.data === "object" ? reply.data : {};
+  const err = String((reply && reply.error) || data.error || "").toLowerCase();
+  const accepted =
+    Boolean(reply && reply.ok) && reply.accepted !== false && data.accepted !== false && err === "";
+  return { accepted, err };
+}
+
+// 只有「这个格子没有床」才值得换下一个格子；其余错误是真拒绝，记下来但也要换格子再试一次。
+function isMissingBed(err) {
+  if (err === "") return false;
+  return /not_found|no_bed|no_object|no_such|missing/.test(err);
 }
 
 export function* run(params, ctx) {
@@ -74,54 +100,61 @@ export function* run(params, ctx) {
   }
   pos = lib.playerPos(raw);
 
-  // Locate a tile that actually offers onSleep via read-only probe, then test bed:x,y,z:index (1..3).
-  const tiles = spiralTiles(Math.floor(pos.x), Math.floor(pos.y), 3);
-  const bedCoords = [];
-  for (let i = 0; i < tiles.length && i < 18; i += 1) {
-    const tile = tiles[i];
-    const hit = yield* lib.probeWorldPath(ctx, tile.x, tile.y, pos.z, SLEEP_FN, null, 5);
-    if (hit) {
-      bedCoords.push(tile);
-      break;
-    }
-  }
-  // Also fallback to immediate tiles (0..2) if menu probe missed a sofa/bed slot.
-  if (bedCoords.length === 0) {
-    for (let i = 0; i < tiles.length && i < 9; i += 1) bedCoords.push(tiles[i]);
-  }
+  const z = Math.round(pos.z);
+  const tiles = spiralTiles(Math.floor(pos.x), Math.floor(pos.y), BED_RADIUS);
+
+  // 可选加速：只读探一次脚下格有没有 onSleep 菜单项。探不到也照常硬试键，探到就把这一格排最前。
+  let probeHit = false;
+  const hint = yield* lib.probeWorldPath(ctx, tiles[0].x, tiles[0].y, z, SLEEP_FN, null, 4);
+  if (hint) probeHit = true;
 
   let sleepAccepted = false;
-  let refusalReason = "";
   let chosenKey = "";
+  let refusalReason = "";
+  let refusals = 0;
+  let tilesTried = 0;
+  let calls = 0;
 
-  for (let t = 0; t < bedCoords.length && !sleepAccepted; t += 1) {
-    const coord = bedCoords[t];
-    for (let idx = 1; idx <= 3; idx += 1) {
-      const key = "bed:" + coord.x + "," + coord.y + "," + pos.z + ":" + idx;
+  for (let i = 0; i < tiles.length && !sleepAccepted; i += 1) {
+    if (tilesTried >= MAX_TILE_TRIES || calls >= MAX_SLEEP_CALLS) break;
+    const tile = tiles[i];
+    tilesTried += 1;
+    for (let idx = 1; idx <= BED_INDEX_MAX && !sleepAccepted; idx += 1) {
+      const key = bedKey(tile, z, idx);
       const reply = yield ctx.call("sleep", { objectKey: key });
-      if (reply && reply.ok) {
+      calls += 1;
+      const meta = readReply(reply);
+      if (meta.accepted) {
         sleepAccepted = true;
         chosenKey = key;
         break;
       }
-      if (!isMissingBed(reply)) {
-        refusalReason = String((reply && reply.error) || "refused");
-        break;
-      }
+      if (isMissingBed(meta.err)) continue; // 这一格这一档没有床，试下一档/下一格
+      refusalReason = meta.err || "refused";
+      refusals += 1;
+      break; // 有床但引擎拒绝，换下一格再试
     }
-    if (refusalReason !== "") break;
+    if (refusals >= MAX_REFUSALS) break;
   }
 
   if (!sleepAccepted) {
     return ctx.done(
       refusalReason !== ""
         ? "找到床但被引擎拒绝入睡：" + refusalReason
-        : "房间周围未找到可用床位（" + (pos.roomName || "当前房间") + "），可换一间卧室或民居"
+        : "脚下及周边 " + tilesTried + " 格都没试出可用床位（" + (pos.roomName || "当前房间") + "），可换一间卧室或民居" +
+          (probeHit ? "（菜单探测有睡眠项，键格式可能不同）" : "")
     );
   }
 
   yield ctx.emit("上床睡觉（" + chosenKey + "）", "act");
-  const fellAsleep = yield* lib.waitUntil(ctx, (snap) => lib.isPlayerAsleep(snap), 24);
+
+  // sleep 原语是「自己走过去再躺下」：实测距离 6 格时要走好几秒，24 tick 远远不够。
+  let fellAsleep = yield* lib.waitUntil(ctx, (snap) => lib.isPlayerAsleep(snap), WALK_TO_BED_TICKS);
+  if (!fellAsleep) {
+    // 再补一次同一个键（身体可能被打断或路由失败），然后再给一段入睡时间。
+    yield ctx.call("sleep", { objectKey: chosenKey });
+    fellAsleep = yield* lib.waitUntil(ctx, (snap) => lib.isPlayerAsleep(snap), SECOND_NAP_TICKS);
+  }
   if (!fellAsleep) {
     return ctx.done("已走到床边但未进入睡眠（可能不够困或受痛/惊恐影响）");
   }

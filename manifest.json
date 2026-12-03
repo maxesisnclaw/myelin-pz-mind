@@ -87,9 +87,9 @@
       "summary": "换装分支原来只在 lootGrade 判为 tier===\"weapon\" 时才走，而 tier 是「值不值得捡」的排序而非战力判据，导致拾到更高 weaponScore 的近战武器也不装备。抽出 maybeEquipBetterWeapon：未报废且 weaponScore 明显更高（>1.05x）就 equip，…"
     },
     "skills/rest_night.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "安全屋封门拉窗帘、进卧室找床并静默睡到天亮"
+      "summary": "实测证明 sleep 的 objectKey 格式是 \"bed:<x>,<y>,<z>:<index>\"，直接对玩家当前格/周边格试键即可命中（\"bed:2152,6092,1:1\" 直接 accepted:true, bedType goodBed）。原实现把 probeWorldPath 当唯一前提，探不到就退化…"
     },
     "skills/travel.js": {
       "version": 5,
