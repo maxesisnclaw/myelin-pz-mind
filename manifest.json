@@ -262,9 +262,9 @@
       "summary": "把现场实测的背包机制（capacity 15 / weightReduction 70、maxWeight 恒为 12、塞进 inv:<id> 后 inventoryWeight 12.27→9.61）写成跨世代攻略，纠正「背包抬高负重上限」的错误认知，并记下 transfer_item 异步落地与 item_not…"
     },
     "knowledge/unarmed_start.md": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 53 代凭 kitchen/laundry 13 个容器写下「民居最高 minDamage 0.3」并进了知识库；第 54 代在同一栋 building 18 的客厅货架 obj:2149,6092,0:2:0 实测到杠铃 minDamage 1.8 并成功握上。本文件把结论改成可执行判断（翻到底再判、判据仍只认…"
+      "summary": "第 62 代实测：junkyard-10 中心 containers.count 与 doors.count 连续多帧为 0（桥的 includeVehicles/includeFloor/includeCorpses 全 false），grid_survey 割草 40 格仍 0 门 0 容器，僵尸总量涨到 59、…"
     },
     "knowledge/first_weapon.md": {
       "version": 2,
