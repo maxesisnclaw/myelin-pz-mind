@@ -122,9 +122,9 @@
       "summary": "state.health 是 0..1 比例、state.bodyHealth 是 0..100 百分比，两者并存；此前 numOf(state.health, 100) 得到 1 再与 60 比较导致满血被误判濒死。新增 lib/metrics.js 统一出口（0..100 百分比），并把这个坑写进文件头注释，供后…"
     },
     "skills/search_area.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "visited{} / blocked{} 之前是 run() 内的局部对象，每次重跑就清空；而人在室外时 state.buildingId 为 null，pickEntry 的 sameBuildingAs 判不出「这就是刚搜完的那栋」，出生楼被反复当成新楼：(2151,6095) 室外实测反复 navigate/…"
+      "summary": "离楼候选沿用「5 格内才算可用」的旧假设：诊所 buildingId 95、人站在 hall/office 时，快照里 door:2084,5913,0:2（exterior:true，locked:false，距离 5.4 格）被丢掉，技能直接收工报「5 格内没有通外门窗」，整轮 search_area 白跑。改为…"
     },
     "lib/navdrive.js": {
       "version": 1,

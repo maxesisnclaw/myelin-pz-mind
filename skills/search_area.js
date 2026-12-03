@@ -15,13 +15,18 @@ export const SKILL_META = {
     "quiet with threatGuard:true. Leaving is gated: every exterior opening is screened BEFORE the door opens or the " +
     "window is climbed, counting only zombies with sameBuilding!==true (neighbours behind this building's walls are " +
     "ignored); a crowded opening is skipped for the next exterior opening, and when every one of them is crowded the " +
-    "skill refuses to step outside and reports '外面尸群太密，留在屋里' from inside. With no exterior opening in the " +
-    "5-tile snapshot it walks to lib.interiorWaypoints beacons and re-reads the snapshot — interior doors are beacons, " +
-    "never exits. Doors only show up inside a 5-tile snapshot radius, so when there is no candidate the skill takes " +
-    "SHORT hops (5 tiles per hop, hard cap 6, lib.nearestExplorableLandmark as the aiming point: junkyards with 0 " +
-    "containers are excluded) and re-picks after EVERY hop, so the first house that enters the 5-tile radius is grabbed " +
-    "immediately. Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a " +
-    "dasheable entrance is right there.",
+    "skill refuses to step outside and reports '外面尸群太密，留在屋里' from inside. The exit candidate list is EVERY " +
+    "exterior:true opening in the doors snapshot — the snapshot itself is the radius cap, there is no extra fixed " +
+    "tile cut, so an exterior door the bridge already reported can never be thrown away a second time by the skill. " +
+    "A window only counts as an exit when climbable===true (locked + climbable:false windows cannot be climbed); a " +
+    "locked door must be openable (haveKey / canUnlock). Floor is an ordering preference (same floor first, basis " +
+    "z = max(own floor, door floor) just like lib.exitSafetyPlan), never a hard reject. With no usable exterior " +
+    "opening it walks to lib.interiorWaypoints beacons and re-reads the snapshot — interior doors are beacons, never " +
+    "exits — and only then gives up, reporting the nearest exterior opening's distance + objectKey from the snapshot " +
+    "so the next generation can see what was actually there. When there is no entry candidate the skill takes SHORT " +
+    "hops (5 tiles per hop, hard cap 6, lib.nearestExplorableLandmark as the aiming point: junkyards with 0 containers " +
+    "are excluded) and re-picks after EVERY hop. Stops on: backpack acquired, maxBuildings searched, or 3+ standing " +
+    "zombies within 6 tiles unless a dasheable entrance is right there.",
   params: {
     maxBuildings: "how many buildings to fully search (default 6)",
     maxContainers: "containers per building handed to loot_building (default 12)",
@@ -323,6 +328,11 @@ function hasBackBag(raw) {
   return lib.currentBackBag(raw) !== null;
 }
 
+function round1(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.round(num * 10) / 10 : value;
+}
+
 // ── 小步探路（一段 5 格，走完立刻重看门窗）────────────────────────────────────
 // 抽成协程是因为「门口撞够次数、先离开这一带」也要复用同一套走法，
 // 不能另抄一份 nav_head 参数（抄一份 = 以后只改一处，另一处静默漂移）。
@@ -462,8 +472,140 @@ function* enterBy(ctx, entry) {
   return { ok: true, key: keyOfEntry(entry), at: { x: inside.x, y: inside.y } };
 }
 
+// ── 离楼候选：快照里「所有」exterior:true 的开口，不再有第二道 5 格门槛 ──────────
+// 第 N 代实测废掉一整轮（诊所 buildingId 95，人站在室内 hall/office (2086,5907)）：
+//   doors 快照里明明有 door:2084,5913,0:2 —— exterior:true、open:false、locked:false、距离 5.4 格，
+//   技能却直接收工报「留在室内：5 格内没有通外门窗」。现场用 nav_goto 走到 (2081,5898)
+//   就一次出门了，那扇 5.4 格的门完全可用。
+// 根因：离楼判定沿用了「5 格半径 = 可用出口」的旧假设（那是 doors 快照自身的半径），
+// 桥已经放行的门被技能又扔掉一次。快照本身就是半径上限 —— 桥给几条就看几条，
+// 技能不许在上面再叠一层距离闸。
+//
+// 所以候选只按这三件事筛：
+//   1) exterior === true（通外；内部门只当楼内路标，永远不当出口）；
+//   2) 楼层：只用排序表达（同层先走、下层其次、上层最后）。
+//      基准层取 z = max(自己层, 门口层)，与 lib.exitSafetyPlan 判僵尸层用的是同一个口径；
+//      楼层刻意不做硬筛除 —— 「门在 z0、人在 z1」是导航器自己会带楼梯的常规场景；
+//   3) 门外尸群：lib.exitSafetyPlan 的拥挤闸门（阈值一个字都不许放宽）。
+// 另有两条可通行硬要求（不通就是真的出不去，不是距离问题）：
+//   · 窗必须 climbable === true。locked && climbable:false 的窗翻不过去，
+//     实测 2081,5901 与 2086,5901 都是这种，绝不能再当出口；
+//   · 锁着的门必须能开（haveKey / canUnlock）。
+// 返回结构故意与 lib.exteriorExits 同名字段（x/y/z/distance/insideX/insideY/open/locked/...），
+// exitAttempt / exitSafetyPlan / outwardTile 直接可用，不用改一行闸门代码。
+function openingBlock(entry) {
+  if (!entry || typeof entry !== "object") return "不是开口";
+  if (entry.exterior !== true) return "不通外";
+  const isDoor = entry.type === "door";
+  const isWindow = entry.type === "window";
+  if (!isDoor && !isWindow) return "不是门窗";
+  if (entry.barricaded === true) return "被钉死了";
+  const open = entry.open === true;
+  const locked = entry.locked === true;
+  if (isWindow) {
+    // 翻不过去的窗不是出口：lock着 + climbable:false 的窗连窗户纸都捅不破。
+    if (entry.climbable !== true) return "窗翻不过去（climbable 不是 true）";
+    if (!open && locked && entry.canUnlock !== true) return "窗锁着打不开";
+    return "";
+  }
+  if (!open && locked && entry.haveKey !== true && entry.canUnlock !== true) return "门锁着又没钥匙";
+  return "";
+}
+
+// 一条原始 doors 条目 → 离楼用的规整对象（不做筛选，只归一并算排序分）。
+function shapeExit(entry, pos) {
+  const x = Number(entry.x);
+  const y = Number(entry.y);
+  const exitZ = Math.round(lib.numOf(entry.z, pos.z));
+  const inside = entry.insideSquare && typeof entry.insideSquare === "object" ? entry.insideSquare : null;
+  const insideX = inside ? Number(inside.x) : NaN;
+  const insideY = inside ? Number(inside.y) : NaN;
+  const open = entry.open === true;
+  const locked = entry.locked === true;
+  const sameFloor = exitZ === pos.z;
+  const distance = lib.numOf(entry.distance, lib.dist2d(pos.x, pos.y, x, y));
+  // 排序：门(0) 先于 窗(20)，同层(0) 先于上下层(+10)，关着的锁门(+3)，然后按距离。
+  const tier = (entry.type === "door" ? 0 : 20) + (sameFloor ? 0 : 10) + (!open && locked ? 3 : 0);
+  return {
+    objectKey: entry.objectKey,
+    type: entry.type,
+    open,
+    locked,
+    exterior: true,
+    climbable: entry.climbable === true,
+    barricaded: entry.barricaded === true,
+    haveKey: entry.haveKey === true,
+    canUnlock: entry.canUnlock === true,
+    x,
+    y,
+    z: exitZ,
+    insideX: Number.isFinite(insideX) ? insideX : null,
+    insideY: Number.isFinite(insideY) ? insideY : null,
+    distance,
+    sameFloor,
+    tier,
+    score: tier * 100 + Math.min(distance, 40),
+  };
+}
+
+// 离楼唯一候选表：快照里每一条 exterior:true 且真的能过的开口，按 门→窗 / 同层→上下层 / 近→远 排序。
+function exteriorExitCandidates(raw) {
+  const pos = lib.playerPos(raw);
+  const list = lib.nearbyDoors(raw);
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (!entry || typeof entry !== "object") continue;
+    if (typeof entry.objectKey !== "string" || entry.objectKey === "") continue;
+    if (openingBlock(entry) !== "") continue;
+    if (!Number.isFinite(Number(entry.x)) || !Number.isFinite(Number(entry.y))) continue;
+    out.push(shapeExit(entry, pos));
+  }
+  out.sort((left, right) => left.score - right.score);
+  return out;
+}
+
+// 快照里「最近的一条 exterior:true 开口」——包括不能用的那些（翻不过去的窗、锁死的门）。
+// 只用于收工文案：下一代看到「最近的通外开口距离 X 格 / objectKey / 为什么不能用」，
+// 就知道到底是快照里真的没有门，还是被某条可通行要求挡掉了。
+function nearestExteriorOpening(raw) {
+  const pos = lib.playerPos(raw);
+  const list = lib.nearbyDoors(raw);
+  let best = null;
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.exterior !== true) continue;
+    const x = lib.numOf(entry.x, pos.x);
+    const y = lib.numOf(entry.y, pos.y);
+    const distance = lib.numOf(entry.distance, lib.dist2d(pos.x, pos.y, x, y));
+    if (best === null || distance < best.distance) {
+      best = {
+        objectKey: typeof entry.objectKey === "string" ? entry.objectKey : "(这条没有 objectKey)",
+        type: entry.type,
+        x,
+        y,
+        z: Math.round(lib.numOf(entry.z, pos.z)),
+        distance,
+        block: openingBlock(entry),
+      };
+    }
+  }
+  return best;
+}
+
+// 收工文案里的那一句「快照里最近的通外开口是……」。
+function nearestExteriorText(raw) {
+  const near = nearestExteriorOpening(raw);
+  const radius = lib.numOf(raw && raw.doors && raw.doors.radius, NaN);
+  const scope = Number.isFinite(radius) ? "，doors 快照半径 " + radius + " 格" : "";
+  if (near === null) return "快照里一条 exterior:true 的开口都没有" + scope;
+  const why = near.block === "" ? "（可用）" : "，但它" + near.block;
+  return "快照里最近的通外开口是 " + near.objectKey + "，距离 " + round1(near.distance) + " 格" + why + scope;
+}
+
 // ── 离楼 ────────────────────────────────────────────────────────────────────
-// 出口只有一张表：lib.exteriorExits（exterior:true 的通外开口），门比窗优先、同层优先。
+// 出口只有一张表：exteriorExitCandidates（快照里全部 exterior:true 的通外开口，见上）。
 //
 // ── 第 73 代：出门前必须数一眼门外 ───────────────────────────────────────────
 // 实测死因：角色躲在 hall（墙外 15 只，隔墙安全），离楼流程找不到通外门，反复开内部门在
@@ -479,8 +621,10 @@ function* enterBy(ctx, entry) {
 // 闸门判两次：走到门口、真正开门之前再判一次（走这几格要好几秒，尸群会动）；开门之后、
 // 迈出门槛之前还有第三次。
 //
-// 5 格内一扇通外开口都没有时，只借 lib.interiorWaypoints（同层内部门）当路标换个位置重拍快照，
-// 同层路标走完了就下一层楼再查；内部门永远不当出口去开门。
+// 一条可用通外开口都没有时（注意：不是「5 格内没有」），只借 lib.interiorWaypoints（同层内部门）
+// 当路标换个位置重拍快照，同层路标走完了就下一层楼再查；内部门永远不当出口去开门。
+// 走完路标仍然一条都没有才收工，收工文案必须带上「快照里最近的通外开口距离与 objectKey」，
+// 否则下一代只看到「留在室内」四个字，根本不知道是有门但翻不过去、还是快照里真的空。
 const CROWDED_REFUSAL = "外面尸群太密，留在屋里";
 
 // 试一扇通外门/窗。返回 { ok } / { ok:false, crowded:true, why } / { ok:false, why }。
@@ -492,6 +636,13 @@ function* exitAttempt(ctx, exit) {
   if (gate.crowded) {
     return { ok: false, crowded: true, why: at + " " + label + "外" + gate.reason };
   }
+
+  const herePos = lib.playerPos(ctx.raw() || {});
+  const gap = lib.dist2d(herePos.x, herePos.y, exit.x, exit.y);
+  yield ctx.emit(
+    "从 " + at + " 的" + label + "出楼（" + round1(gap) + " 格，" + gate.reason + "）",
+    "act"
+  );
 
   const navRes = yield ctx.call("nav_goto", {
     x: exit.x,
@@ -544,7 +695,6 @@ function* exitAttempt(ctx, exit) {
     return { ok: false, crowded: true, why: at + " " + label + "开了，但" + lastGate.reason };
   }
 
-  const herePos = lib.playerPos(ctx.raw() || {});
   const out = outwardTile(herePos.x, herePos.y, exit);
   if (Math.round(herePos.x) !== out.x || Math.round(herePos.y) !== out.y) {
     yield ctx.call("nav_goto", {
@@ -614,7 +764,7 @@ function* shiftInside(ctx, visitedSpots) {
     const after = lib.playerPos(ctx.raw() || {});
     const moved = lib.dist2d(after.x, after.y, pos.x, pos.y);
     if (moved >= 1.0 || after.z !== pos.z) {
-      return { moved: true, how: "沿楼内路标挪到 " + at + "，" + Math.round(moved * 10) / 10 + " 格" };
+      return { moved: true, how: "沿楼内路标挪到 " + at + "，" + round1(moved) + " 格" };
     }
     return { moved: false, how: "走不到楼内路标 " + at };
   }
@@ -642,15 +792,17 @@ function* shiftInside(ctx, visitedSpots) {
 function* leaveBuilding(ctx) {
   const tried = {};
   const visitedSpots = {};
-  let lastReason = "附近没有可用通外门窗";
+  let lastReason = "快照里没有可用的通外门窗";
   let shifts = 0;
 
   for (let attempt = 0; attempt < LEAVE_ATTEMPTS; attempt += 1) {
+    const raw = ctx.raw() || {};
     if (isOutsideNow(ctx)) {
       return { ok: true, via: shifts > 0 ? "换过 " + shifts + " 处楼内路标后已到室外" : "已在室外" };
     }
 
-    const exits = lib.exteriorExits(ctx.raw() || {});
+    // 候选 = 快照里全部 exterior:true 可通开口（快照本身即半径上限，不再有 5 格硬门槛）。
+    const exits = exteriorExitCandidates(raw);
     const fresh = [];
     for (let i = 0; i < exits.length; i += 1) {
       if (tried[exits[i].objectKey] !== true) fresh.push(exits[i]);
@@ -664,7 +816,7 @@ function* leaveBuilding(ctx) {
       // 先按门外尸群分两拨：安全的去试，拥挤的连走过去都不去。
       const safeExits = [];
       for (let i = 0; i < fresh.length; i += 1) {
-        const gate = lib.exitSafetyPlan(ctx.raw() || {}, fresh[i]);
+        const gate = lib.exitSafetyPlan(raw, fresh[i]);
         if (gate.crowded) {
           crowdedSeen += 1;
           crowdedWhy = gate.reason;
@@ -703,7 +855,9 @@ function* leaveBuilding(ctx) {
         };
       }
     } else {
-      lastReason = "5 格内没有通外门窗";
+      // 快照里一条能用的通外开口都没有：文案里带上「最近的那条通外开口」，
+      // 让下一代一眼看出是「门太远」还是「最近那扇窗翻不过去」。
+      lastReason = "没有可用的通外门窗：" + nearestExteriorText(raw);
     }
 
     const shift = yield* shiftInside(ctx, visitedSpots);
@@ -713,15 +867,22 @@ function* leaveBuilding(ctx) {
       return {
         ok: false,
         reason:
-          lastReason + "；楼内路标也走到头了（" + shift.how + "），停在 (" + Math.round(pos.x) + "," +
-          Math.round(pos.y) + ",z" + pos.z + ")，不拿内部门当出口",
+          lastReason + "；换位置重拍快照还是同结果，楼内路标也走到头了（" + shift.how + "），停在 (" +
+          Math.round(pos.x) + "," + Math.round(pos.y) + ",z" + pos.z + ")，不拿内部门当出口",
       };
     }
     shifts += 1;
-    yield ctx.emit("没查到通外门窗，" + shift.how + "，换个位置再拍快照", "act");
+    yield ctx.emit("没有可用的通外门窗，" + shift.how + "，换个位置再拍快照", "act");
   }
 
-  return { ok: false, reason: lastReason };
+  const endRaw = ctx.raw() || {};
+  const endPos = lib.playerPos(endRaw);
+  return {
+    ok: false,
+    reason:
+      lastReason + "；" + nearestExteriorText(endRaw) + "；停在 (" + Math.round(endPos.x) + "," +
+      Math.round(endPos.y) + ",z" + endPos.z + ")",
+  };
 }
 
 function coordsOf(pos) {
@@ -799,7 +960,7 @@ export function* run(params, ctx) {
       yield ctx.emit("人还在屋里，先出楼再找下一栋", "act");
       const out = yield* leaveBuilding(ctx);
       if (!out.ok) {
-        // 门外尸群太密（或者楼里根本没有通外开口）：就地留在屋里等，回一句明白话给前台。
+        // 门外尸群太密（或者楼里根本没有可用通外开口）：就地留在屋里等，回一句明白话给前台。
         lastReason = "留在室内：" + out.reason;
         yield ctx.emit(out.reason, out.crowded ? "warn" : "act");
         break;
