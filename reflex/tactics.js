@@ -57,10 +57,10 @@
  * 既要求移动又要求战斗姿态：guard 只要给出了 action，tactics 这一帧根本不会被问到。
  *
  * ★ 但「guard 返回 action:null」并不等于「tactics 可以随便开火」：
- *   guard 在贴身圈里的 keepStance()（grabbed_hold_peel / unarmed_shove_hold …）
+ *   guard 在贴身圈里的 keepStance()（unarmed_shove_hold / grabbed_hold_peel …）
  *   返回的正是 action:null —— 它的意思是「继续持有姿态，别换手」，
  *   而不是「方向盘空出来了」。tactics 在第 59 代之前读不懂这句话，
- *   于是紧跟着补一条 nav_head run:true，把刚续上的 clear_pocket 顶掉 ——
+ *   于是紧跟着补一条 nav_head run:true，把刚续上的姿态顶掉 ——
  *   这就是第 60 代要堵的那半条活锁。
  *
  * ── 第 58 代最后 11 秒的黑盒（活锁的完整波形）─────────────────────
@@ -570,21 +570,22 @@ function unarmedExitApi() {
 /**
  * ★★ 第 61 代的核心：**空手脱离**（只在 lethal === false 时才被调用）。
  *
- * 顺序：贴身硬线以内先让路给 guard（它会发最小限度的保命推搡），
- * 之外则请 lib.flee.unarmedExit 给一脚「16~20 格、走向一只僵尸都没有的那一扇」。
- *
- * 返回 { action | null, reason, cooldown }：
- *   · action !== null → 下发这一脚，并把 memo.tacticsUnarmedAt 记上
- *     （之后 UNARMED_COMBAT_COOLDOWN_MS 内不许回到 combat）；
- *   · action === null 且 reason 非空 → 这一帧就该停手（不出声也不接战）。
- * 判据取不到（病态加载顺序）时返回 null，让调用方走老路。
+ * 三种结局，调用方按 action / reason 分流：
+ *   · `action !== null`  → 下发这一脚（16~20 格、走向一只僵尸都没有的那一扇），
+ *                          并把 memo.tacticsUnarmedAt 记上 —— 之后 8 秒不许回到 combat；
+ *   · `action === null` 且 `reason !== ""` → 这一帧就该停手，且不必再看老路
+ *                          （贴身圈里让路给 guard 的保命推搡，或上一脚正在跑）；
+ *   · 返回 `null` → 本文件拿不到空手判据（病态加载顺序），调用方走老路；
+ *     或者 lib.flee 明确说「没有任何一只僵尸都没有的扇区」——这时调用方
+ *     必须落到 fleeStep 那条「按净空挑一扇、静默走开」的兜底，
+ *     **绝不允许因为空手就站着不动**。
  */
 function unarmedStep(raw, info, memo, tick, lethal) {
   const defer = deferToGuard(info);
   if (defer !== null) {
     // 贴身圈里可以做「最后一手」的只有 guard 的保命推搡；空手时 tactics 连
-    // 应急 clear_pocket 都不发（零收益），只在真的四面无路时留痕说明。
-    return { action: null, reason: ARM_BAND_DEFER, cooldown: false };
+    // 应急 clear_pocket 都不发（零收益），方向盘整个让出去。
+    return { action: null, reason: ARM_BAND_DEFER };
   }
 
   const exitOf = unarmedExitApi();
@@ -596,12 +597,14 @@ function unarmedStep(raw, info, memo, tick, lethal) {
   } catch (error) {
     return null;
   }
-  if (!action || typeof action !== "object") return { action: null, reason: "no_escape_route", cooldown: false };
+  // lib.flee 说「没有 zombies === 0 且 clearDist >= 10 的扇区」→ 返回 null，
+  // 让调用方落到 fleeStep 兜底（走开，别站着）。
+  if (!action || typeof action !== "object") return null;
 
   const last = numOrNaN(memo.tacticsUnarmedExitTick);
   if (Number.isFinite(last) && Number.isFinite(tick) && tick - last < UNARMED_EXIT_TICK_MS) {
     // 上一脚正在跑：安静地续着让它走完（这一帧不另发命令，避免 abort 自己的位移）。
-    return { action: null, reason: "unarmed_exit_in_progress", cooldown: false };
+    return { action: null, reason: "unarmed_exit_in_progress" };
   }
   memo.tacticsUnarmedExitTick = tick;
   memo.tacticsUnarmedAt = tick;
@@ -614,7 +617,6 @@ function unarmedStep(raw, info, memo, tick, lethal) {
       action: action,
     },
     reason: "",
-    cooldown: true,
   };
 }
 
@@ -654,7 +656,7 @@ export function step(view, raw, mem) {
    * ════════════════════════════════════════════════════════════════ */
   if (!lethal) {
     if (guardInCharge) {
-      // guard 刚发了空手脱离（memor.guardFleeFrame 是它写的帧号）→ 不抢方向盘。
+      // guard 刚发了空手脱离（memo.guardFleeFrame 是它写的帧号）→ 不抢方向盘。
       return { action: null, reason: "guard_flee_in_charge" };
     }
 
@@ -664,8 +666,9 @@ export function step(view, raw, mem) {
       return { action: null, reason: unarmed.reason };
     }
 
-    // lib.flee.unarmedExit 取不到（或没有「一只僵尸都没有」的扇区）：
-    // 退回上一代那条「按净空挑一扇、静默走开」的 fleeStep —— 走一步旧路也绝不回头接战。
+    // 走到这里：要么拿不到 lib.flee 的空手判据，要么没有任何「一只僵尸都没有」的扇区。
+    // 退回上一代那条「按净空挑一扇、静默走开」的 fleeStep ——
+    // 走一步旧路也绝不站在原地，更不回头接战。
     const move = fleeStep(raw, sectors, memo, tick, UNARMED_FALLBACK_REASON, pace);
     if (move !== null) return move;
     return { action: null, reason: "no_escape_route" };

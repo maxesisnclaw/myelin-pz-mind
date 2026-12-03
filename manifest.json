@@ -17,9 +17,9 @@
       "summary": "第 59 代实测：木锤报废（condition 0/8）后仍被当武器，guard 在 1.7 米内无条件续租 clear_pocket，15 次挥砍/24 次命中/零伤害，人被推着漂了 100 多米、耐力 1.0→0.3。本版把空手贴身的 peel 换成有预算记账的「保命推搡」（仍然下发 combat_stance，…"
     },
     "reflex/tactics.js": {
-      "version": 19,
+      "version": 20,
       "revertCount": 0,
-      "summary": "第 59 代反复失败的结构性来源：空手/武器报废（condition 0）时 tactics 仍走完整接战逻辑，clear_pocket peel 推 7~20 米、30 秒必重连、耐力 1.0→0.3、人被推到离目标 100 多米外且伤害为零。本版在最前面插入规则 0：lethal（lib.canKillHeld）…"
+      "summary": "补上一版自己的缺口：lib.flee.unarmedExit 在「没有任何 zombies===0 且 clearDist>=10 的扇区」时返回 null，上一版会直接把 no_escape_route 交出去、人站着不动。现在返回 null 让调用方落到 fleeStep 兜底（按净空挑一扇静默走开）；贴身圈让路…"
     },
     "reflex/motion.js": {
       "version": 14,
