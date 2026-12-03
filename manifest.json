@@ -22,9 +22,9 @@
       "summary": "静默等待帧与右键菜单只读探针调用"
     },
     "lib/threats.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "隔墙安全判据、真实威胁评估与无偏向撤离/绕怪方向"
+      "summary": "第65代实测：小学门厅搜柜时僵尸3987停在1.72m、targetsPlayer:false，管钳reach只有1.1，cerebellum够不到也不去打不主动上前的目标（clear_pocket phase idle/targetId -1/swings 0空转），而guard每个快照都下发clear_pocke…"
     },
     "lib/ui.js": {
       "version": 1,
