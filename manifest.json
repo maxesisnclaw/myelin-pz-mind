@@ -17,9 +17,9 @@
       "summary": "第49代修三笔账：(1) 拉黑判断写成 banned[dir]===true 而账本存的是帧号，永远不会命中，导致每 4 帧重发同一个走不动的方向、人被钉在 0.5m；(2) 逃生没有航向记忆，冲刺 SW 到 4.79m 后下一脚改选 N，净位移为零；(3) cornered 只看血量>10、不看手里武器能否打死僵尸…"
     },
     "reflex/tactics.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "轨迹证明 tactics 的 quiet_step_away 下发 run:false 步行 8 格，僵尸同步追近 3.11→1.07 米，随后切战斗姿态导致原地站桩被咬死。改为：tactics 永不进 combat_stance（只由 guard 严格条件接管），2~9 米统一用 lib.flee.action 朝…"
+      "summary": "前两代只做了诊断没落盘：煎锅 0.45、厨房刀 0.465 都过不了 minDamage>=0.9，可 tactics 的「3.5 米内 <=2 只就 clear_pocket」会反复续租姿态，人 4~5 只围住站桩掉血到 67.8%。本代把 combat_stance 的准入改成硬条件（站着的恰好 1 只 + 1.…"
     },
     "reflex/motion.js": {
       "version": 13,
