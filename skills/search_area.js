@@ -4,7 +4,9 @@ export const SKILL_META = {
     "Sweep a neighbourhood building by building: pick an unvisited building's exterior:true door/window, walk to it, " +
     "open the door or climb in (climb_window twice), run loot_building indoors, then leave through an exterior exit " +
     "(climb twice + nav_goto one tile outside + verify isOutside). Keeps its own visited{} of building ids so the same " +
-    "house is never cleared twice. Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles.",
+    "house is never cleared twice. Doors only show up inside a 5-tile snapshot radius, so when there is no candidate it " +
+    "hops up to 12 times (14 tiles each) toward the nearest landmark and re-picks after every hop. " +
+    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles.",
   params: {
     maxBuildings: "how many buildings to fully search (default 6)",
     maxContainers: "containers per building handed to loot_building (default 12)",
@@ -16,6 +18,14 @@ export const SKILL_META = {
 // 第二次才是真正翻过去；第二次即使被拒（已经进了屋）也只是 no-op，代价极小。
 const ENTER_TRIES = 2;
 const LEAVE_ATTEMPTS = 2;
+
+// ── 探路额度 ────────────────────────────────────────────────────────────────
+// 原始 doors 快照是固定 5 格半径的（实测 doors.radius = 5）。人站在空地/街心时
+// doors.doors 直接是空数组，pickEntry 必然 null —— 这不是「这一片没楼」，只是「五格内没楼」。
+// 旧版 wandered >= 2 就 break，实测整趟 0 栋房子。现在给足 12 段路，每段 14 格，
+// 而且是朝最近的地标（教堂/超市/警局都是建筑群）推，走到哪儿五格内自然会冒出新的门窗。
+const WANDER_LIMIT = 12;
+const WANDER_HOPS = 14;
 
 // 一栋楼的稳定身份：优先 buildingId，其次 buildingDefId，最后退到门口格坐标。
 // 只拿坐标当 key 的同栋楼会有几扇门就几个 key，所以只在两个 id 都缺失时才用它。
@@ -29,6 +39,14 @@ function keyOfEntry(entry) {
   const y = Number(entry.y);
   if (Number.isFinite(x) && Number.isFinite(y)) return "t:" + Math.round(x) + "," + Math.round(y);
   return null;
+}
+
+// 单个开口的身份：objectKey 最可靠（同一扇门/窗跨帧稳定），没有就退回楼的 key。
+function entryKeyOf(entry) {
+  if (!entry || typeof entry !== "object") return "";
+  if (typeof entry.objectKey === "string" && entry.objectKey !== "") return "o:" + entry.objectKey;
+  const key = keyOfEntry(entry);
+  return key === null ? "" : key;
 }
 
 function sameBuildingAs(entry, pos) {
@@ -48,14 +66,17 @@ function sameBuildingAs(entry, pos) {
   return false;
 }
 
-// 「下一栋」的入口：只认 exterior:true（通外），跳过已访问的楼，也跳过人当前所在这一栋。
+// 「下一栋」的入口：只认 exterior:true（通外），跳过已搜过的楼、跳过进不去的开口，
+// 也跳过人当前所在这一栋。
 // 顺带把「人就在这栋里」的门窗记成已访问，免得出来以后又一头扎回同一栋。
-function pickEntry(raw, visited) {
+function pickEntry(raw, visited, blocked) {
   const pos = lib.playerPos(raw);
   const entries = lib.entryCandidates(raw); // 已按 门(开)→门→窗 排序，同档按距离
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (!entry || entry.exterior !== true) continue;
+    const openKey = entryKeyOf(entry);
+    if (openKey !== "" && blocked[openKey] === true) continue; // 试过进不去的门/窗别再撞
     const key = keyOfEntry(entry);
     if (key !== null && visited[key] === true) continue;
     if (sameBuildingAs(entry, pos)) {
@@ -65,6 +86,53 @@ function pickEntry(raw, visited) {
     return { entry, key };
   }
   return null;
+}
+
+// ── 探路方向 ────────────────────────────────────────────────────────────────
+// 首选最近地标的方向（地标全是建筑：教堂/超市/警局/诊所…），
+// 但如果那个扇区贴脸有墙或者有僵尸，就用 pickTravelDir 绕一点、仍然大体对准地标。
+function nearestLandmark(raw) {
+  const marks = lib.asList(raw && raw.landmarks);
+  if (marks.length === 0) return null;
+  const pos = lib.playerPos(raw);
+  let best = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < marks.length; i += 1) {
+    const mk = marks[i];
+    if (!mk || typeof mk !== "object") continue;
+    const dist = lib.dist2d(pos.x, pos.y, lib.numOf(mk.x, pos.x), lib.numOf(mk.y, pos.y));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = mk;
+    }
+  }
+  return best;
+}
+
+function dirTooHot(raw, dir) {
+  if (!dir) return true;
+  const sec = lib.sectorMap(raw)[dir];
+  if (!sec) return false; // 没数据就不判死，宁可试一步
+  const clear = lib.numOf(sec.clearDist, 20);
+  const solid = String(sec.blockedBy || "") === "solid";
+  if (solid && clear < 3) return true; // 两步内就是实心墙，推不过去
+  const zombies = lib.numOf(sec.zombies, 0);
+  const nearZ = Number(sec.nearestZombie);
+  if (zombies > 0 && Number.isFinite(nearZ) && nearZ < 6) return true;
+  return false;
+}
+
+function wanderDir(raw) {
+  const lmDir = lib.nearestLandmarkDir(raw, []); // 空数组 = 不限种类
+  if (lmDir && !dirTooHot(raw, lmDir)) return lmDir;
+  const mark = nearestLandmark(raw);
+  if (mark) {
+    const refined = lib.pickTravelDir(raw, lib.numOf(mark.x, 0), lib.numOf(mark.y, 0));
+    if (refined && !dirTooHot(raw, refined)) return refined;
+  }
+  const shelter = lib.pickShelterDir(raw, {});
+  if (shelter && !dirTooHot(raw, shelter)) return shelter;
+  return lmDir || lib.pickEscapeDir(raw, null) || "N";
 }
 
 function freshDoor(raw, objectKey) {
@@ -255,13 +323,15 @@ export function* run(params, ctx) {
   const maxContainers = Math.max(1, Math.min(40, Math.round(lib.numOf(opts.maxContainers, 12))));
   const maxItems = Math.max(1, Math.min(25, Math.round(lib.numOf(opts.maxItems, 10))));
 
-  const visited = {};
-  let searched = 0;   // 真的进屋搜过的栋数
-  let wandered = 0;   // 「附近没有新楼」时的探路次数上限
+  const visited = {};  // 真正进屋搜过的楼（只有 enterBy 成功才写）
+  const blocked = {};  // 试过进不去的门/窗（按 objectKey），避免在同一扇门上来回撞
+  let searched = 0;    // 真的进屋搜过的栋数
+  let wandered = 0;    // 探路（找新楼）段数
   let lastReason = "";
 
-  // 硬上限：每栋楼最多花 3 步（找门/进屋 + 搜 + 出楼），绝不允许无限循环。
-  const stepLimit = maxBuildings * 3;
+  // 硬上限：每栋楼最多 3 步（找门/进屋 + 搜 + 出楼），再加满额探路额度兜底，
+  // 绝不允许无限循环。
+  const stepLimit = maxBuildings * 3 + WANDER_LIMIT + 4;
 
   for (let step = 0; step < stepLimit; step += 1) {
     const raw = ctx.raw() || {};
@@ -305,29 +375,51 @@ export function* run(params, ctx) {
       continue;
     }
 
-    const pick = pickEntry(raw, visited);
+    const pick = pickEntry(raw, visited, blocked);
     if (pick === null) {
-      if (wandered >= 2) {
-        lastReason = lastReason || "附近没有没搜过的建筑门窗";
+      // 没候选 ≠ 没楼：doors 快照只有 5 格半径，站在空地/街心时它永远是空的。
+      // 所以朝最近的建筑地标一路走，每走一段都回到循环顶部重读快照、重新 pickEntry。
+      if (wandered >= WANDER_LIMIT) {
+        lastReason = lastReason ||
+          "朝地标走了 " + wandered + " 段（每段 " + WANDER_HOPS + " 格）仍没有没搜过的建筑门窗";
         break;
       }
       wandered += 1;
-      const dir = lib.nearestLandmarkDir(raw, []) || lib.pickEscapeDir(raw, null);
-      yield ctx.emit("这一片没有没搜过的门窗，往 " + dir + " 走一段找新楼", "act");
-      yield ctx.call("nav_head", {
+      const dir = wanderDir(raw);
+      const mark = nearestLandmark(raw);
+      const where = mark && mark.name ? "（对准 " + mark.name + " " + Math.round(lib.numOf(mark.distance, 0)) + " 格）" : "";
+      yield ctx.emit(
+        "5 格内没有没搜过的门窗，第 " + wandered + "/" + WANDER_LIMIT + " 段朝 " + dir + " 走 " + where + "找新楼",
+        "act"
+      );
+      const walked = yield ctx.call("nav_head", {
         dir,
-        dist: 14,
+        dist: WANDER_HOPS,
         run: false,
         allowHop: true,
         allowWindow: false,
         threatGuard: true,
         bleedGuard: true,
       });
-      continue;
+      if (!walked || walked.ok !== true) {
+        // 这个方向推不动（墙/栅栏/路堵），换一条能挣开的路，别在原地白耗一段额度。
+        const alt = lib.pickEscapeDir(raw, null);
+        if (alt && alt !== dir) {
+          yield ctx.call("nav_head", {
+            dir: alt,
+            dist: WANDER_HOPS,
+            run: false,
+            allowHop: true,
+            allowWindow: false,
+            threatGuard: true,
+            bleedGuard: true,
+          });
+        }
+      }
+      continue; // 下一帧的 5 格门窗快照就是新位置周围的，立刻重新挑入口
     }
 
     const entry = pick.entry;
-    if (pick.key !== null) visited[pick.key] = true;
     yield ctx.emit(
       "第 " + (searched + 1) + " 栋：去 " + coordsOf(entry) + " 的" + (entry.type === "door" ? "门" : "窗"),
       "act"
@@ -335,10 +427,17 @@ export function* run(params, ctx) {
 
     const entered = yield* enterBy(ctx, entry);
     if (!entered.ok) {
+      // 进不去只记「这扇门窗别再来」，不记成已搜过的楼（同一栋楼的另一扇门还有机会）。
+      const openKey = entryKeyOf(entry);
+      if (openKey !== "") blocked[openKey] = true;
       lastReason = "进不去 " + coordsOf(entry) + "：" + entered.reason;
       yield ctx.emit(lastReason + "，换下一栋", "warn");
       continue;
     }
+
+    // 真进屋了才记 visited。
+    const visitedKey = entered.key !== null && entered.key !== undefined ? entered.key : pick.key;
+    if (visitedKey !== null && visitedKey !== undefined) visited[visitedKey] = true;
 
     searched += 1;
     yield ctx.emit("进屋了，开始翻柜子", "act");
