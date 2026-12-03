@@ -157,9 +157,9 @@
       "summary": "dressing.barefootOf 仍是「shoesCondition === null 即赤脚」，且 socksOnly().barefoot 用 shoesOn(raw) !== true（读不到即报赤脚），与本世代实测（shoesCondition=24、state.barefoot 键不存在）以及 lib…"
     },
     "lib/travel.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "同一现场实测 nav_goto 连发三次全 nav_failed（有威胁/零威胁、开关都关掉都一样），而 nav_head{dir,dist,run} 每次生效；第 3、4、6 代都死在反复下发走不动的移动令上。需要一份统一的长途移动原语：按目标算 8 向罗盘方位、用 nav_head 8~12 格一段推进、每段回读…"
+      "summary": "raw.landmarks 已稳定给出 400 格内地标，但全仓没有任何一处判断「哪个地标值得跑一趟」。价值表与选点只该有一份实现，所以放进长途移动的唯一实现 lib/travel.js：landmarkKindValue / landmarkValueOf（种类表 + value 文字线索，绝不把描述字符串读成 0…"
     },
     "skills/find_shoes.js": {
       "version": 4,
