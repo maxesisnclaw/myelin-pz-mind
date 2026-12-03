@@ -31,6 +31,13 @@
 // 单看「此刻有没有 intent」会在段间空隙里误判成「没人开车」→ 又 peel。所以这里加了
 // NAV_GRACE_TICKS（~4s）宽限：最近 4 秒内出现过活的导航租约，就认为导航仍在开车。
 //
+// ── 第 70 代：让位逻辑已经搬进 lib/navdrive.js，两个反射共用同一份 ─────────────────────
+// guard 在第 70 代犯的是同一类错（翻窗距离 2.05 格被 peel 打断，一次甩出 14 格），而且它连
+// 「有人在开车」都不看。修 guard 时把这边验证过的那套检测（活导航租约 + ~4s 宽限）抽成了
+// lib.navDriving（lib/navdrive.js），另外补了 state.activeMove 一项证据。本文件不再保留自己的
+// 副本：同一件事写两遍、迟早两边阈值漂移，正是第 66 代 peel 幅度 6 vs 25 的教训。
+// 本文件自己的 250ms 时钟仍然保留，但只用于 peel 计数/静音（与导航检测无关，别混用）。
+//
 // 还有一道防止反复投送的闸：~20 秒内已经 peel 过 2 次，就静音 ~30 秒（期间只有 1.8m 内
 // 真贴脸才 peel），并且周圈 6m 内没有追击者时立刻解除静音。这一条专门治「几十次 peel
 // 把同一段路重走一遍」的循环：最多两次就让导航赢，guard 仍守着 2.2m 的硬底线。
@@ -57,17 +64,14 @@ const PEEL_DIST = 6;                  // 单次撤离幅度（要求 5~7）；22
 const PEEL_CONTACT_RADIUS = 3.0;      // 真被贴到 3m 内才允许 peel
 const PEEL_NEAR_RADIUS = 4.8;         // 身体空闲时，4.8m 内有追击者可以轻轻让开
 const PEEL_MUTE_CONTACT_RADIUS = 1.8; // 静音期内唯一还允许 peel 的贴脸距离
-const NAV_GRACE_TICKS = 16;           // ~4s：最近一次活的导航租约之后，导航仍算「在开车」
 const PEEL_STREAK_WINDOW = 80;        // ~20s 的 peel 计数窗
 const PEEL_STREAK_LIMIT = 2;          // 窗内 2 次就静音
 const PEEL_MUTE_TICKS = 120;          // 静音 ~30s
 const PRESSURE_RADIUS = 6.0;          // 6m 内没有追击者 = 压力解除，静音立刻作废
-const NAV_KIND = /navigat|nav|goto|head|approach|enter|move|travel/i;
 
-// 本文件自己的 250ms 时钟（lib/stance.js 那个是姿态切换窗，用途不同，别混用）。
+// 本文件自己的 250ms 时钟（lib/stance.js / lib/navdrive.js 各有各的，用途不同，别混用）。
+// 这里只服务 peel 计数与静音；「导航在不在开车」一律问 lib.navDriving。
 const clock = { ticks: 0, lastStamp: 0, lastFrame: -1 };
-// 最近一次看到「活的导航租约」的时刻：anchor 到这里，往后 NAV_GRACE_TICKS 都算导航在开车。
-const nav = { drivenAt: -1000000 };
 const peelLog = [];
 let peelMuteUntil = -1;
 
@@ -96,36 +100,6 @@ function advanceClock(raw) {
     clock.lastFrame = frame;
     clock.ticks += 1;
   }
-}
-
-// 现在有一条活着（未过期）的意图租约吗？过期/空 = 身体没人开。
-function liveIntent(raw) {
-  const control = (raw && raw.control) || {};
-  const intent = control.intent;
-  if (!intent || typeof intent !== "object") return null;
-  const lease = Number(control.leaseRemainingMs);
-  if (Number.isFinite(lease) && lease <= 0) return null;
-  return intent;
-}
-
-// 「导航正在开车」的可观测证据：活着的导航类租约，或导航器自己还在走这一步。
-// 注意 status "arrived" 不算 —— 一次走完就结束，不能让它长时间冒充「在开车」。
-function navIntentLive(raw) {
-  const intent = liveIntent(raw);
-  if (intent) {
-    const shape = String(intent.kind || "") + " " + String(intent.verb || "") + " " + String(intent.target || "");
-    if (NAV_KIND.test(shape)) return true;
-  }
-  const control = (raw && raw.control) || {};
-  const navStatus = String((control.navigator && control.navigator.status) || "");
-  if (/mov|walk|run|nav|start|progress|plan/i.test(navStatus)) return true;
-  return false;
-}
-
-// 记下「这一帧有人在开车」，并回答「现在还要不要给导航让位」。
-function refreshNavDriving(raw) {
-  if (navIntentLive(raw)) nav.drivenAt = clock.ticks;
-  return clock.ticks - nav.drivenAt <= NAV_GRACE_TICKS;
 }
 
 function notePeel() {
@@ -175,7 +149,10 @@ export function step(view, raw, mem) {
   if (lib.isIndoorSafe(safeRaw)) return null;
 
   // 「有人正在把角色导航到某个地方（门口、楼下、屋里）」——包括两段导航之间的缝隙。
-  const navDriving = refreshNavDriving(safeRaw);
+  // 第 70 代起统一问 lib.navDriving（lib/navdrive.js）：活导航租约 / navigator 在 moving /
+  // activeMove 在跑，任一成立并往后宽限 ~4s。guard 用的是同一个函数，两边再也不会漂移。
+  // 万一 lib.navdrive 没加载就退回旧行为（当作没人开车，宁可保守），绝不抛错。
+  const navDriving = typeof lib.navDriving === "function" ? lib.navDriving(safeRaw) === true : false;
   const contactNow = threats.chasingWithin(PEEL_CONTACT_RADIUS); // 3m 内真被贴上
   const chasingNear = threats.chasingWithin(PEEL_NEAR_RADIUS);   // 4.8m 内有人在追
   const muted = refreshMute(threats);
