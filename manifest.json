@@ -22,9 +22,9 @@
       "summary": "静默等待帧与右键菜单只读探针调用"
     },
     "lib/threats.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "activeThreats 的室内过滤旧判据只要 sameBuilding 就放行，导致同栋楼隔壁房间隔墙、看不见也够不着的僵尸进入 standing，把 nearestStandingDist 压到 2m 内，guard 的 2.2m/3.0m 线永不松开、反复夺权下发 clear_pocket 打断技能。改为室内…"
+      "summary": "第 66 代死因：activeThreats 的室内过滤把「同一栋楼、隔壁房间、隔着门」的僵尸从 standing 里剔掉，房间显示 0 站立僵尸，于是 guard 在 0.5m 外的尸群旁边开始 6 秒缠绷带动画，4 只僵尸贴到 0.5m 连咬 4 口致死。新增 pressureOf（同层原始最近距离，不做室内过滤…"
     },
     "lib/ui.js": {
       "version": 1,
