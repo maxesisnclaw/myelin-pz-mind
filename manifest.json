@@ -127,9 +127,9 @@
       "summary": "厨房 14 个容器复发 5ms 超预算的 lib 侧成因：判档记忆按物品 id 存，而 id 每件都不同，14 本摆同样货的架子就要把同一种罐头拆 14 遍正则，记忆等于没有。新增 fillBoxKey（容器货色签名，只看前 12 件、最多 8 个 fullType，成本与箱子大小无关，签名原地写回槽位）与 cand…"
     },
     "skills/march.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "march.js 开头 `const travel = lib.travel` 在扁平 lib 命名空间下恒为 undefined，导致每趟立刻 ctx.done('长途移动模块没就位')、一段 nav_head 都发不出去。改为扁平取 lib.advance / lib.positionOf / lib.dista…"
+      "summary": "实战里 reflex 每几秒用 combat_stance 清口袋，trek 被打断即结束，158 格的路被切成几十趟手动重开。march 重写为「目标固定、不探入口、永远 run:false、按 8 向罗盘一段段 nav_head」的续走版：每段回读坐标，若被近距离战斗打断（control.combat.stanc…"
     },
     "lib/stamina.js": {
       "version": 1,

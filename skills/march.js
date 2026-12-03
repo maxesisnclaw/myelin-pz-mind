@@ -1,71 +1,174 @@
 /**
- * Coroutine skill: march to a far target in short segments.
+ * skills/march.js —— 会被战斗打断、然后**自己续上**的长途行进协程。
  *
- * ── 为什么需要它 ────────────────────────────────────────────────
- * 现场：角色在城外约 60 格处要回城区，耐力只剩 0.15，只能慢走。
- * 一次 nav_goto 报一个 60 格外的远点，桥几乎必然回 nav_failed ——
- * 不是路不存在，而是「落点那一格」被墙或矮栏吃掉（sectors 里 NE/E/SE 的
- * clearDist 只有 4、blockedBy=low_fence），导航算不出终点格就把整趟否掉。
- * 而 nav_head 只给方位、不挑落点，同一段路一直能走。
+ * ── 为什么要另起一个 march，而不是继续用 trek ────────────────
+ * 实战账本：拿螺丝刀清怪时，reflex 每几秒就下一次 combat_stance 接管身体，
+ * 于是正在跑的 trek 被一次次打断；而 **trek 被打断就直接 ctx.done 收工** ——
+ * 一条 158 格的路被切成几十趟，每一趟都得由高层手动重开，实际进度几乎是零。
+ * 问题不在「被打断」这件事（近距离有僵尸，本来就该先打完），
+ * 而在「打断结束之后没有人把走路这件事捡回来」。
+ * march 就是干这件事的：**段被战斗吃掉不算失败，等战斗收手，然后接着朝目标走下一段。**
  *
- * ── 第 14 代：首选从 nav_goto 换成 nav_head ─────────────────────
- * 同一代同一现场连续实测，nav_goto 在这台桥上**经常直接走不动**：
- *   一、三只僵尸 targetsPlayer 追到 5.9 米，nav_goto 连发三次全 nav_failed
- *      （control.navGuard threat=true / bleed=true / interrupts=141），一步没动；
- *      换 nav_head{dir:'N', dist:18, run:true} 立刻生效，从 2171,6068 跑到 2186,6017。
- *   二、僵尸全脱锁到 52 米外、附近零威胁时，nav_goto 到 2185,6010 依然 nav_failed，
- *      同一现场 nav_head 每次成功。
- *   三、threatGuard:false / bleedGuard:false 都传过，不是护栏参数问题。
- *   四、本技能自己的报告也印证：34 段里落点段（nav_goto）失败 3 段、方位段（nav_head）全成功。
- * 第 3、4、6 代都死在「反复下发走不动的移动令」上，所以顺序反过来：
- *   **每段首选 nav_head{dir, dist: 8~12, run}；nav_goto 只在 nav_head 连续失败时兜底试一次。**
- * 这段逻辑不再写在本技能里，统一放在 lib/travel.advance（远行只该有那一份实现）：
- *   方位按「我 → 目标」算 8 向罗盘，步长按耐力在 8~12 之间收放，
- *   每段回读坐标确认真位移，量不到就当这一段没走成，绝不在同一个点上原地重试。
+ * ── 和 trek 的分别（写在这里，也写进 SKILL_META.description）──────
+ *   一、**被打断 ≠ 结束**。trek 每一段被打断都是本趟的结局；march 把它记一笔，
+ *      原地等，等到控制权回来就继续。只有「连续 10 段都被打断」或「时间预算用完」
+ *      才算诚实地收工。
+ *   二、**目标固定，不做入口探测**。trek 会扫 sectors 的门 / 窗 / 室内外门槛，
+ *      核过之后把 goal 换成那一格（第 26、27 代那一整套）。
+ *      march 一次都不扫：targetX/targetY 从头到尾就是终点。
+ *      赶路是赶路，进楼是 break_in / enter_and_loot 的事，两者不混。
+ *   三、**永远不跑**。trek 第 25 代会「被追近时小跑 1~2 段」；march 每一脚都是 run:false ——
+ *      它本来就是给「边打边走」的场景用的，跑起来既吵又费体力，还会把整条街引过来。
+ *      裸脚规则照旧沿用 trek：赤脚 + 目标超过 60 格 = 整趟拒绝（走出去就是脚烂、感染、掉血到 0）。
+ *   四、**没有僵尸避让的那一套花活**（avoidBearing / 贴墙滑行 / 降权账本）。
+ *      这一版只做两件事：朝目标一段段走；被战斗打断就等、然后续上。
+ *      前面挡路的方位仍会转 45° 换一条道（8 向罗盘轮转），但仅此而已。
  *
- * ── 第 15 代：取不到 lib 的那一脚（本次改的）──────────────────
- * 上一版开头写的是 `const travel = lib.travel;` —— 但 **lib 是扁平命名空间**：
- * lib/travel.js 的导出（advance / positionOf / dangerOf / pickLandmark…）摊在 lib 本身上，
- * lib.travel 永远是 undefined。于是每一趟都在第一行就 ctx.done("长途移动模块没就位")，
- * 一段 nav_head 都没发出去，人站在 (2186,6017) 一步不动 —— 这是死路，不是保护。
- * 现在改成按名字扁平取：lib.advance / lib.positionOf / lib.distanceBetween / lib.dangerOf，
- * 并保留 `lib.travel && lib.travel.advance` 的兜底（万一哪天真的按聚簇导出），
- * 再不行才用本文件里的最小本地实现（人在哪、多远、威胁多近）—— 绝不再因为取不到函数就罢工。
+ * ── 「被打断」怎么认（只认引擎自己写下的字段，不猜）──────────────
+ * 一段 nav_head 发出去、回读坐标之后，满足下面任意一条就算这一脚是被近距离战斗吃掉的：
+ *   ① `control.combat.stance` 非空，且 `control.combat.phaseName` 还停在打 / peel 的相位上
+ *      （hold、swing、chop、shove、retreat、peel… 都算「还在打」；
+ *        只有 idle / done / exit / released / none 这类收手相位不算）——
+ *      意思是 cerebellum 此刻正握着身体清口袋，我这一脚肯定没走成；
+ *   ② `state.activeMove.status` 不是 idle / 空，但回读坐标几乎没动 ——
+ *      身体被别的动作钉在原地；
+ *   ③ `state.nearestZombies` 里有 `targetsPlayer === true` 且 `distance < 3` ——
+ *      已经锁定我的僵尸贴到 3 米以内。
+ * 三条都是即时快照，所以「被打断」和「真的走不动」不会混：真挡（③ 之外的零位移）
+ * 才去换方位。
  *
- * ── 三条踩过的坑，写在这里免得再踩 ─────────────────────────────
- * 一、位移一律回读确认，不信「桥说 ok」。桥可能只回执「意图被接受」，
- *    所以量到没挪动时先让几帧（lib.waitUntil 只打浮字、不碰身体），再量一次。
- *    只有回读到的位移才算数。
- * 二、判失败用 lib.flee 的口径：认 fail/block/unreach/stuck/no_path/timeout/interrupt，
- *    见到 arriv/reach/ok/done 一律当成功。nav_arrived 里也含 "nav"，
- *    老代码拿它当撞墙，这个坑 lib/flee 里已经记过一笔，这里不再重犯。
- * 三、威胁距离用 dangerOf（真实威胁：追我 / 够得到 / 同屋），
- *    再补一条「看得见且很近」—— 直线距离隔着墙就把人叫停，是 lib/threats
- *    修过的老坑；visible 是引擎的视线，不是几何距离。
+ * ── 等待怎么等（不许碰身体）────────────────────────────────────
+ * 唯一安全的等待是 lib/wait 的老结论：**协程里要推进回合只能 yield 点东西，
+ * emit 只打浮字、不碰身体**。任何 nav_* / door_toggle 之类的意图都会把
+ * 正在挥的那一刀顶掉 —— 那正是 idle 反射反复关门打断包扎那次事故。
+ * 所以这里用 `yield ctx.emit("", "act")` 空转，最多 20 轮（4Hz → 约 5 秒），
+ * 每轮重新读一次 raw，检查两件事：
+ *   · `control.combat.stance` 是否已清空；
+ *   · 最近的**真威胁**（lib.threats.realNearest，隔墙的直线距离不算）是否已远于 5 米。
+ * 两条同时成立 = 战斗收手，立刻续走；20 轮还没散也照样续走（不把整趟路堵死在这里），
+ * 只是这一脚记住是「没等到干净就走的」。
+ *
+ * ── 主循环（每一圈 = 一段 = 一次 nav_head）────────────────────────
+ *   ① 回读坐标，算「我 → 目标」的 8 向罗盘方位，步长 = min(legTiles, 离目标还剩多少)；
+ *   ② nav_head{dir, dist, run:false, allowHop:true, allowWindow:true,
+ *      threatGuard:false, bleedGuard:false}；
+ *   ③ 段内边等边回读（静默，只 emit），位移到本段一半就收，连续 8 回合没新位移也收；
+ *   ④ 回读真实净位移；是被战斗打断的 → 计数 +1，等待，续走（见上）；
+ *   ⑤ 净位移够半段 = 这一段走成了：打断计数清零，方位回到直指目标；
+ *   ⑥ 有一点位移但不够半段 = 仍在推进：不记挡，接着走；
+ *   ⑦ 一动没动又不是被战斗打断 = 真挡：下一次转过 45° 换条道，8 向轮一圈；
+ *   ⑧ 连续 10 次被打断 → 停在原地如实报「被尸群缠住，停在 (x,y)」；
+ *   ⑨ 离目标 ≤ 3 格 = 到了。
+ *
+ * ── 两条硬规矩 ────────────────────────────────────────────────
+ * 一、**绝对不许死循环**：每一圈至少消耗一段（legs 递增），段内等待有回合上限（160），
+ *    战斗等待有回合上限（20），整趟还有 maxLegs 段数与 maxMs 时间预算两道闸。
+ * 二、**时间不靠 Date**：raw.tick 优先，其次 control.frame × 250ms，
+ *    两者都取不到就按「每个等待回合 = 一帧 = 250ms」自己累加。
+ *    z 只取 state.z 的真实值，绝不写死 0。
  */
 
 export const SKILL_META = {
   name: "march",
   description:
-    "Walk to a far target tile in short 8-12 tile hops, leading with a bearing-only nav_head and only falling back to a landing-tile nav_goto after the bearing has failed twice in a row.",
+    "Battle-resumable long walk. Walks to targetX/targetY in short 8-way compass legs, exactly like trek " +
+    "(nav_head per leg, allowHop + allowWindow so low fences and openable windows stop counting as walls), but " +
+    "the one decisive difference is what happens when close combat cuts a leg off: **march does not end**. " +
+    "After every leg the coordinate is read back, and if that leg was eaten by close-range fighting " +
+    "(control.combat.stance non-empty with control.combat.phaseName still in a fighting / peel phase, or " +
+    "state.activeMove not idle while the coordinate barely moved, or a state.nearestZombies entry with " +
+    "targetsPlayer === true inside 3 m) the run simply waits in place — up to 20 silent rounds of ctx.emit, " +
+    "re-reading the snapshot each round — until control.combat.stance is cleared and the nearest real threat " +
+    "(lib.threats.realNearest, wall-through distances never count) is farther than 5 m, then carries on with the " +
+    "next leg toward the same goal instead of finishing the whole skill. trek ends the trip on the first " +
+    "interruption, which is why a 158-tile walk used to be chopped into dozens of manually restarted runs. " +
+    "**Goal is fixed: march never probes entrances** — it does not scan sectors for doors, windows or " +
+    "indoorOutdoorToggle hints and never swaps the goal, because walking a long way is one job and entering a " +
+    "building is another (that is break_in / enter_and_loot's job); use trek when you actually want the entrance " +
+    "search. **Never runs**: every leg is issued with run:false (trek may sprint 1-2 legs when chased), because " +
+    "this skill exists for walking while a pocket gets cleared — running is loud, burns endurance and drags the " +
+    "whole street in. Barefoot rule is inherited from trek unchanged: barefoot (state.barefoot === true or " +
+    "state.shoesCondition === null) with a goal farther than 60 tiles refuses the whole trip, since walking " +
+    "hundreds of tiles barefoot wears the feet through, infects them and bleeds the body to zero. Net " +
+    "displacement is always read back, never trusted from the reply: half a leg or more counts as walked, a " +
+    "smaller but real move continues without recording an obstacle, and a leg that moved nowhere and was not " +
+    "interrupted by combat is a true block that rotates the bearing by 45 degrees. Ten interruptions in a row, " +
+    "or an exhausted maxMs budget, ends the run with an honest 'swarmed, stuck at (x,y)' report. Bounded by " +
+    "maxLegs and maxMs so it can never loop forever.",
   params: {
-    x: "target tile x",
-    y: "target tile y",
-    stopDist: "hand the body back when a zombie we can see is closer than this, in metres (default 8)",
-    arriveRadius: "report arrival within this many tiles of the target (default 3)",
-    step: "preferred tiles per hop, always clamped to 8..12 (default 10)",
-    maxHops: "hard cap on hops for this run (default 60)"
+    targetX: "target tile x (required); the goal never changes, march does no entrance probing",
+    targetY: "target tile y (required)",
+    legTiles: "tiles per leg, always clamped to 1..20 (default 12)",
+    maxLegs: "hard cap on legs for this run (default 200)",
+    maxMs: "hard time budget for this run in milliseconds (default 600000)"
   }
 };
 
-const DEFAULT_STOP_DIST = 8;
-const DEFAULT_ARRIVE = 3;
-const MAX_HOPS = 60;
-const DEFAULT_STEP = 10;
+/** 方位字母 → 中文，只给浮字和报告用。 */
+const DIR_TEXT = {
+  N: "北",
+  NE: "东北",
+  E: "东",
+  SE: "东南",
+  S: "南",
+  SW: "西南",
+  W: "西",
+  NW: "西北"
+};
 
-function numberOr(value, fallback) {
+/** 到达判定：真实直线距离进 3 格就算到了。 */
+const ARRIVE_RADIUS = 3;
+
+/** 一段的格数：默认 12，硬顶 20（nav_head 收得了的尺度）。 */
+const DEFAULT_LEG_TILES = 12;
+const LEG_TILE_CAP = 20;
+
+/** 段数与时间双保险。 */
+const DEFAULT_MAX_LEGS = 200;
+const DEFAULT_MAX_MS = 600000;
+
+/**
+ * 战斗等待：最多空转这么多轮（20 轮 × 250ms ≈ 5 秒）。
+ * 每轮只读 raw + emit 浮字，**不碰身体** —— 碰一下就会把正在挥的那一刀顶掉。
+ */
+const WAIT_ROUNDS = 20;
+/** 最近的真威胁退到这么远（米）就算散开了；口径是 lib.threats.realNearest，隔墙的不算。 */
+const THREAT_SAFE_M = 5;
+/** targetsPlayer 的僵尸贴到这么近（米）就算「正在被咬」，这一脚肯定走不成。 */
+const THREAT_CLOSE_M = 3;
+/** 连着这么多段都被近距离战斗打断，就如实收工（不拿人命去赌一条打不完的路）。 */
+const INTERRUPT_LIMIT = 10;
+
+/** 赤脚长途的红线（沿用 trek）：目标比这更远就整趟拒绝。 */
+const BAREFOOT_LONG_TRIP = 60;
+
+/** 段内等待的耐心：每格给 8 回合（4Hz → 2 秒一格），再封顶。 */
+const ROUNDS_PER_TILE = 8;
+const LEG_ROUNDS_MAX = 160;
+/** 刚下发意图的几回合里人还没迈开腿，这段时间不许算「停住了」。 */
+const START_GRACE = 6;
+/** 连续这么多回合完全没有新位移 = 这一脚已经停了。 */
+const STILL_ROUNDS = 8;
+/** 位移小于这个值就当没有动的细节噪声。 */
+const PROGRESS_EPS = 0.1;
+/** 位移至少这么多格才算「真的有净位移」（否则既是真挡、也不清战斗计数）。 */
+const PARTIAL_GAIN = 0.5;
+/** 一帧大约多少毫秒（快照 4Hz），只用来在拿不到 tick 时估时间。 */
+const FRAME_MS = 250;
+
+/**
+ * 换方位的顺序（单位：转几个 45°，正数是顺时针）。
+ * 只在前一脚「真挡」（既没位移、又不是被战斗打断）时往下走一格；走成一段就归零。
+ */
+const TURNS = [0, 1, -1, 2, -2, 3, -3];
+
+/** 收手的相位名：这些说明 cerebellum 已经把战斗姿态放掉了，不再握着身体。 */
+const PHASE_FINISHED = /^(idle|done|finished|exit|exited|released|none|null|off|standdown|stand_?down)$/i;
+
+function num(value, fallback) {
   const number = Number(value);
-  return Number.isFinite(number) ? number : fallback;
+  if (Number.isFinite(number)) return number;
+  return Number.isFinite(Number(fallback)) ? Number(fallback) : 0;
 }
 
 function positiveOr(value, fallback) {
@@ -73,188 +176,483 @@ function positiveOr(value, fallback) {
   return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
-/** 一位小数，给报告用；取不到值就写 0，绝不拼出 NaN。 */
-function tenths(value) {
-  return lib.roundNumber(numberOr(value, 0), 1);
+function clampInt(value, fallback, low, high) {
+  const number = Math.round(num(value, fallback));
+  return Math.min(high, Math.max(low, number));
 }
 
-/** 米数写成人话：4.37 → "4.4"；取不到就写「很远处」。 */
+/** 人在哪一格；取不到就写 0，绝不拼出 NaN。 */
+function posOf(raw) {
+  const state = (raw || {}).state || {};
+  return { x: num(state.x, 0), y: num(state.y, 0) };
+}
+
+function dirText(dir) {
+  return DIR_TEXT[String(dir === undefined || dir === null ? "" : dir).toUpperCase()] || "前";
+}
+
+/** 距离写成人话：4.37 → "4.4"；量不到就写「很远处」。 */
 function metres(distance) {
   const number = Number(distance);
   if (!Number.isFinite(number)) return "很远处";
   return (Math.round(number * 10) / 10).toFixed(1);
 }
 
-/** 上一次意图被松手时的理由，收尾报告里如实带上。 */
-function releaseReason(raw) {
-  const release = ((raw || {}).control || {}).lastRelease || {};
-  return String(release.reason || "");
-}
-
-/* ── 取 lib 的函数：扁平优先，聚簇兜底，本地最后兜底 ──────────── */
-
 /**
- * lib 是扁平命名空间：lib/travel.js 的导出直接挂在 lib 上（lib.advance）。
- * 先认扁平名，再认 `lib.travel.<name>`（万一将来改成聚簇导出），都没有就返回 null。
+ * 最近的一只**真威胁**（米）：只认 targetsPlayer / meleeReachable / 同屋，口径全仓唯一，
+ * 就在 lib.threats。隔着墙的直线距离不算 —— 那是 lib/threats 开头记过的那次事故
+ * （墙外僵尸把人在卧室和浴室之间推来推去）。
+ * lib.threats 读不到时退回「targetsPlayer 里最近的」，一只都没有返回 Infinity。
  */
-function pickFn(name) {
-  const flat = lib[name];
-  if (typeof flat === "function") return flat;
-  const clustered = lib.travel;
-  if (clustered && typeof clustered[name] === "function") return clustered[name];
-  return null;
-}
-
-/** 兜底：人在哪一格。取不到就写 0，绝不拼出 NaN。 */
-function localPositionOf(raw) {
-  const state = (raw || {}).state || {};
-  const x = Number(state.x);
-  const y = Number(state.y);
-  return {
-    x: Number.isFinite(x) ? x : 0,
-    y: Number.isFinite(y) ? y : 0
-  };
-}
-
-/** 兜底：两点直线距离。 */
-function localDistanceBetween(origin, target) {
-  const from = origin || { x: 0, y: 0 };
-  const to = target || { x: 0, y: 0 };
-  return Math.hypot(numberOr(to.x, 0) - numberOr(from.x, 0), numberOr(to.y, 0) - numberOr(from.y, 0));
-}
-
-/**
- * 兜底：最近的真实威胁距离。口径同 lib/travel.dangerOf ——
- * 追我 / 够得到 / 同屋的算威胁，另补「看得见、站着、且进了 limit」的。
- * 一只都没有返回 Infinity，绝不因为缺数据就把人钉在原地。
- */
-function localDangerOf(raw, limit) {
-  const bound = Number.isFinite(Number(limit)) ? Number(limit) : Infinity;
+function nearestRealThreat(raw) {
   const zombies = lib.asList(((raw || {}).state || {}).nearestZombies);
-  let best = Infinity;
-
-  const shared = lib.flee;
-  if (shared && typeof shared.nearestOf === "function") {
-    const distance = Number(shared.nearestOf(raw));
-    if (Number.isFinite(distance)) best = distance;
+  const threats = lib.threats;
+  if (threats && typeof threats.realNearest === "function") {
+    const found = threats.realNearest(zombies);
+    return Number.isFinite(found.distance) ? found.distance : Infinity;
   }
-
+  let best = Infinity;
   for (const zombie of zombies) {
-    if (!zombie) continue;
+    if (!zombie || zombie.targetsPlayer !== true) continue;
     const distance = Number(zombie.distance);
-    if (!Number.isFinite(distance)) continue;
-    const hostile = zombie.targetsPlayer === true
-      || zombie.meleeReachable === true
-      || (zombie.sameBuilding === true && zombie.sameRoom === true);
-    const seen = zombie.visible === true && zombie.knockedDown !== true && distance <= bound;
-    if (!hostile && !seen) continue;
-    if (distance < best) best = distance;
+    if (Number.isFinite(distance) && distance < best) best = distance;
   }
   return best;
 }
 
+/** 现在还挂着战斗姿态吗（清空 = ""）。 */
+function combatStance(raw) {
+  const combat = ((raw || {}).control || {}).combat || {};
+  const stance = combat.stance;
+  if (stance === undefined || stance === null) return "";
+  return String(stance);
+}
+
+/**
+ * cerebellum 此刻是不是还握着身体在打（① 号判据）。
+ * stance 非空 + phaseName 不是收手相位；phaseName 整个缺失时按「还在打」算
+ * （stance 没放，就说明身体不归我）。
+ */
+function fightingNow(raw) {
+  if (combatStance(raw) === "") return false;
+  const phase = String(((((raw || {}).control || {}).combat || {}).phaseName) || "");
+  if (phase === "") return true;
+  return !PHASE_FINISHED.test(phase);
+}
+
+/** 移动意图还没结束吗（state.activeMove.status 不是 idle / 空）。 */
+function moveBusy(raw) {
+  const status = String(((raw || {}).state || {}).activeMove && ((raw || {}).state || {}).activeMove.status || "");
+  return status !== "" && status.toLowerCase() !== "idle";
+}
+
+/** ③ 号判据：有没有已经锁定我的僵尸贴到 THREAT_CLOSE_M 以内。 */
+function stalkedClose(raw) {
+  for (const zombie of lib.asList(((raw || {}).state || {}).nearestZombies)) {
+    if (!zombie || zombie.targetsPlayer !== true) continue;
+    const distance = Number(zombie.distance);
+    if (Number.isFinite(distance) && distance < THREAT_CLOSE_M) return true;
+  }
+  return false;
+}
+
+/**
+ * 现在是不是赤脚（沿用 trek 第 23 代，只认引擎字段，绝不猜）：
+ * state.barefoot === true，或 state.shoesCondition === null。
+ * **穿袜子不会改变这两个字段** —— 现场实测穿 Base.Socks_Heavy 之后仍是 true / null。
+ * 字段整个缺失（undefined）不算赤脚：缺数据不许凭空把人拦下来。
+ */
+function barefootNow(raw) {
+  const state = (raw || {}).state || {};
+  if (state.barefoot === true) return true;
+  return state.shoesCondition === null;
+}
+
+/**
+ * 这一脚是不是被近距离战斗吃掉的。三条判据见文件头，任意一条成立就算：
+ *   ① 战斗姿态还挂着、相位还在打（fightingNow）；
+ *   ② 移动意图不是 idle，但回读坐标几乎没动（moveBusy + 位移 < PROGRESS_EPS）；
+ *   ③ 有僵尸 targetsPlayer 且贴到 3 米内（stalkedClose）。
+ * before 是这一段出发时的坐标，②用它量「有没有动」。
+ */
+function interruptedNow(raw, before) {
+  if (fightingNow(raw)) return true;
+  if (moveBusy(raw) && lib.distanceBetween(before, posOf(raw)) < PROGRESS_EPS) return true;
+  return stalkedClose(raw);
+}
+
+/** 打断原因写成人话，浮字用。 */
+function interruptWhy(raw, before) {
+  if (fightingNow(raw)) {
+    const combat = (((raw || {}).control || {}).combat) || {};
+    return "战斗姿态（" + String(combat.stance || "") + " / " + String(combat.phaseName || "打") + "）";
+  }
+  if (moveBusy(raw) && lib.distanceBetween(before, posOf(raw)) < PROGRESS_EPS) {
+    return "别的动作把移动顶掉了";
+  }
+  const nearest = nearestRealThreat(raw);
+  return "贴到 " + metres(nearest) + " 米的僵尸";
+}
+
+/**
+ * 这一帧的时间戳（毫秒）。raw 顶层 tick 优先，其次 state.tick，再其次 control.frame × 帧长；
+ * 都取不到就返回 NaN，交给累加估算兜底。绝不用 Date。
+ */
+function stampMs(raw) {
+  const root = raw || {};
+  const direct = Number(root.tick);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const inner = Number((root.state || {}).tick);
+  if (Number.isFinite(inner) && inner > 0) return inner;
+  const frame = Number((root.control || {}).frame);
+  if (Number.isFinite(frame) && frame >= 0) return frame * FRAME_MS;
+  return NaN;
+}
+
+/** 时间预算：测量值（tick / frame）与累加估算（每个等待回合算一帧）取较大者。 */
+function makeBudget(ctx, maxMs) {
+  const startMs = stampMs(ctx.raw() || {});
+  let estimated = 0;
+
+  const elapsed = () => {
+    const measured = stampMs(ctx.raw() || {});
+    if (Number.isFinite(startMs) && Number.isFinite(measured)) {
+      const span = measured - startMs;
+      if (Number.isFinite(span) && span > 0) return Math.max(estimated, span);
+    }
+    return estimated;
+  };
+
+  return {
+    limit: maxMs,
+    spend: (ms) => {
+      estimated += Math.max(0, num(ms, FRAME_MS));
+    },
+    elapsed: elapsed,
+    exceeded: () => elapsed() >= maxMs
+  };
+}
+
+/**
+ * 每一段的 nav_head 参数，全仓只在这里拼一次：
+ * 矮栅栏能跨（allowHop）、可开的窗能翻（allowWindow），两道护栏都关掉
+ * （那两道锁会在手无寸铁、伤口流血时把人钉在原地 —— trek 的老账）。
+ * **run 恒为 false**：march 就是给「边打边走」用的，跑起来又吵又费体力。
+ */
+function headParams(dir, dist) {
+  return {
+    dir: dir,
+    dist: dist,
+    run: false,
+    allowHop: true,
+    allowWindow: true,
+    bleedGuard: false,
+    threatGuard: false
+  };
+}
+
+/**
+ * 等这一段走完：只 emit 浮字，**不碰身体**（碰一下就把移动顶掉）。
+ * 收手的条件：位移够本段一半 / 被战斗接管（fightingNow）/ 连续 8 回合没有新位移 / 回合到顶。
+ * 返回 { moved, rounds, cut }，moved 是回读到的真实净位移。
+ */
+function* settleLeg(ctx, before, want, budget) {
+  const half = Math.max(0.5, want * 0.5);
+  const cap = Math.min(LEG_ROUNDS_MAX, START_GRACE + Math.ceil(want * ROUNDS_PER_TILE));
+
+  let moved = lib.distanceBetween(before, posOf(ctx.raw() || {}));
+  let quiet = 0;
+  let rounds = 0;
+  let cut = false;
+
+  while (rounds < cap) {
+    if (moved >= half) break;
+    if (budget.exceeded()) break;
+
+    const raw = ctx.raw() || {};
+    // 战斗已经接管身体：这一脚必然走不成了，立刻收手去走等待流程，不要空耗耐心。
+    if (fightingNow(raw)) {
+      cut = true;
+      break;
+    }
+
+    const now = lib.distanceBetween(before, posOf(raw));
+    if (now > moved + PROGRESS_EPS) {
+      moved = now;
+      quiet = 0;
+    } else if (moved > PROGRESS_EPS || rounds >= START_GRACE) {
+      quiet += 1;
+    }
+    if (quiet >= STILL_ROUNDS) break;
+
+    budget.spend(FRAME_MS);
+    rounds += 1;
+    yield ctx.emit("", "act");
+  }
+
+  moved = lib.distanceBetween(before, posOf(ctx.raw() || {}));
+  return { moved: moved, rounds: rounds, cut: cut };
+}
+
+/**
+ * 原地等战斗收手（最多 WAIT_ROUNDS 轮，每轮一帧）。
+ *
+ * 只读快照 + emit 浮字，**绝不下发任何移动 / 开关门意图** ——
+ * lib/wait 记过两次事故：所谓「等一帧」用 nav_approach 实现，
+ * 结果把正在跑的包扎和睡觉一次次顶掉。这里同样守这条规矩。
+ *
+ * 每一轮检查两件事，同时成立就算收手：
+ *   · control.combat.stance 已清空；
+ *   · 最近的真威胁已远于 THREAT_SAFE_M（5 米）。
+ * 20 轮还没散也返回（cleared = false），由调用方决定继续走 —— 不许把整趟路堵死在这里。
+ * 返回 { cleared, rounds, stance, threat }。
+ */
+function* waitOutCombat(ctx, budget) {
+  let rounds = 0;
+  let cleared = false;
+  let stance = combatStance(ctx.raw() || {});
+  let threat = nearestRealThreat(ctx.raw() || {});
+
+  while (rounds < WAIT_ROUNDS) {
+    const raw = ctx.raw() || {};
+    stance = combatStance(raw);
+    threat = nearestRealThreat(raw);
+    const stanceClear = stance === "";
+    const threatFar = !(threat < THREAT_SAFE_M);
+    if (stanceClear && threatFar) {
+      cleared = true;
+      break;
+    }
+    if (budget.exceeded()) break;
+
+    budget.spend(FRAME_MS);
+    rounds += 1;
+    yield ctx.emit("", "act");
+  }
+
+  return { cleared: cleared, rounds: rounds, stance: stance, threat: threat };
+}
+
 export function* run(params, ctx) {
   const options = params || {};
-  const targetX = Number(options.x);
-  const targetY = Number(options.y);
+  const targetX = Number(options.targetX !== undefined ? options.targetX : options.x);
+  const targetY = Number(options.targetY !== undefined ? options.targetY : options.y);
   if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
-    return ctx.done("没给目标坐标，原地不动");
+    return ctx.done("没给目标坐标（targetX / targetY），原地不动");
   }
-  const target = { x: targetX, y: targetY };
-  const stopDist = positiveOr(options.stopDist, DEFAULT_STOP_DIST);
-  const arriveRadius = positiveOr(options.arriveRadius, DEFAULT_ARRIVE);
-  const step = numberOr(options.step, DEFAULT_STEP);
-  const maxHops = Math.max(4, Math.round(numberOr(options.maxHops, MAX_HOPS)));
 
-  // 扁平取用（上一版写成 lib.travel.* 是死路：lib.travel 永远是 undefined）。
-  const advance = pickFn("advance");
-  const positionOf = pickFn("positionOf") || localPositionOf;
-  const distanceBetween = pickFn("distanceBetween") || localDistanceBetween;
-  const dangerOf = pickFn("dangerOf") || localDangerOf;
-
-  if (typeof advance !== "function") {
-    return ctx.done("长途移动模块没就位，这趟先不走");
-  }
+  // 目标固定：march 从头到尾只朝这一格走，不扫门口、不换 goal（那是 trek 的事）。
+  const goal = { x: targetX, y: targetY };
+  const goalText = "(" + Math.round(targetX) + "," + Math.round(targetY) + ")";
+  const legTiles = clampInt(options.legTiles, DEFAULT_LEG_TILES, 1, LEG_TILE_CAP);
+  const maxLegs = clampInt(options.maxLegs, DEFAULT_MAX_LEGS, 1, 4000);
+  const maxMs = positiveOr(options.maxMs, DEFAULT_MAX_MS);
 
   const first = ctx.raw() || {};
   if (((first.state || {}).playerDead) === true) return ctx.done("人已经死了，走不动");
 
-  const startPos = positionOf(first);
-  const startRemaining = distanceBetween(startPos, target);
+  const startPos = posOf(first);
+  const startText = "(" + Math.round(startPos.x) + "," + Math.round(startPos.y) + ")";
+  const startRemaining = lib.distanceBetween(startPos, goal);
 
-  if (startRemaining <= arriveRadius) {
-    return ctx.done("已经站在目标 " + arriveRadius + " 格内，不用走");
+  // 赤脚自检（沿用 trek 第 23 代）：赤脚 + 目标大于 60 格 = 整趟拒绝。
+  // 现场死因：赤脚赶路五百多格 → 脚磨穿 → 感染 → 包里 0 块布 → 掉血到 0。
+  // march 本来就不跑，但赤脚走远照样磨脚，所以这条红线一个字不改地留着。
+  if (barefootNow(first) && startRemaining > BAREFOOT_LONG_TRIP) {
+    const goalK = Math.round(startRemaining);
+    yield ctx.emit("赤脚，不走这种长途（目标 " + goalK + " 格）—— 先去找鞋", "warn");
+    return ctx.done(
+      "赤脚，不走这种长途（目标 " + goalK + " 格）：现在在 " + startText + "，目标 " + goalText +
+        "，离 " + goalK + " 格，超过赤脚一次 " + BAREFOOT_LONG_TRIP +
+        " 格的上限；没有鞋就走这么远，脚会磨穿、感染，然后一路掉血。先换上鞋（袜子不算鞋），" +
+        "或者改成 " + BAREFOOT_LONG_TRIP + " 格以内的分段走"
+    );
   }
 
-  const startDanger = dangerOf(first, stopDist);
-  if (startDanger < stopDist) {
-    return ctx.done("出发前 " + metres(startDanger) + " 米就有僵尸，这趟先不走");
+  if (startRemaining <= ARRIVE_RADIUS) {
+    return ctx.done("已经站在 " + startText + "，离目标 " + goalText + " 只剩 " +
+      lib.roundNumber(startRemaining, 1) + " 格，不用走");
   }
+
+  const budget = makeBudget(ctx, maxMs);
 
   yield ctx.emit(
-    "出发去 (" + Math.round(targetX) + "," + Math.round(targetY) + ")，还有 " +
-      Math.round(startRemaining) + " 格，一段一段走",
+    "开走：从 " + startText + " 去 " + goalText + "，还有 " + Math.round(startRemaining) +
+      " 格，一段 " + legTiles + " 格慢走；被战斗打断会原地等，然后自己接着走",
     "act"
   );
 
-  // 主体全在 lib/travel.advance：首选 nav_head，nav_goto 只做兜底。
-  const raw_result = yield* advance(ctx, target, {
-    step: step,
-    maxHops: maxHops,
-    arriveRadius: arriveRadius,
-    stopDist: stopDist,
-    allowHop: true,
-    allowWindow: false
-  });
-  const result = raw_result && typeof raw_result === "object" ? raw_result : {};
+  let legs = 0;
+  let walked = 0;
+  let interrupts = 0;
+  let interruptTotal = 0;
+  let waitedRounds = 0;
+  let blocked = 0;
+  let turnIndex = 0;
+  let stopBy = "legs";
+  let lastError = "";
+  let lastWhy = "";
 
-  const endPos = positionOf(ctx.raw() || {});
-  const remainingNow = distanceBetween(endPos, target);
-  const hops = numberOr(result.hops, 0);
-  const headHops = numberOr(result.headHops, 0);
-  const gotoHops = numberOr(result.gotoHops, 0);
-  const blockedHops = numberOr(result.blockedHops, 0);
-  const net = numberOr(result.net, distanceBetween(startPos, endPos));
-  const walked = numberOr(result.walked, net);
-  const stoppedBy = String(result.stoppedBy || "");
-  const lastError = String(result.lastError || "");
+  // 双保险之一：段数上限。每圈至少消耗一段，循环一定收敛。
+  while (legs < maxLegs) {
+    // 双保险之二：时间预算。
+    if (budget.exceeded()) {
+      stopBy = "time";
+      break;
+    }
 
-  const fromText = "(" + Math.round(startPos.x) + "," + Math.round(startPos.y) + ")";
-  const toText = "(" + Math.round(endPos.x) + "," + Math.round(endPos.y) + ")";
-  const legs = hops + " 段（方位 " + headHops + " 段、落点 " + gotoHops + " 段）";
-  const walkedText = "从 " + fromText + " 走到 " + toText + "，直线 " + tenths(net) +
-    " 格、累计 " + tenths(walked) + " 格，共 " + legs;
-  const blockedNote = blockedHops > 0 ? "，" + blockedHops + " 段被挡" : "";
+    const raw = ctx.raw() || {};
+    const here = posOf(raw);
+    const remaining = lib.distanceBetween(here, goal);
 
-  if (remainingNow <= arriveRadius || stoppedBy === "arrived") {
-    return ctx.done("到目标了：" + walkedText + "，离目标还剩 " + tenths(remainingNow) + " 格" + blockedNote);
+    if (remaining <= ARRIVE_RADIUS) {
+      stopBy = "arrived";
+      break;
+    }
+
+    // ①② 算方位、发这一段：只给方位不给落点，位移全靠回读。
+    const base = lib.bearingBetween(here, goal);
+    const dir = lib.compassTurn(base, TURNS[turnIndex % TURNS.length]);
+    const span = Math.max(1, Math.min(legTiles, Math.ceil(remaining)));
+    const before = { x: here.x, y: here.y };
+
+    const resp = yield ctx.call("nav_head", headParams(dir, span));
+    const settled = yield* settleLeg(ctx, before, span, budget);
+
+    legs += 1;
+    walked += settled.moved;
+
+    const afterRaw = ctx.raw() || {};
+    const after = posOf(afterRaw);
+    const half = Math.max(0.5, span * 0.5);
+
+    // ④ 这一脚是被近距离战斗吃掉的吗？
+    const hit = interruptedNow(afterRaw, before) || settled.cut;
+
+    if (hit) {
+      interrupts += 1;
+      interruptTotal += 1;
+      lastWhy = interruptWhy(afterRaw, before);
+      lastError = resp && resp.error ? String(resp.error) : "";
+
+      // ⑧ 连着 10 段都被打断：如实收工，别拿命赌一条打不完的路。
+      if (interrupts >= INTERRUPT_LIMIT) {
+        stopBy = "swarmed";
+        break;
+      }
+
+      yield ctx.emit(
+        "这一脚被" + lastWhy + "打断（连着第 " + interrupts + " 次），原地等战斗收手，不动",
+        "warn"
+      );
+
+      const waited = yield* waitOutCombat(ctx, budget);
+      waitedRounds += waited.rounds;
+
+      if (waited.cleared) {
+        // 战斗收手了：接着走下一段，打断计数留着（连续才算数，走成一段再清零）。
+        yield ctx.emit(
+          "战斗收手了（最近僵尸 " + metres(waited.threat) + " 米），接着朝目标走",
+          "act"
+        );
+      } else {
+        yield ctx.emit(
+          "等了 " + waited.rounds + " 回合还没散（最近僵尸 " + metres(waited.threat) +
+            " 米），不再干等，按目标续走下一段",
+          "warn"
+        );
+      }
+      turnIndex = 0;
+      continue;
+    }
+
+    // ⑤ 位移够半段：这一段走成了。打断计数清零，方位回到直指目标。
+    if (settled.moved >= half) {
+      interrupts = 0;
+      blocked = 0;
+      turnIndex = 0;
+      if (legs % 10 === 0) {
+        const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
+        yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
+      }
+      continue;
+    }
+
+    // ⑥ 有一点真实净位移、仍在推进：不记挡，接着走（也说明没被缠住）。
+    if (settled.moved >= PARTIAL_GAIN) {
+      interrupts = 0;
+      blocked = 0;
+      if (legs % 10 === 0) {
+        const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
+        yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
+      }
+      continue;
+    }
+
+    // ⑦ 一动没动、又不是被战斗打断 = 真挡：下一次转过 45° 换条道。
+    blocked += 1;
+    lastError = resp && resp.error ? String(resp.error) : lastError;
+    turnIndex += 1;
+    if (blocked === 1 || blocked % TURNS.length === 0) {
+      const note = lastError !== "" ? "（" + lastError + "）" : "";
+      yield ctx.emit(
+        "往" + dirText(dir) + "这一脚走不动" + note + "，换 " +
+          dirText(lib.compassTurn(base, TURNS[turnIndex % TURNS.length])) + " 再试",
+        "warn"
+      );
+    }
+    continue;
   }
 
-  if (stoppedBy === "zombie") {
-    const dangerNow = dangerOf(ctx.raw() || {}, stopDist);
+  // ── 收尾：一律以回读到的真实坐标说话 ───────────────────────────
+  const endRaw = ctx.raw() || {};
+  const endPos = posOf(endRaw);
+  const endText = "(" + Math.round(endPos.x) + "," + Math.round(endPos.y) + ")";
+  const left = lib.distanceBetween(endPos, goal);
+  const walkedText = lib.roundNumber(walked, 0) + " 格";
+  const legsText = legs + " 段";
+  const resumeNote = interruptTotal > 0
+    ? "，被战斗打断 " + interruptTotal + " 次、每次都续上了（等子 " + waitedRounds + " 回合）"
+    : "";
+
+  if (stopBy === "arrived" || left <= ARRIVE_RADIUS) {
     return ctx.done(
-      "被僵尸叫停（" + metres(dangerNow) + " 米）：" + walkedText + "，离目标还剩 " +
-        tenths(remainingNow) + " 格，身体交回护栏"
+      "到了 " + endText + "，全程走了 " + walkedText + "、" + legsText + resumeNote
     );
   }
 
-  if (stoppedBy === "stall") {
-    // 方位段和落点段都试过了还推不动：把最后一条驳回理由原样写出来。
-    const reason = releaseReason(ctx.raw());
-    const why = lastError !== ""
-      ? lastError
-      : (reason !== "" ? reason : "方向也走不动");
+  if (stopBy === "swarmed") {
     return ctx.done(
-      "推不动了，卡在 " + toText + "（" + why + "）：" + walkedText + "，离目标还剩 " +
-        tenths(remainingNow) + " 格" + blockedNote
+      "被尸群缠住，停在 " + endText + "：连着 " + interrupts + " 段都被近距离战斗打断" +
+        (lastWhy !== "" ? "（最后一次是" + lastWhy + "）" : "") +
+        "，再走就是拿命赌；目标 " + goalText + " 还差 " + Math.round(left) + " 格（已走 " +
+        walkedText + "、" + legsText + "）。先把它清干净，或者换个方向再开一趟"
     );
   }
 
-  if (stoppedBy === "no_target") {
-    return ctx.done("目标坐标在推进行里失效了，原地收工：" + walkedText);
+  if (stopBy === "time") {
+    return ctx.done(
+      "时间预算用完，先停：停在 " + endText + "，目标 " + goalText + " 还差 " +
+        Math.round(left) + " 格（已走 " + walkedText + "、" + legsText + resumeNote + "）"
+    );
   }
 
+  const wallNote = lastError !== "" ? "；最后一次驳回：" + lastError : "";
   return ctx.done(
-    "段数用完，还没到：" + walkedText + "，离目标还剩 " + tenths(remainingNow) + " 格" + blockedNote
+    "段数到顶，还没到：停在 " + endText + "，目标 " + goalText + " 还差 " + Math.round(left) +
+      " 格（已走 " + walkedText + "、" + legsText + resumeNote + "，其中 " + blocked +
+      " 段被挡" + wallNote + "）"
   );
 }
+
+export const CONSTANTS = {
+  ARRIVE_RADIUS: ARRIVE_RADIUS,
+  DEFAULT_LEG_TILES: DEFAULT_LEG_TILES,
+  LEG_TILE_CAP: LEG_TILE_CAP,
+  WAIT_ROUNDS: WAIT_ROUNDS,
+  THREAT_SAFE_M: THREAT_SAFE_M,
+  THREAT_CLOSE_M: THREAT_CLOSE_M,
+  INTERRUPT_LIMIT: INTERRUPT_LIMIT,
+  BAREFOOT_LONG_TRIP: BAREFOOT_LONG_TRIP,
+  PARTIAL_GAIN: PARTIAL_GAIN
+};
