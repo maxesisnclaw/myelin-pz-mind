@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 65,
+      "version": 66,
       "revertCount": 3,
-      "summary": "第 62 代逐帧现场：enter_building 进屋关门成功后，transfer_item 连发两次都 accepted 但物品没落地；黑盒随后是「打断了一个正在进行的长动作 unarmed_exit_run」，isOutside 变回 true、x 从 2134 到 2139.45；当时最近三只僵尸 5.01m…"
+      "summary": "第 64 代结构性互踢：unarmedExitStep 每秒下发 nav_head，而上层 march 也下发 nav_head，两条同为 navigate/head 的指令互相 preempt，实测 x 2243→2264→2278→2277 摆动四十分钟、每次伴随「打断了一个正在进行的长动作 unarmed_ex…"
     },
     "reflex/tactics.js": {
       "version": 22,

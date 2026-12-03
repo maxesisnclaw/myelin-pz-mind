@@ -1,5 +1,53 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 63 代：门一关就算安全，不许把人从屋里拽出去）。
+ * reflex/guard.js —— 贴脸保命反射（第 64 代：已经在跑的那一段位移，让给它跑完）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * ★★★ 第 64 代：**位移被自己人 abort 的净产出是零 —— 已经在跑的那一段让给它跑完。**
+ *
+ * 现场铁证（本代实测，照抄黑盒）：
+ *   · 坐标 x 2243 → 2264 → 2278 → 2277 来回摆动，整整四十分钟；
+ *   · 每一次摆动都伴随黑盒事件「打断了一个正在进行的长动作 unarmed_exit_run」；
+ *   · control.events 里连续三组 release:preempted + intent:navigate/head plan=started，
+ *     相邻两组间隔约 700ms —— 等于每 ~3 帧就有一脚位移被下一脚顶掉；
+ *   · 同一时刻 control.combat 还挂着 clear_pocket / phaseName=peel / fused /
+ *     too_many:4 / retreatFrames 211 / targetId 11397，而 control.pocket 里
+ *     tracked:0、nearestStanding:null —— **口袋是空的，那是残影**；
+ *     control.armed=false、leaseRemainingMs=0、intent=null，
+ *     没有任何真实租约在跑，全靠 guard 每秒重发在动。
+ *
+ * 病因（结构性互踢）：本文件的 unarmedExitStep 每秒下发一次 nav_head，
+ * 上层技能（skills/march.js）也下发 nav_head，两者同为 navigate/head 指令，
+ * 在引擎里互相 preempt。走 21 格、退回 14 格、再走 1 格 —— 净位移为零。
+ *
+ * 判据（只改「要不要重发位移」这一件事，写死）：
+ *   ownMove = movingAlready(raw) && (ownMoveRecent(memo, raw) || !closing)
+ *   即：身体正在跑一段位移，且最近 CLOSING_FRAMES(6) 帧里最近僵尸的距离
+ *   没有缩水超过 CLOSING_EPS(0.4) 米 → 这一帧**绝不重发** nav_head，返回
+ *   { interrupt:false, reason:"motion_already_running", action:null }，
+ *   把这段位移让给它跑完（黑盒按 reason 对账）。
+ *   威胁真的在收近（closing 为 true）或身体停了（activeMove 回到 idle / 到达）
+ *   → 立刻按原样拿回方向盘，一个字节的旧行为都没少。
+ *   新判据的位置写死：invokeFirearmBand **之后**、unarmedExitStep **之前**。
+ *
+ * 取舍（写死，别再讨论）：位移被自己人反复 abort 的净产出是零，
+ * 而**僵尸的走路速度并不会因为我们 abort 而变慢** —— 它一直在走，我们一直在原地换脚。
+ * 让一段已经在跑的位移跑完，是这一档里唯一能产生净位移的选项。
+ * 安全边界一寸没动：ARM_REACH(1.7) 贴身圈的 combat_stance 通道、
+ * unarmedShoveStep 保命推搡、urgentTreatStep 加急包扎、criticalCraftStep
+ * 全部排在本判据**之前**，一个字都没改（贴到身上时它先返回，本判据根本轮不到）。
+ *
+ * 顺带接上一条**从未落地**的线（tactics 的让路闸）：
+ *   reflex/tactics.js 的 guardInExitMode 读 memo.guardCloseMode === "exit"，
+ *   而全仓没有任何地方写过这个键 —— 那条让路闸一直是死的。
+ *   本代在 unarmedExitStep **真正下发脱离动作**的那一行写
+ *   memo.guardCloseMode = "exit"；并在贴身圈内（< ARM_REACH）、
+ *   以及最近僵尸 > FLEE_LINE 且身体已经停下时清成空串。
+ *   于是 tactics 见到 exit 就不再另挑方向，见到清空就重新接手。
+ *   （> FLEE_LINE 但**身体仍在跑**时刻意不清 —— 那正是要进一步跑完的那一段腿，
+ *     在 3.5~5 米这条缝里让 tactics 换方向，等于把本代修的互踢原地复活。）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * reflex/guard.js 历史（第 63 代：门一关就算安全，不许把人从屋里拽出去）。
  *
  * ── ★★ 第 63 代：**人在屋里、门关着、威胁全在墙外 → 不发任何撤离** ──────────
  * 现场铁证（第 62 代逐帧，照抄黑盒）：
@@ -145,6 +193,7 @@
  * 二、**血流成河时，包扎优先于拉开距离。**（第 62 代再往前一步：**没布时，做布优先**）
  * 三、**只有咬伤时守 6 米这条线**（第 60 代）。
  * 四、**屋里关门就是安全**（第 63 代）：室内 + 威胁全部隔墙 = 不许发任何外出位移。
+ * 五、**已经在跑的位移让给它跑完**（第 64 代）：身体在动 + 威胁没在收近 = 绝不重发。
  *
  * ── 保留的硬规则（别回退）────────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
@@ -261,6 +310,39 @@ const UNARMED_EXIT_GAP_FRAMES = 4;
 /** 空手脱离的两个原因标记（黑盒 + 观众都能直接看懂跑没跑）。 */
 const UNARMED_EXIT_RUN = "unarmed_exit_run";
 const UNARMED_EXIT_WALK = "unarmed_exit_walk";
+
+/* ── ★★ 第 64 代：**已经在跑的位移让给它跑完** ───────────────────── */
+
+/**
+ * 这一帧「身体本来就在动、而且威胁没在收近」时写进 reason 的唯一标记。
+ * 黑盒对账：出现 motion_already_running 就说明这一帧 guard **没有**下发 nav_head，
+ * 正在跑的那段位移（不管是谁发的）不会被 preempt 掉。
+ */
+const MOTION_ALREADY_RUNNING = "motion_already_running";
+
+/**
+ * 移动状态的「已经结束」词表：这些值一律**不算**在动。
+ *
+ * 现场（本代 inspect_raw）：state.activeMove 只有 {status} 一个字段，
+ * 停着的时候是 "idle"；nav 跑完时 control.navigator.status 是 "arrived"
+ * （control.events 里对应 nav_arrived + headShortfall 0.45 那一笔）。
+ * 旧判据是 `status !== "idle"` —— 于是 "arrived" 被当成「还在跑」，
+ * 到达之后还会多闭嘴一帧。这里改成「只认明确的结束态」，未知词一律当在动
+ * （宁可少发一脚，也不许把正在跑的位移顶掉）。
+ */
+const MOVE_DONE_STATUS = /^(idle|arrived|reached|failed|done|finished|stopped|stopping|cancelled|canceled|complete|completed|aborted|blocked|none|null)$/i;
+
+/**
+ * ★★ 第 64 代：**「空手脱离」锁存态在 memo 里的键** —— 与 reflex/tactics.js 的
+ * GUARD_CLOSE_MODE_KEY / GUARD_CLOSE_MODE_EXIT 逐字同一份。
+ *
+ * 现场：tactics 的 guardInExitMode 一直在读 memo.guardCloseMode === "exit"，
+ * 而全仓没有任何地方写过这个键，那条让路闸从落地起就是死的。
+ * 本代由 unarmedExitStep 在**真正下发脱离动作**时写 "exit"，
+ * 并由 clearCloseModeIfSettled 在两个条件下清成空串（见那个函数的注释）。
+ */
+const GUARD_CLOSE_MODE_KEY = "guardCloseMode";
+const GUARD_CLOSE_MODE_EXIT = "exit";
 
 /* ── ★★ 第 63 代：室内安全窗口（门一关视线就断）────────────────────── */
 
@@ -444,9 +526,38 @@ function healthOf(view, raw) {
   return Number.isFinite(v) ? v : 100;
 }
 
+/**
+ * ★★ 第 64 代改写：**身体到底是不是在跑一段位移 —— 不管这段位移是谁发的。**
+ *
+ * 旧实现只问 `state.activeMove.status !== "idle"`，两个毛病：
+ *   ① 它只在 `activeMove` 一个字段上找证据，而 navigator 那边其实也写着状态；
+ *   ② "arrived" / "reached" 这种**已经结束**的状态会被当成「还在动」，
+ *      于是到达之后 guard 还会多闭嘴一帧。
+ *
+ * 新口径（本代）：
+ *   一、state.activeMove.status 不是空串、也不在 MOVE_DONE_STATUS 里 → 在动；
+ *   二、否则看 control.navigator：status 不在结束词表里 → 在动
+ *       （navigator.blockedBy 非空 = 这一脚被挡死，明确**不算**在动，
+ *        这样「身体证明挪不动 → 拉黑换方向」那套老机制照旧有效）。
+ * 其余一律当「没在动」——guard 该发的照发。
+ *
+ * ★ 安全底线不依赖这个判据：本函数只决定 guard「要不要再发一脚」，
+ *   贴身圈的所有分支都排在它前面，威胁一收近（closing）它立刻失效。
+ */
 function movingAlready(raw) {
   const move = raw && raw.state && raw.state.activeMove;
-  return Boolean(move && typeof move.status === "string" && move.status !== "idle");
+  const status = move && typeof move.status === "string" ? move.status.trim() : "";
+  if (status !== "" && !MOVE_DONE_STATUS.test(status)) return true;
+
+  const nav = raw && raw.control && raw.control.navigator;
+  if (nav && typeof nav === "object") {
+    const blocked = typeof nav.blockedBy === "string" ? nav.blockedBy.trim() : "";
+    if (blocked === "") {
+      const verb = typeof nav.status === "string" ? nav.status.trim() : "";
+      if (verb !== "" && !MOVE_DONE_STATUS.test(verb)) return true;
+    }
+  }
+  return false;
 }
 
 /** 这段正在跑的移动，是不是反射自己刚下发的那一脚（只认 2 帧内）。 */
@@ -459,12 +570,40 @@ function ownMoveRecent(memo, raw) {
 }
 
 /**
+ * ★★ 第 64 代：**空手脱离锁存态的清账** —— 把 tactics 那条一直没接上的让路闸接活。
+ *
+ * reflex/tactics.js 的 guardInExitMode 读 memo.guardCloseMode === "exit"，
+ * 而全仓从来没有写过这个键，那条闸从落地起就是死的。本代两点成对：
+ *   · unarmedExitStep **真正下发脱离动作**时写 "exit"（见那一支）；
+ *   · 这里在下面两个条件下清成空串，让 tactics 重新接手：
+ *       一、贴身圈内（nearest < ARM_REACH）—— 脱离态结束，接下来归推搡 / 快打；
+ *       二、最近僵尸 > FLEE_LINE（或量不到）**而且身体已经停下** —— 那一段腿跑完了。
+ *
+ * ★ 刻意**不**在「> FLEE_LINE 但身体仍在跑」时清：3.5~5 米这条缝正好是
+ *   tactics 的 ENGAGE_LINE(3.5) 与 FLEE_LINE(5) 之间的地带，那一段腿还没走完，
+ *   此时清掉锁存等于把本代修的互踢原地复活。
+ */
+function clearCloseModeIfSettled(memo, info, moving) {
+  if (memo[GUARD_CLOSE_MODE_KEY] !== GUARD_CLOSE_MODE_EXIT) return;
+  const nearest = info ? Number(info.nearest) : NaN;
+  if (Number.isFinite(nearest) && nearest < ARM_REACH) {
+    memo[GUARD_CLOSE_MODE_KEY] = "";
+    return;
+  }
+  const outOfBand = !Number.isFinite(nearest) || nearest > FLEE_LINE;
+  if (outOfBand && moving !== true) memo[GUARD_CLOSE_MODE_KEY] = "";
+}
+
+/**
  * 当前挂在身上的战斗姿态名（没有就是空串）。
  *
  * ★ 第 56 代警告：**这个字段只能用来显示，绝不能用来判断「姿态还在起作用」**。
  * combat_stance 带租约，租约到期身体就停了，可这个字段仍留着上一次写下的旧值。
  * 新鲜度一律看 memo 里「我自己上次下发是第几帧」。
- * （第 62 代给这条警告补了一个现场实例：见 lib/reach.js「残影门」一节。）
+ * （第 62 代给这条警告补了一个现场实例：见 lib/reach.js「残影门」一节。
+ *   第 64 代再来一个：本代 control.combat 挂着 clear_pocket/peel/fused/too_many:4/
+ *   retreatFrames 211，而 control.pocket 里 tracked:0、nearestStanding:null ——
+ *   口袋是空的，那整套姿态全是残影。判据一个字都不许读它。）
  */
 function stanceOf(raw) {
   const combat = raw && raw.control && raw.control.combat;
@@ -576,6 +715,7 @@ function indoorHoldStep(memo, raw, info) {
  * ★ 安全边界：这条**只在 2.5 米以外**生效（fireBand 自己会回 too_close），
  *   而 ARM_REACH 圈内的分支排在它前面，贴身保命那条路一寸都没动。
  * ★ 第 61 代：空手脱离（unarmedExitStep）排在它**之后** —— 握枪的人先看枪。
+ * ★ 第 64 代：「已经在跑的位移」那条判据也排在它**之后**（先看枪，再看腿）。
  */
 function invokeFirearmBand(raw, info) {
   if (typeof lib === "undefined" || !lib) return false;
@@ -1009,6 +1149,8 @@ function stanceAction(memo, raw, reason) {
  *   于是**不会**打断正在跑的长动作（撕布 / 包扎）。这是本代修 bug 的关键：
  *   keepStance 的语义是「我什么都不发」，不是「我发一个空的姿态」。
  * ★ 第 63 代：indoorHoldStep 走同一条出口 —— 门一关，技能拿方向盘去翻柜子。
+ * ★ 第 64 代：motionHold（motion_already_running）也走同一条出口 ——
+ *   这一帧绝不重发 nav_head，正在跑的那段位移继续跑。
  */
 function keepStance(reason) {
   return { interrupt: false, reason: reason, action: null };
@@ -1177,6 +1319,9 @@ function grabFightWhenArmed(memo, raw, info, lethal) {
  * 但**救命底线一寸不让**：最近僵尸仍 <= PEEL_HOLD_DIST(1.7 米) 时，
  * 身体在这一圈里挪不出净位移，唯一能换到距离的手就是推搡。所以这里
  * **仍然下发 combat_stance**，只是口径改了：它叫「保命推搡」。
+ *
+ * ★ 第 64 代：这一支一个字没动，而且排在「已经在跑的位移」那条判据**之前** ——
+ *   贴到 1.7 米以内时永远先走这里。
  */
 function unarmedShoveStep(memo, raw, info, lethal) {
   if (lethal) return null;                                        // 有致死武器走 grab_fight
@@ -1223,6 +1368,10 @@ function unarmedShoveStep(memo, raw, info, lethal) {
  *   isOutside 变回 true，正在跑的 transfer_item 被 abort（连发两次都只回 accepted）。
  *   这一支叫「走到它看不见的地方」，可人已经在它看不见的地方了 ——
  *   在屋里发它只会把刚关上的门重新推开，把唯一的安全窗口摔了。
+ * ★★ 第 64 代：**真正下发动作的那一行补写 memo.guardCloseMode = "exit"**。
+ *   reflex/tactics.js 的 guardInExitMode 一直读这个键，而全仓从来没写过它 ——
+ *   那条「guard 正在跑空手脱离，tactics 别另挑方向」的让路闸从落地起就是死的。
+ *   这里写、clearCloseModeIfSettled 清，才是完整的一对。
  */
 function unarmedExitStep(memo, raw, info, lethal) {
   if (lethal) return null;
@@ -1262,6 +1411,8 @@ function unarmedExitStep(memo, raw, info, lethal) {
   memo.guardUnarmedExitFrame = now;
   memo.guardFleeFrame = frame;                    // 帧号：tactics 的 guardEscapeRecently 用的就是它
   memo.guardUnarmedPushes = 0;                    // 这一段贴合已经结束
+  /** ★★ 第 64 代：把「空手脱离锁存态」真的写下去 —— tactics 的让路闸读的就是这个键。 */
+  memo[GUARD_CLOSE_MODE_KEY] = GUARD_CLOSE_MODE_EXIT;
 
   return {
     interrupt: true,
@@ -1461,7 +1612,29 @@ export function step(view, raw, mem) {
   const lethal = canKillNow(raw);
   const closing = threatDelta(memo, raw, info.nearest) > CLOSING_EPS;
   const pace = paceForContact(paceOf(raw), info);
-  const ownMove = movingAlready(raw) && ownMoveRecent(memo, raw);
+
+  /**
+   * ★★ 第 64 代：**判据从「只认我自己刚下发的那一脚」放宽到「任何来源的位移」。**
+   *
+   *   ownMove = movingAlready(raw) && (ownMoveRecent(memo, raw) || !closing)
+   *
+   * 含义：身体正在跑一段位移，而且最近 6 帧里最近僵尸的距离没有缩水超过
+   * CLOSING_EPS(0.4) 米 —— 这一帧 guard **绝不重发 nav_head**，把这段位移
+   * 让给它跑完（不管它是谁发的：本文件的空手脱离，还是 skills/march.js 的路线）。
+   * 一旦威胁真的在收近（closing）或者身体停了（movingAlready 为 false），
+   * 立刻按原样拿回方向盘。
+   *
+   * 现场（文件头「第 64 代」那一节）：x 2243→2264→2278→2277 摆动四十分钟，
+   * 每次伴随「打断了一个正在进行的长动作 unarmed_exit_run」，
+   * control.events 里连续三组 release:preempted + intent:navigate/head plan=started，
+   * 间隔约 700ms。位移被自己人反复 abort 的净产出是零，
+   * 而僵尸的走路速度并不会因为我们 abort 而变慢。
+   */
+  const moving = movingAlready(raw);
+  const ownMove = moving && (ownMoveRecent(memo, raw) || !closing);
+
+  /* ★★ 第 64 代：空手脱离锁存态的清账（给 tactics 那条让路闸配一另一半）。 */
+  clearCloseModeIfSettled(memo, info, moving);
 
   // ② 每帧记一次「peel 有没有把距离拉开」（贴身圈内的包扎闸门要用它）。
   trackPeelProgress(memo, raw, info);
@@ -1501,11 +1674,13 @@ export function step(view, raw, mem) {
   /* ════════════════════════════════════════════════════════════════
    * ★★ 贴身圈（ARM_REACH 1.7 米以内）：**只允许 combat_stance**。
    *
-   * 第 59 代的铁律，第 60/61/62 代一条都没放宽：这一圈里 nav_head 的净位移是零，
+   * 第 59 代的铁律，第 60/61/62/64 代一条都没放宽：这一圈里 nav_head 的净位移是零，
    * 发它唯一的实际效果是把正在跑的姿态 abort 掉（第 58 代活锁的死因）。
    * 圈内的手只有两只：有致死武器时贴脸打（grab_fight），空手/报废武器时保命推搡。
    * 唯一的第三者就是上面那条已经判完的加急包扎（不产生位移，且必须先过
    * 「peel 推不动」的闸）。
+   * ★ 第 64 代新增的「已经在跑的位移」判据排在**这一整段之后**，
+   *   所以贴身档里它根本轮不到执行。
    * ════════════════════════════════════════════════════════════════ */
   if (info.nearest < ARM_REACH) {
     const stuckDir = reconcileStuck(memo, raw);
@@ -1611,9 +1786,23 @@ export function step(view, raw, mem) {
       return { interrupt: false, reason: GUN_ENGAGE_REASON, action: null };
     }
 
-    // 自己那一脚正在跑、而且距离没在缩水 → 别续一次新命令把它顶掉。
-    if (ownMove && !closing) {
-      return { interrupt: false, reason: "retreat_in_progress", action: null };
+    /* ══════════════════════════════════════════════════════════════
+     * ★★★ 第 64 代：**身体已经在跑、威胁没在收近 → 这一帧绝不重发位移。**
+     *
+     * 位置写死：invokeFirearmBand **之后**、unarmedExitStep **之前**。
+     * 现场：x 2243→2264→2278→2277 摆动四十分钟，每次伴随
+     * 「打断了一个正在进行的长动作 unarmed_exit_run」，
+     * control.events 里连续三组 release:preempted + intent:navigate/head plan=started，
+     * 间隔约 700ms —— 本文件和 skills/march.js 同为 navigate/head 指令，
+     * 谁后发谁 preempt 前者，净位移为零。
+     *
+     * 取舍：让一段已经在跑的位移跑完，是这一档里唯一能产生净位移的选项；
+     * 僵尸的走路速度不会因为我们 abort 而变慢。
+     * 安全边界：closing（最近 6 帧距离缩水 > 0.4 米）或身体停下时这一支立刻失效，
+     * 下面的 unarmedExitStep / 普通撤离一个字节都没变。
+     * ══════════════════════════════════════════════════════════════ */
+    if (ownMove) {
+      return keepStance(MOTION_ALREADY_RUNNING);
     }
 
     // ★★ 第 61 代：空手 → 一次 16~20 格走到它看不见的地方（耐力 > 0.35 才跑）。
@@ -1670,6 +1859,21 @@ export const CONSTANTS = {
   UNARMED_EXIT_GAP_FRAMES: UNARMED_EXIT_GAP_FRAMES,
   UNARMED_EXIT_RUN: UNARMED_EXIT_RUN,
   UNARMED_EXIT_WALK: UNARMED_EXIT_WALK,
+  /**
+   * ★★ 第 64 代：**已经在跑的位移让给它跑完**。
+   * 黑盒对账：reason 里出现 motion_already_running 就说明这一帧 guard 没有下发 nav_head，
+   * 正在跑的那段位移（不管是谁发的）不会被 preempt 掉；
+   * 判据是 movingAlready(raw) && (ownMoveRecent(memo, raw) || !closing)。
+   */
+  MOTION_ALREADY_RUNNING: MOTION_ALREADY_RUNNING,
+  MOTION_HOLD: true,
+  /**
+   * ★★ 第 64 代：**空手脱离锁存态**（跨模块唯一通道，与 reflex/tactics.js 逐字同源）。
+   * 本代之前全仓没人写过这个键，tactics 的让路闸一直是死的；现在
+   * unarmedExitStep 下发动作时写 GUARD_CLOSE_MODE_EXIT，clearCloseModeIfSettled 清账。
+   */
+  GUARD_CLOSE_MODE_KEY: GUARD_CLOSE_MODE_KEY,
+  GUARD_CLOSE_MODE_EXIT: GUARD_CLOSE_MODE_EXIT,
   /**
    * ★★ 第 63 代：**室内安全窗口**（门一关视线就断）。
    * 黑盒对账：reason 里出现 indoor_walled_off_hold_Nm 就是 guard 主动闭嘴，
