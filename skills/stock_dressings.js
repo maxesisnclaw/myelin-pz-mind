@@ -25,24 +25,24 @@
  *      不用走路、几乎无声，先撕——撕下来就是布条。
  *      判据只看引擎字段：item.rippable 或 item.rippableWorn 是
  *      "RipSheets" / "RipClothing"（true 也认）。
- *      身上穿着的（equipped）默认不动，见第 56 代那条 tearWorn（下面）。
+ *      身上穿着的（equipped）默认不动，见下面 tearWorn 那一节。
  *   三、翻箱：params.radius（默认 8 格）内的容器里找 medical / fabric 档的货
  *      （窗帘布 Sheet、抹布、布条、绷带）。走过去 → transfer_item 到背包
  *      → **回读背包确认真的在手上**（lib.loot.carriedItem）。
  *      布条类的当场撕开；药片 / 消毒水这类「医用但不是布」的一律不拿，只记账。
- *   四、撕身上的（**新，第 56 代，默认关**）：tearWorn = true 时才走，
- *      见下面那一节。放在翻箱之后 —— 先捡白给的，最后才动自己身上的防护。
+ *   四、撕身上的（tearWorn = true 时才走）：先捡白给的，最后才动自己身上的防护，
+ *      见下面「身上衣物」那一整节。
  *
  * ── 撕布的两条硬规矩（第 22 代用命换来的，原样照搬）─────────────
  *   一、菜单索引会漂、0 号恒为空、系统项会插在前面。所以先用
  *      「永不匹配的 expectFn」探针只读扫 [1..probeMax]，逐个比对回执里的 fn；
- *      **只有 fn 完全等于 ISInventoryPaneContextMenu.OnNewCraft 才正式点它**。
+ *      **只有 fn 完全等于目标函数名才正式点它**。
  *      扫完都没扫到就记成「这件不能撕」，不是失败重试，更不许猜索引
  *      （猜索引的下场是把牛奶点成「装备」）。
- *   二、桥回 ok 只代表「意图被接了」。撕完必须回读背包：布条 / 敷料件数变多，
+ *   二、桥回 ok 只代表「意图被接了」。撕完必须回读背包：布条件数真的变多，
  *      或者那件布整体消失，才算撕成功；否则如实说「桥接了撕的动作，但背包没变」。
  *
- * ── 第 56 代现场实测一：毛巾撕不动，别为它白跑一趟（lib 侧已修）────
+ * ── 第 56 代实测一：毛巾撕不动，别为它白跑一趟（lib 侧已修）────
  * 只读探针实测 Base.BathTowel（毛巾，itemId 1724449620，equipped:false）：
  *   path[1] OnPrimaryWeapon / path[2] OnSecondWeapon /
  *   path[3] onDropItems   / path[4] onPlaceItemOnGround
@@ -53,35 +53,53 @@
  * 现在 lib.isTearableCloth 已经把毛巾挡掉；本文件这边一个字都没加词表，
  * 所以「谁算布」仍然只有 lib 一份答案。
  *
- * ── 第 56 代现场实测二：穿在身上的衣服，撕的入口不会出现，必须先脱 ──
- * 长袖 T 恤 itemId 114459988，equipped:true 时 path[1..8] 是
- *   OpenHandcraftWindow / onInspectClothing / onUnEquip / onDropItems /
- *   onPlaceItemOnGround / onPutItems / 子菜单头 / no option —— 没有撕开项，
- *   此时字段是 rippableWorn:"RipClothing"。
- * 执行 onUnEquip 之后字段变成 rippable:"RipClothing"，菜单重排成
- *   onWearItems / OnNewCraft / OpenHandcraftWindow / onInspectClothing，
- *   撕的入口在 [2]，并对它下发撕布**成功**。
+ * ── 第 56 代实测二 / 第 57 代照抄落地：穿在身上的衣服，撕的入口不会出现 ──
+ * 本代已**当场验证整条链**，下面这一串是逐帧实测的记录，下一代不用重新探：
  *
- * 所以正确的顺序只能是这样（tearWorn 走的就是这条）：
- *   探 onUnEquip → 点它 → 回读 equipped === false
- *     → **重新探菜单**（旧 path 数组一律作废，8 项变 4 项，原 [3] 会点到别人）
- *     → 找 OnNewCraft → 点它 → 回读背包多出布条 / 那件衣服消失
- *     → 撕不成的话尽力 wear_item 穿回去，并如实记「已穿回 / 没能穿回」。
+ *   长袖 T 恤 itemId 114459988，equipped:true 时菜单 [1..8] 是
+ *     [1] OpenHandcraftWindow 制作 / [2] onInspectClothing 检查 /
+ *     [3] onUnEquip 解除装备   / [4] onDropItems 扔掉 /
+ *     [5] onPlaceItemOnGround 放置物品 / [6] onPutItems 放入容器 /
+ *     [7] 子菜单头（不可执行） / [8] no option
+ *   —— 没有撕开项。此时 item 上的字段是 rippableWorn:"RipClothing"。
+ *
+ *   执行 [3] ISInventoryPaneContextMenu.onUnEquip 之后，**同一件 item** 的字段
+ *   从 rippableWorn:"RipClothing" 变成 rippable:"RipClothing"，菜单整个重排成
+ *     [1] onWearItems 穿上 / [2] OnNewCraft 撕开衣服 /
+ *     [3] OpenHandcraftWindow 制作 / [4] onInspectClothing 检查
+ *   对 [2] ISInventoryPaneContextMenu.OnNewCraft 下发 → 背包多出 **4 条
+ *   Base.RippedSheets**（每条 weight 0.1、bandagePower 2）。
+ *
+ * 所以 tearWorn 走的就是这条被验证过的路，一行都不许自己发挥：
+ *   (1) 用永不匹配的 expectFn 只读扫菜单 [1..8]；409 option_changed 不是失败，
+ *       它就是把该项真实的 fn / label 回显出来；
+ *   (2) 目标衣物 equipped === true 时，菜单里不会有 OnNewCraft ——
+ *       先找 fn === "ISInventoryPaneContextMenu.onUnEquip" 的那一格并执行它；
+ *   (3) 脱完**重新扫一遍菜单**（绝不复用脱之前的索引：实测 8 项变 4 项，
+ *       原来 [3] 是 onUnEquip，脱完 [3] 已经变成 OpenHandcraftWindow），
+ *       找 fn === "ISInventoryPaneContextMenu.OnNewCraft" 并执行；
+ *   (4) 回读背包验收：认 fullType === "Base.RippedSheets"（或 medical.canBandage
+ *       且名字像布条）的**新增件数**，这才是「撕出 M 条布条」里的 M；
+ *   (5) 撕失败的那件用菜单里的 onWearItems 原样穿回去（探不到再退回 wear_item
+ *       原语兜底），绝不为了一条布让人裸着。
  *
  * tearWorn 的分寸（默认 false，行为与旧版逐字一致）：
- *   · 只在**安全窗口**里动手：最近僵尸不到 WORN_RETREAT_RANGE（12 米）就一件都不脱
- *     （比走动的 6 米线更严 —— 脱衣服会掉防护，赌不起）；
+ *   · 只在**安全窗口**里动手：最近僵尸不超过 tearWornRange（默认 6 米，
+ *     并且这个参数的下限就被钉在 6 米 —— 任务规格是「超过 6 米才动手」，
+ *     谁也别把它调松）；脱之前、以及点「撕开衣服」之前各查一次；
  *   · **优先脱最不值钱的那件**：长袜 / 短袜(10) → 短裤(20) → 长袖T恤 / 衬衫(40)
  *     → 长裤 / 裙子(50) → 内裤 / 文胸(60) → 其它(80)；同档里先撕更破的那件；
  *   · **有护甲的绝不脱**（clothing.armor > 0，或名字带 kevlar / armor / 护甲 / 防弹）；
  *   · 鞋 / 靴 / 帽 / 头盔 / 手套 / 皮带 / 口罩 / 眼镜 / 雨衣 / 皮衣 / 夹克一律不脱；
  *   · 只碰引擎自己标了 rippableWorn 的（没标的连脱都别脱，脱了也是白折腾）。
+ *     本代现场印证：Base.Socks_Ankle（短袜）虽然排在最前，但身上没有 rippableWorn，
+ *     于是被这条挡住；真正可脱的是 T 恤(40) 与紧身裤(50)，先脱 T 恤 —— 正合规格。
  *
  * ── 安全感：全程步行，僵尸 6 米收队 ─────────────────────────────
  *   · 所有移动一律 run:false。跑起来的噪音半径极大，会持续把整条街的僵尸
  *     吸过来；为了一张窗帘布不值得。
- *   · 最近僵尸 < 6 米（RETREAT_RANGE）立刻收队，并把这句如实写进收尾。
- *   · 每一步都 yield：主循环、翻箱循环每一圈开头先打一帧静默浮字，
+ *   · 最近僵尸 < RETREAT_RANGE（6 米）立刻收队，并把这句如实写进收尾。
+ *   · 每一步都 yield：主循环、翻箱循环、撕身上循环每一圈开头先打一帧静默浮字，
  *     同一帧绝不可能转第二圈（保险丝，别再引入「同一帧空转」的路）。
  *
  * ── 收尾的口径（一个字都不许含糊）────────────────────────────────
@@ -89,8 +107,9 @@
  *   a = 真的搬进背包并回读确认过的容器件数；
  *   b = 真的撕成功并回读验收过的件数（包里 + 身上）；
  *   N = 现在背包里 isDressingItem 为真的件数（现成敷料 + 撕下来的布条）。
+ *   走过 tearWorn 时必须原话报「脱了 N 件、撕出 M 条布条」，
+ *   撕不成的要说清「已经穿回去」还是「没能穿回去」。
  *   还没撕的布料另外单独报一句，绝不并进 N 里冒充成品。
- *   身上穿着可撕衣物时，必须说清「撕了 / 没动（tearWorn=false）/ 有护甲没脱」。
  */
 export const SKILL_META = {
   name: "stock_dressings",
@@ -102,26 +121,28 @@ export const SKILL_META = {
     + "containers within params.radius (default 8 tiles) by walking up with run:false, transferring into the "
     + "inventory and re-reading the pack to prove each item landed. With params.tearWorn true it then also strips "
     + "the cheapest worn garment (socks, then shorts, then a shirt, then trousers, then underwear; never anything "
-    + "with clothing.armor > 0, never shoes / boots / hats / gloves / belts / rain gear / leather): probe "
-    + "onUnEquip, click it, re-read equipped === false, RE-PROBE the menu (the tree changes), then click only "
-    + "ISInventoryPaneContextMenu.OnNewCraft, and try to wear the garment back if the tear fails. A tear only "
-    + "happens after a read-only menu probe finds fn ISInventoryPaneContextMenu.OnNewCraft, and only counts when "
-    + "re-reading shows more strips. It aborts as soon as a zombie is closer than 6 metres (12 metres for taking "
-    + "clothes off) and always closes with 'currently N strips (took a items from containers, tore b items)'.",
+    + "with clothing.armor > 0, never shoes / boots / hats / gloves / belts / rain gear / leather): probe the menu "
+    + "read-only for onUnEquip, click it, re-read equipped === false, RE-PROBE the changed menu for OnNewCraft, "
+    + "click only that, and count the new Base.RippedSheets as the yield; if a tear fails it wears the garment back "
+    + "through the onWearItems menu entry. A tear only happens when the nearest zombie is beyond params.tearWornRange "
+    + "(default 6 metres, never settable looser) and only counts when re-reading shows more strips. It closes with "
+    + "'currently N strips (took a items from containers, tore b items)' plus 'stripped N garments, tore out M strips'.",
   params: {
     need: "how many dressings / strips to keep in the pack (default 4); when already met it stops immediately",
     radius: "container search radius in tiles (default 8)",
     probeMax: "how many menu slots to probe read-only per item (floor 8, default 8)",
     confirmRounds: "rounds to wait for a transfer or a tear to land before re-reading (default 8)",
     tearWorn: "also strip clothes you are wearing (default false): probe onUnEquip, take it off, re-probe the new "
-      + "menu, tear it, and wear it back if the tear fails; cheapest garment first, never anything with armour, "
-      + "nothing at all while a zombie is within 12 metres"
+      + "menu, click OnNewCraft, count the new Base.RippedSheets, and wear it back through onWearItems if the tear "
+      + "fails; cheapest garment first, never anything with armour",
+    tearWornRange: "metres of clearance required before taking a worn garment off (default 6, hard floor 6)"
   }
 };
 
-/** 「撕开衣服」与「解除装备」的菜单函数名稳定，索引每次都漂 —— 只认这两个名字。 */
+/** 「撕开衣服」「解除装备」「穿上」的菜单函数名稳定，索引每次都漂 —— 只认这三个名字。 */
 const TEAR_FN = "ISInventoryPaneContextMenu.OnNewCraft";
 const UNEQUIP_FN = "ISInventoryPaneContextMenu.onUnEquip";
+const WEAR_FN = "ISInventoryPaneContextMenu.onWearItems";
 /** 探针用的永不匹配值（桥会在执行前拒绝并回显真实 fn / label，只读、无副作用）。 */
 const PROBE_FALLBACK = "PROBE_NEVER_MATCH";
 /** 现场实测索引会漂到 5 以后（皮带 path[5] 是子菜单头），所以至少扫满 8 格。 */
@@ -138,8 +159,12 @@ const POOL_CAP = 12;
 
 /** 收队线（米）：最近僵尸进到这个距离就不走动、不撕布，先撤。 */
 const RETREAT_RANGE = 6;
-/** 脱衣服的收队线（米）：比走动更严 —— 脱下来会掉防护，赌不起。 */
-const WORN_RETREAT_RANGE = 12;
+/**
+ * 脱衣服的收队线（米）默认值。
+ * 第 57 代：任务规格钉死「每件撕之前都要检查最近僵尸距离，超过 6 米才动手」，
+ * 所以这里与走动线同为 6 米，并且 params 的下限也卡在 6 —— 只允许更保守。
+ */
+const WORN_RETREAT_RANGE = 6;
 
 /** 目标条数的默认值与上下限。 */
 const DEFAULT_NEED = 4;
@@ -159,7 +184,18 @@ const RIP_CLOTHING = "RipClothing";
 const RAG_HINT =
   /ripped_?sheets|(^|[._\s])rags?([._\s]|$)|bandage|布条|碎布|绷带/i;
 
-/* ── 第 56 代：身上这件值不值得脱下来撕 ──────────────────────── */
+/* ── 第 57 代：撕出来的布条，唯一验收口径 ─────────────────────── */
+
+/**
+ * 本代实测：撕成之后背包里多出来的是 fullType === "Base.RippedSheets"
+ * （长袖 T 恤 1 件 → 4 条，每条 weight 0.1、bandagePower 2）。
+ * 所以「撕出 M 条布条」里的 M 只认这一档，不拿 dressingCount 的差不冒充
+ * （那个差值会把同时捡到的现成绷带也算成撕出来的）。
+ */
+const STRIP_FULL_TYPE = "Base.RippedSheets";
+const STRIP_HINT = /ripped_?sheets?|布条/i;
+
+/* ── 第 56 / 57 代：身上这件值不值得脱下来撕 ──────────────────── */
 
 /** 有护甲的一律不脱（clothing.armor > 0 或名字里明写）。 */
 const WORN_ARMORED = /kevlar|armor|护甲|防弹/i;
@@ -244,6 +280,21 @@ function isDressing(item) {
   return RAG_HINT.test(textOf(item));
 }
 
+/**
+ * 这件东西算不算「撕出来的布条」—— 第 57 代唯一验收口径。
+ * 一、fullType 就是 Base.RippedSheets（本代实测的形态，最优先）；
+ * 二、引擎说 medical.canBandage 且名字 / 全名像布条（形态漂移时的兜底）；
+ * 穿在身上的不算（那是贴图 / 衣物，不是手上能用的布条）。
+ */
+function isStripItem(item) {
+  if (!item) return false;
+  if (item.equipped === true) return false;
+  if (String(item.fullType || "") === STRIP_FULL_TYPE) return true;
+  const medical = item.medical;
+  if (medical && medical.canBandage === true && STRIP_HINT.test(textOf(item))) return true;
+  return false;
+}
+
 /** lib.loot 的类别档位（medical / fabric / …）；取不到就返回空串。 */
 function lootTier(item) {
   if (!item) return "";
@@ -259,7 +310,7 @@ function lootTier(item) {
 /**
  * 这件布的引擎可撕标记：返回 "RipSheets" / "RipClothing" / 空串。
  * 引擎写 rippable（物品档）或 rippableWorn（穿戴档），两种都认，true 也认。
- * 第 56 代实测提醒：穿着的时候写的是 **rippableWorn**，脱下来才变成 rippable。
+ * 第 56 / 57 代实测提醒：穿着的时候写的是 **rippableWorn**，脱下来才变成 rippable。
  */
 function rippableToken(item) {
   if (!item) return "";
@@ -333,6 +384,15 @@ function dressingCount(raw) {
   return count;
 }
 
+/** 背包里撕出来的布条件数 —— 「撕出 M 条」那个 M，唯一口径。 */
+function stripCount(raw) {
+  let count = 0;
+  for (const item of carriedList(raw)) {
+    if (isStripItem(item)) count += 1;
+  }
+  return count;
+}
+
 /** 背包里还没撕的布料件数（不并进 N，单独报）。 */
 function looseFabricCount(raw) {
   let count = 0;
@@ -400,9 +460,10 @@ function threatNear(raw) {
   return nearestZombie(raw) < RETREAT_RANGE;
 }
 
-/** 脱衣服的收队线：最近僵尸进 12 米就不脱（比走动更严）。 */
-function wornThreatNear(raw) {
-  return nearestZombie(raw) < WORN_RETREAT_RANGE;
+/** 脱衣服 / 点撕之前的收队线（默认 6 米，只允许更保守）。 */
+function wornThreatNear(raw, range) {
+  const line = clampNum(range, WORN_RETREAT_RANGE, WORN_RETREAT_RANGE, 40);
+  return nearestZombie(raw) < line;
 }
 
 /* ── 候选去重键：永远返回非空串，不留「记不上」的缝 ───────────── */
@@ -469,38 +530,103 @@ function itemTarget(itemId) {
   return { kind: "item", itemId: itemId };
 }
 
-/** 把一次 interact_invoke 的回执压成可判断的形状（lib.menuReadProbe 优先）。 */
+/** 回显字段可能落在这些地方（不同桥版本嵌套不同），逐个摸一遍。 */
+const FN_PATHS = ["fn", "functionName", "option.fn", "option.function", "entry.fn", "current.fn", "path.fn"];
+const LABEL_PATHS = ["label", "text", "option.label", "option.text", "entry.label", "current.label", "path.label"];
+/** 回执文本里兜底抠函数名：只要带 ISInventoryPaneContextMenu. 前缀的就一定是菜单项。 */
+const FN_IN_TEXT = /[A-Za-z0-9_]*ISInventoryPaneContextMenu\.[A-Za-z0-9_]+/;
+
+function digText(node, path) {
+  let cursor = node;
+  const parts = String(path).split(".");
+  for (const key of parts) {
+    if (!cursor || typeof cursor !== "object") return "";
+    cursor = cursor[key];
+  }
+  return typeof cursor === "string" ? cursor : "";
+}
+
+function firstText(node, paths) {
+  for (const path of paths) {
+    const value = digText(node, path);
+    if (value !== "") return value;
+  }
+  return "";
+}
+
+/**
+ * 把一次 interact_invoke 的回执压成可判断的形状。
+ *
+ * 第 57 代替换：lib.menuReadProbe 优先（它已经处理了 submenu header / no option 两种文本），
+ * 但它没覆盖「fn 藏在 data.option.fn」这一类嵌套，也不认「invalid path」这种空档写法；
+ * 所以这里在 lib 的结果之上补三层兜底：深层取 fn/label、从错误文本里正则抠函数名、
+ * 把 invalid / out of range 也当「这一格没有项」。
+ * **409 option_changed 不是失败**：只要它把真实 fn 回显出来，这里就算一次成功的「读」。
+ */
 function readProbe(result) {
+  const data = (result && result.data) || {};
+  const raw = [
+    String((result && result.error) || ""),
+    String(data.message || ""),
+    String(data.fn || ""),
+    String(data.label || "")
+  ].join(" ");
+  const hay = raw.toLowerCase();
+
+  let fn = "";
+  let label = "";
+  let empty = false;
+  let submenu = false;
+  let resolved = false;
+
   if (typeof lib.menuReadProbe === "function") {
     const info = lib.menuReadProbe(result);
     if (info && typeof info === "object") {
-      return {
-        fn: String(info.fn || ""),
-        label: String(info.label || ""),
-        empty: info.empty === true,
-        submenu: info.submenu === true,
-        resolved: info.resolved === true
-      };
+      fn = String(info.fn || "");
+      label = String(info.label || "");
+      empty = info.empty === true;
+      submenu = info.submenu === true;
+      resolved = info.resolved === true;
     }
   }
-  const data = (result && result.data) || {};
-  const text =
-    String((result && result.error) || "")
-    + " " + String(data.message || "")
-    + " " + String(data.fn || "")
-    + " " + String(data.label || "");
-  const hay = text.toLowerCase();
+
+  if (fn === "") fn = firstText(data, FN_PATHS);
+  if (label === "") label = firstText(data, LABEL_PATHS);
+  if (fn === "") {
+    const hit = FN_IN_TEXT.exec(raw);
+    if (hit) fn = String(hit[0]);
+  }
+
+  if (hay.indexOf("no option at path") >= 0) empty = true;
+  if (hay.indexOf("invalid path") >= 0 || hay.indexOf("out of range") >= 0) empty = true;
+  if (hay.indexOf("submenu header") >= 0) submenu = true;
+
+  if (!empty && !submenu && fn !== "") resolved = true;
+  else if (!empty && !submenu && resolved && fn === "") resolved = true; // lib 说读到了但没给 fn，仍然算「有项」
+
   return {
-    fn: String(data.fn || ""),
-    label: String(data.label || ""),
-    empty: hay.indexOf("no option at path") >= 0,
-    submenu: hay.indexOf("submenu header") >= 0,
-    resolved: hay.indexOf("no option") < 0 && hay.indexOf("submenu header") < 0 && text.trim() !== ""
+    fn: fn,
+    label: label,
+    empty: empty,
+    submenu: submenu,
+    resolved: resolved
   };
 }
 
+/**
+ * 两个函数名是不是同一个入口。
+ * 完整相等算；回显只给短名（去掉 ISInventoryPaneContextMenu. 前缀）时，
+ * 尾段在 "." 边界上完全一致也算 —— 别因为少个前缀就判「这项不存在」。
+ */
 function sameFn(left, right) {
-  return String(left || "").toLowerCase() === String(right || "").toLowerCase();
+  const a = String(left || "").toLowerCase();
+  const b = String(right || "").toLowerCase();
+  if (a === "" || b === "") return false;
+  if (a === b) return true;
+  const long = a.length >= b.length ? a : b;
+  const short = a.length >= b.length ? b : a;
+  const tail = long.slice(long.length - short.length - 1);
+  return tail === "." + short;
 }
 
 function describeCallError(result) {
@@ -511,14 +637,15 @@ function describeCallError(result) {
 }
 
 /**
- * 只读扫描 [1..probeMax]，返回函数名**完全等于** wanted 的那一项的真实索引。
+ * 只读扫描 [1..probeMax]，返回函数名**等于** wanted 的那一项的真实索引。
  *
  * 每格都是探针（永不匹配的 expectFn），桥在执行前就拒绝并回显真实 fn / label，
  * 所以这一步绝不会有副作用；桥回的 409 option_changed **不是失败，是回显**。
  * 每一圈都是一次 yield，不可能在一帧里转完。
  *
- * 第 56 代：wanted 现在是个参数 —— 同一套探针既找 OnNewCraft（撕），
- * 也找 onUnEquip（脱）。索引每次都漂，所以永远现探现点，绝不缓存。
+ * wanted 是参数：同一套探针既找 OnNewCraft（撕）、也找 onUnEquip（脱）、
+ * 也找 onWearItems（穿回去）。索引每次都漂，所以永远现探现点，绝不缓存。
+ * **同一件东西「穿着」和「脱下来」是两棵不同的菜单树**，换状态必须重探。
  */
 function* findMenuIndex(ctx, target, budget, options, wanted) {
   const want = String(wanted || TEAR_FN);
@@ -544,10 +671,12 @@ function* findMenuIndex(ctx, target, budget, options, wanted) {
 
 /**
  * 撕一件**不在身上**的布，并回读验收。
- * 返回 { ok, gained, noOption, reason }。
+ * 返回 { ok, gained, noOption, skippedThreat, reason }。
  *   · noOption === true 表示「菜单里根本没扫到 OnNewCraft」——
  *     调用方必须记成「这件不能撕」，不是失败重试。
- *   · 验收口径：背包里布条 / 敷料件数变多，或者那件布整体消失。
+ *   · skippedThreat === true 表示动手前发现僵尸进了 6 米，这件主动放弃。
+ *   · 验收口径（第 57 代）：背包里 Base.RippedSheets 件数变多，或者那件布整体消失。
+ *     gained 是**真实新增的布条条数**（可能因为形态漂移回读到 0，这时不虚报 1）。
  */
 function* tearOne(ctx, item, options, budget) {
   const itemId = Number(item && item.id);
@@ -557,7 +686,7 @@ function* tearOne(ctx, item, options, budget) {
   const baseline = ctx.raw() || {};
   const before = {
     id: itemId,
-    strips: dressingCount(baseline)
+    strips: stripCount(baseline)
   };
   const target = itemTarget(itemId);
 
@@ -569,6 +698,17 @@ function* tearOne(ctx, item, options, budget) {
       noOption: true,
       reason: "菜单 [1.." + Math.max(PROBE_FLOOR, Math.round(numOf(options && options.probeMax, PROBE_FLOOR)))
         + "] 里没有「撕开衣服」，这件不能撕"
+    };
+  }
+
+  // 动手前最后看一眼：僵尸进 6 米就这件不撕（每件撕之前都必须过这一关）。
+  const beforeTear = ctx.raw() || {};
+  if (threatNear(beforeTear)) {
+    return {
+      ok: false,
+      gained: 0,
+      skippedThreat: true,
+      reason: "最近僵尸 " + tileText(nearestZombie(beforeTear)) + " 米（不到 " + RETREAT_RANGE + " 米），这件先不撕"
     };
   }
 
@@ -586,10 +726,10 @@ function* tearOne(ctx, item, options, budget) {
   const rounds = Math.max(12, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
   yield* settle(ctx, rounds, function () {
     const rawNow = ctx.raw() || {};
-    const gained = Math.max(0, dressingCount(rawNow) - before.strips);
+    const gained = Math.max(0, stripCount(rawNow) - before.strips);
     const gone = !hasItemId(rawNow, before.id);
     if (gained > 0 || gone) {
-      outcome = { ok: true, gained: gained > 0 ? gained : 1 };
+      outcome = { ok: true, gained: gained };
       return true;
     }
     return false;
@@ -602,100 +742,160 @@ function* tearOne(ctx, item, options, budget) {
   };
 }
 
-/* ── 第 56 代：撕身上穿着的那件（先脱 → 重探菜单 → 撕）──────────── */
+/* ── 第 57 代：撕身上穿着的那件（先脱 → 重探菜单 → 撕）──────────── */
 
-/** 尽力把脱下来的衣服穿回去（撕失败时别为了一条布丢了防护）。 */
+/**
+ * 把脱下来的衣服穿回去 —— 优先走菜单里的 onWearItems（本代实测脱完 [1] 就是它），
+ * 探不到再退回 wear_item 原语兜底。撕失败绝不为了一条布丢了防护。
+ *
+ * 返回 { ok, state, text }：
+ *   state = "worn"   已经穿在身上（本来就没脱 / 刚穿回去 / 原本就是它）；
+ *   state = "gone"   整件被撕没了，不用穿；
+ *   state = "failed" 没能穿回去 —— 收尾必须如实说「身上少一件防护」。
+ */
 function* wearBack(ctx, itemId, options, budget) {
-  const nowRaw = ctx.raw() || {};
-  const flag = equipFlagOf(nowRaw, itemId);
-  if (flag === null) return { ok: true, gone: true }; // 整件被撕没了，不用穿
-  if (flag === true) return { ok: true, already: true };
-  if (!budget.take()) return { ok: false, reason: "步数用完了" };
-  const result = yield ctx.call("wear_item", { itemId: Number(itemId) });
-  if (!result || result.ok !== true) {
-    return { ok: false, reason: describeCallError(result) };
+  const flag = equipFlagOf(ctx.raw() || {}, itemId);
+  if (flag === null) return { ok: true, state: "gone", text: "那件已经撕没了，不用穿回" };
+  if (flag === true) return { ok: true, state: "worn", text: "还穿在身上" };
+
+  const target = itemTarget(itemId);
+
+  // 一、菜单里的「穿上」（本代实测：脱完菜单 [1] 就是 onWearItems）。
+  const wearEntry = yield* findMenuIndex(ctx, target, budget, options, WEAR_FN);
+  if (wearEntry && budget.take()) {
+    const result = yield ctx.call("interact_invoke", {
+      target: target,
+      path: [wearEntry.index],
+      expectFn: wearEntry.fn
+    });
+    if (result && result.ok === true) {
+      const rounds = Math.max(6, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
+      const done = yield* settle(ctx, rounds, function () {
+        return equipFlagOf(ctx.raw() || {}, itemId) === true;
+      });
+      if (done === true) return { ok: true, state: "worn", text: "已经穿回去（onWearItems）" };
+    }
+  }
+
+  // 二、兜底：wear_item 原语。
+  if (!budget.take()) return { ok: false, state: "failed", text: "没能穿回去（步数用完了）" };
+  const second = yield ctx.call("wear_item", { itemId: Number(itemId) });
+  if (!second || second.ok !== true) {
+    return { ok: false, state: "failed", text: "没能穿回去（" + describeCallError(second) + "）" };
   }
   const rounds = Math.max(6, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
   const done = yield* settle(ctx, rounds, function () {
     return equipFlagOf(ctx.raw() || {}, itemId) === true;
   });
-  return done === true ? { ok: true } : { ok: false, reason: "回读 equipped 还是 false" };
+  if (done === true) return { ok: true, state: "worn", text: "已经穿回去（wear_item 兜底）" };
+  return { ok: false, state: "failed", text: "没能穿回去（回读 equipped 还是 false）" };
 }
 
 /**
- * 撕身上穿着的那一件。顺序钉死（第 56 代实测）：
- *   一、探 onUnEquip（fn 完全匹配才点）→ 回读 equipped === false；
- *   二、**重新探菜单** —— 脱完之后菜单整个重排（8 项变 4 项），旧 path 一律作废；
- *   三、找 OnNewCraft（fn 完全匹配）→ 点它 → 回读背包多出布条 / 那件衣服消失；
- *   四、任何一步没成就尽力穿回去，并把「已穿回 / 没能穿回」如实带回去。
+ * 撕身上穿着的那一件。顺序钉死（本代当场验证过的证据链，照抄即可）：
+ *   一、目标 equipped === true 时才脱：菜单里不会有 OnNewCraft，
+ *      先探 fn === ISInventoryPaneContextMenu.onUnEquip 并执行它 → 回读 equipped === false；
+ *   二、**重新探菜单** —— 脱完菜单整个重排（实测 8 项变 4 项），旧 path 一律作废；
+ *   三、找 fn === ISInventoryPaneContextMenu.OnNewCraft → 点它
+ *      → 回读背包多出 Base.RippedSheets（实测 1 件长袖 T 恤 = 4 条）；
+ *   四、任何一步没成就尽力穿回去（onWearItems），并把「已穿回 / 没能穿回」如实带回去。
  *
- * 返回 { ok, gained, noOption, reworn, woreBackText, reason }。
+ * 返回 { ok, gained, removed, noOption, skippedThreat, wornBack, reason }
+ *   removed     —— 这一趟真的把这件从身上脱下来了吗（收尾「脱了 N 件」里的 N）；
+ *   gained      —— 真的回读到的布条新增条数；
+ *   wornBack    —— "none"（没脱 / 撕成功不用穿）| "worn" | "gone" | "failed"。
  */
 function* tearWornOne(ctx, item, options, budget) {
   const itemId = Number(item && item.id);
   const name = nameOf(item);
   if (!Number.isFinite(itemId) || itemId <= 0) {
-    return { ok: false, gained: 0, reason: "这件衣服没有可用 id，脱不了也撕不了" };
+    return {
+      ok: false, gained: 0, removed: false, wornBack: "none",
+      reason: "这件衣服没有可用 id，脱不了也撕不了"
+    };
   }
   const target = itemTarget(itemId);
-  const before = { id: itemId, strips: dressingCount(ctx.raw() || {}) };
+  const range = options && options.tearWornRange;
+  let removed = false;
 
-  // 一、探「解除装备」：只有 fn 完全等于 onUnEquip 才点它。
-  const offEntry = yield* findMenuIndex(ctx, target, budget, options, UNEQUIP_FN);
-  if (!offEntry) {
+  // 一、还穿着就先脱 —— 只有 fn 完全等于 onUnEquip 才点它。
+  const wornNow = equipFlagOf(ctx.raw() || {}, itemId);
+  if (wornNow === null) {
     return {
-      ok: false,
-      gained: 0,
-      noOption: true,
-      reason: "菜单 [1.." + Math.max(PROBE_FLOOR, Math.round(numOf(options && options.probeMax, PROBE_FLOOR)))
-        + "] 里没有「解除装备」，这件不动"
+      ok: false, gained: 0, removed: false, wornBack: "none",
+      reason: "这件已经不在背包里了"
     };
   }
-  if (!budget.take()) return { ok: false, gained: 0, reason: "步数用完了" };
-  const offResult = yield ctx.call("interact_invoke", {
-    target: target,
-    path: [offEntry.index],
-    expectFn: offEntry.fn
-  });
-  if (!offResult || offResult.ok !== true) {
-    return {
-      ok: false,
-      gained: 0,
-      reason: "点「解除装备」被桥拒了：" + describeCallError(offResult)
-    };
-  }
-  const offRounds = Math.max(10, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-  const offDone = yield* settle(ctx, offRounds, function () {
-    return equipFlagOf(ctx.raw() || {}, itemId) === false;
-  });
-  if (offDone !== true) {
-    return {
-      ok: false,
-      gained: 0,
-      reason: "桥接了脱衣服的动作，但回读 equipped 还是 true"
-    };
+  if (wornNow === true) {
+    const rawBefore = ctx.raw() || {};
+    if (wornThreatNear(rawBefore, range)) {
+      return {
+        ok: false, gained: 0, removed: false, wornBack: "none", skippedThreat: true,
+        reason: "最近僵尸 " + tileText(nearestZombie(rawBefore)) + " 米（不到 "
+          + tileText(clampNum(range, WORN_RETREAT_RANGE, WORN_RETREAT_RANGE, 40)) + " 米），不脱"
+      };
+    }
+    const offEntry = yield* findMenuIndex(ctx, target, budget, options, UNEQUIP_FN);
+    if (!offEntry) {
+      return {
+        ok: false, gained: 0, removed: false, noOption: true, wornBack: "none",
+        reason: "菜单 [1.." + Math.max(PROBE_FLOOR, Math.round(numOf(options && options.probeMax, PROBE_FLOOR)))
+          + "] 里没有「解除装备」，这件不脱也不撕"
+      };
+    }
+    if (!budget.take()) {
+      return { ok: false, gained: 0, removed: false, wornBack: "none", reason: "步数用完了" };
+    }
+    const offResult = yield ctx.call("interact_invoke", {
+      target: target,
+      path: [offEntry.index],
+      expectFn: offEntry.fn
+    });
+    if (!offResult || offResult.ok !== true) {
+      return {
+        ok: false, gained: 0, removed: false, wornBack: "none",
+        reason: "点「解除装备」被桥拒了：" + describeCallError(offResult)
+      };
+    }
+    const offRounds = Math.max(10, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
+    const offDone = yield* settle(ctx, offRounds, function () {
+      return equipFlagOf(ctx.raw() || {}, itemId) === false;
+    });
+    if (offDone !== true) {
+      return {
+        ok: false, gained: 0, removed: false, wornBack: "none",
+        reason: "桥接了脱衣服的动作，但回读 equipped 还是 true"
+      };
+    }
+    removed = true;
   }
 
-  // 二、脱完菜单整个变了：必须重新探，绝不复用脱之前的 path 数组。
+  // 二、脱完（或本来就脱着）之后：重新取基线、**重新探菜单**，绝不复用旧索引。
+  const beforeStrips = stripCount(ctx.raw() || {});
   const tearEntry = yield* findMenuIndex(ctx, target, budget, options, TEAR_FN);
   if (!tearEntry) {
     const back = yield* wearBack(ctx, itemId, options, budget);
     return {
-      ok: false,
-      gained: 0,
-      noOption: true,
-      reworn: back.ok === true,
-      woreBackText: back.ok === true ? "已穿回去" : "没能穿回去（" + String(back.reason || "未知") + "）",
-      reason: "脱下 " + name + " 之后菜单里仍没有「撕开衣服」，这件不能撕"
+      ok: false, gained: 0, removed: removed, noOption: true, wornBack: back.state,
+      reason: "脱下 " + name + " 之后菜单里仍没有「撕开衣服」，这件不能撕（" + back.text + "）"
+    };
+  }
+
+  // 动手前最后确认一次僵尸距离：每件撕之前都必须过 6 米这一关。
+  const beforeTear = ctx.raw() || {};
+  if (wornThreatNear(beforeTear, range)) {
+    const back = yield* wearBack(ctx, itemId, options, budget);
+    return {
+      ok: false, gained: 0, removed: removed, skippedThreat: true, wornBack: back.state,
+      reason: "最近僵尸 " + tileText(nearestZombie(beforeTear)) + " 米，这件不撕了（" + back.text + "）"
     };
   }
 
   if (!budget.take()) { /* 步数见底也必须把衣服穿回去 */
     const back = yield* wearBack(ctx, itemId, options, budget);
     return {
-      ok: false, gained: 0, reworn: back.ok === true,
-      woreBackText: back.ok === true ? "已穿回去" : "没能穿回去（" + String(back.reason || "未知") + "）",
-      reason: "步数用完了"
+      ok: false, gained: 0, removed: removed, wornBack: back.state,
+      reason: "步数用完了（" + back.text + "）"
     };
   }
   const tearResult = yield ctx.call("interact_invoke", {
@@ -706,38 +906,32 @@ function* tearWornOne(ctx, item, options, budget) {
   if (!tearResult || tearResult.ok !== true) {
     const back = yield* wearBack(ctx, itemId, options, budget);
     return {
-      ok: false,
-      gained: 0,
-      reworn: back.ok === true,
-      woreBackText: back.ok === true ? "已穿回去" : "没能穿回去（" + String(back.reason || "未知") + "）",
-      reason: "点「撕开衣服」被桥拒了：" + describeCallError(tearResult)
+      ok: false, gained: 0, removed: removed, wornBack: back.state,
+      reason: "点「撕开衣服」被桥拒了：" + describeCallError(tearResult) + "（" + back.text + "）"
     };
   }
 
-  // 三、回读验收：布条变多，或整件衣服消失。
+  // 三、回读验收：背包里 Base.RippedSheets 变多，或整件衣服消失。
   let outcome = { ok: false, gained: 0 };
   const rounds = Math.max(12, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
   yield* settle(ctx, rounds, function () {
     const rawNow = ctx.raw() || {};
-    const gained = Math.max(0, dressingCount(rawNow) - before.strips);
-    const gone = !hasItemId(rawNow, before.id);
+    const gained = Math.max(0, stripCount(rawNow) - beforeStrips);
+    const gone = !hasItemId(rawNow, beforeTear.id === undefined ? itemId : itemId);
     if (gained > 0 || gone) {
-      outcome = { ok: true, gained: gained > 0 ? gained : 1 };
+      outcome = { ok: true, gained: gained };
       return true;
     }
     return false;
   });
   if (outcome.ok === true) {
-    return { ok: true, gained: outcome.gained, reworn: false, woreBackText: "", reason: "" };
+    return { ok: true, gained: outcome.gained, removed: removed, wornBack: "none", reason: "" };
   }
 
   const back = yield* wearBack(ctx, itemId, options, budget);
   return {
-    ok: false,
-    gained: 0,
-    reworn: back.ok === true,
-    woreBackText: back.ok === true ? "已穿回去" : "没能穿回去（" + String(back.reason || "未知") + "）",
-    reason: "桥接了撕的动作，但回读背包没多出布条、衣服也还在"
+    ok: false, gained: 0, removed: removed, wornBack: back.state,
+    reason: "桥接了撕的动作，但回读背包没多出布条、衣服也还在（" + back.text + "）"
   };
 }
 
@@ -775,6 +969,7 @@ function nextWornCandidate(raw, tried) {
 /**
  * 下一件该撕的：非穿着、带引擎可撕标记、且不是现成敷料（现成敷料直接用，不撕）。
  * 已经试过的键一律跳过。
+ * 注意：脱下来没撕成的那件会在这里被重新捡到（字段已变成 rippable），下一趟先撕它。
  */
 function nextTearCandidate(raw, tried) {
   let pick = null;
@@ -911,8 +1106,10 @@ export function* run(params, ctx) {
     radius: clampNum(asked.radius, DEFAULT_RADIUS, 1, RADIUS_MAX),
     probeMax: Math.max(PROBE_FLOOR, Math.round(numOf(asked.probeMax, PROBE_FLOOR))),
     confirmRounds: Math.max(2, Math.round(numOf(asked.confirmRounds, DEFAULT_CONFIRM))),
-    // 第 56 代新增：默认 false，行为与旧版逐字一致（绝不擅自动身上的衣服）。
-    tearWorn: asked.tearWorn === true
+    // tearWorn 默认 false，行为与旧版逐字一致（绝不擅自动身上的衣服）。
+    tearWorn: asked.tearWorn === true,
+    // 脱衣服的收队线：默认 6 米，下限硬卡 6 米（规格就是「超过 6 米才动手」，只许更保守）。
+    tearWornRange: clampNum(asked.tearWornRange, WORN_RETREAT_RANGE, WORN_RETREAT_RANGE, 40)
   };
 
   const budget = makeBudget();
@@ -921,6 +1118,7 @@ export function* run(params, ctx) {
   const triedWorn = new Set();
   let tornCount = 0;
   let tornStrips = 0;
+  let wornRemoved = 0;
   let wornTorn = 0;
   let wornStrips = 0;
   let wornWoreBack = 0;
@@ -984,8 +1182,13 @@ export function* run(params, ctx) {
     if (torn.ok === true) {
       tornCount += 1;
       tornStrips += torn.gained;
-      yield ctx.emit("撕成布条 " + nameOf(pick.item), "gain");
+      yield ctx.emit("撕成布条 " + nameOf(pick.item) + (torn.gained > 0 ? "（" + torn.gained + " 条）" : ""), "gain");
       continue;
+    }
+    if (torn.skippedThreat === true) {
+      retreatNote = torn.reason;
+      yield ctx.emit("僵尸太近，先不撕布", "warn");
+      break;
     }
     notes.push("包里的 " + nameOf(pick.item) + "：" + torn.reason);
     yield ctx.emit("撕不开 " + nameOf(pick.item), "warn");
@@ -1066,15 +1269,19 @@ export function* run(params, ctx) {
       if (torn.ok === true) {
         tornCount += 1;
         tornStrips += torn.gained;
-        yield ctx.emit("撕成布条 " + name, "gain");
+        yield ctx.emit("撕成布条 " + name + (torn.gained > 0 ? "（" + torn.gained + " 条）" : ""), "gain");
         continue;
+      }
+      if (torn.skippedThreat === true) {
+        retreatNote = torn.reason;
+        break;
       }
       notes.push(name + "：" + torn.reason);
       yield ctx.emit("撕不开 " + name, "warn");
     }
   }
 
-  // 四、撕身上的（**第 56 代，默认关**）：先捡白给的，最后才动自己身上的防护。
+  // 四、撕身上的（默认关）：先捡白给的，最后才动自己身上的防护。
   //     只有 tearWorn = true 才走这一程；false 时这一段一步都不执行，行为与旧版一致。
   let roundsW = 0;
   if (options.tearWorn) {
@@ -1088,9 +1295,9 @@ export function* run(params, ctx) {
       }
 
       const nowRaw = ctx.raw() || {};
-      if (wornThreatNear(nowRaw)) {
+      if (wornThreatNear(nowRaw, options.tearWornRange)) {
         const metres = tileText(nearestZombie(nowRaw));
-        wornGuardNote = "最近僵尸 " + metres + " 米（不到 " + WORN_RETREAT_RANGE + " 米），一件衣服都没脱";
+        wornGuardNote = "最近僵尸 " + metres + " 米（不到 " + tileText(options.tearWornRange) + " 米），一件衣服都没脱";
         yield ctx.emit("僵尸 " + metres + " 米，不脱衣服", "warn");
         break;
       }
@@ -1102,18 +1309,27 @@ export function* run(params, ctx) {
       const name = nameOf(pick.item);
       yield ctx.emit("脱下 " + name + " 准备撕", "act");
       const worn = yield* tearWornOne(ctx, pick.item, options, budget);
+      if (worn.removed === true) wornRemoved += 1;
+
+      if (worn.skippedThreat === true) {
+        wornGuardNote = worn.reason;
+        yield ctx.emit("僵尸太近，不脱衣服", "warn");
+        break;
+      }
       if (worn.ok === true) {
         wornTorn += 1;
         wornStrips += worn.gained;
         tornCount += 1;
         tornStrips += worn.gained;
-        yield ctx.emit("撕成布条 " + name, "gain");
+        yield ctx.emit(
+          "撕成布条 " + name + (worn.gained > 0 ? "（" + worn.gained + " 条）" : ""),
+          "gain"
+        );
         continue;
       }
-      if (worn.reworn === true) wornWoreBack += 1;
-      else if (worn.reworn === false && String(worn.woreBackText || "").indexOf("没能") === 0) wornFailedBack += 1;
-      notes.push("身上的 " + name + "：" + worn.reason
-        + (worn.woreBackText ? "（" + worn.woreBackText + "）" : ""));
+      if (worn.wornBack === "worn") wornWoreBack += 1;
+      else if (worn.wornBack === "failed") wornFailedBack += 1;
+      notes.push("身上的 " + name + "：" + worn.reason);
       yield ctx.emit("撕不开 " + name, "warn");
     }
   }
@@ -1121,6 +1337,7 @@ export function* run(params, ctx) {
   // 五、收尾：口径一个字都不许含糊。
   const endRaw = ctx.raw() || {};
   const total = dressingCount(endRaw);
+  const strips = stripCount(endRaw);
   const loose = looseFabricCount(endRaw);
   let wornRippable = 0;
   let wornArmored = 0;
@@ -1141,12 +1358,18 @@ export function* run(params, ctx) {
   );
   bits.push(total >= options.need ? "已经备够 " + options.need + " 条的目标" : "还差 " + (options.need - total) + " 条");
   if (boxTaken > 0) bits.push("容器那 " + boxTaken + " 件里，现成敷料 " + boxDressings + "、布料 " + boxFabric);
-  if (tornStrips > 0) bits.push("撕出来的布条按回读记 " + tornStrips + " 条");
-  if (wornTorn > 0) {
-    bits.push("其中身上脱下来撕的 " + wornTorn + " 件、得 " + wornStrips + " 条布");
+  if (tornStrips > 0) bits.push("背包里 Base.RippedSheets 一共 " + strips + " 条，其中这趟撕出 " + tornStrips + " 条");
+  // 走过 tearWorn 就必须原话交代脱了几件、撕出几条 —— 这是这一趟的主账。
+  if (options.tearWorn) {
+    bits.push("脱了 " + wornRemoved + " 件、撕出 " + wornStrips + " 条布条");
+    if (wornTorn > 0 && wornStrips === 0) {
+      bits.push("那 " + wornTorn + " 件撕完回读没数出新布条（形态可能不是 Base.RippedSheets）");
+    }
+    if (wornWoreBack > 0) bits.push("撕不成的 " + wornWoreBack + " 件已经穿回去");
+    if (wornFailedBack > 0) bits.push("另有 " + wornFailedBack + " 件没能穿回去，身上少一件防护");
+  } else if (wornRemoved > 0) {
+    bits.push("脱了 " + wornRemoved + " 件、撕出 " + wornStrips + " 条布条");
   }
-  if (wornWoreBack > 0) bits.push("撕不成的 " + wornWoreBack + " 件已经穿回去");
-  if (wornFailedBack > 0) bits.push("另有 " + wornFailedBack + " 件没能穿回去，身上少一件防护");
   if (loose > 0) bits.push("另有 " + loose + " 件布料还没撕（引擎没标可撕或撕菜单没探到）");
   if (wornRippable > 0) {
     bits.push(options.tearWorn
