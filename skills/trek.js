@@ -23,27 +23,56 @@
  *    哪边回读有真位移就往那边滑，滑完再重新朝目标走；连续 8 次真挡才如实收工。
  * ④ **入口信号优先于终点**：每段之后扫 sectors，任一方向出现 doorDist /
  *    windowDist / indoorOutdoorToggleDist 就立刻改把那一扇门 / 那一格当目标。
- * ⑤ **赤脚自检（第 23 代，本次）**：出发前先看 shoesCondition / barefoot。
+ * ⑤ **赤脚自检（第 23 代）**：出发前先看 shoesCondition / barefoot。
  *    赤脚（barefoot === true 或 shoesCondition === null）且目标直线距离 > 60 格 →
  *    **整趟拒绝**，ctx.done 里如实报「赤脚，不走这种长途（目标 K 格）」。
  *    现场死因：赤脚赶路五百多格 → 脚磨穿 → 感染 → 无布可包 → 掉血到 0；
  *    穿上 Base.Socks_Heavy 也没用（裸脚字段仍是 true，袜子不填鞋槽）。
  *    60 格以内的赤脚短途仍然走，但只慢走、一段 ≤ 20 格。
  *
+ * ── 第 24 代：挑方位时避开僵尸群，而不是只看罗盘（本次改的）──────
+ * 现场：连续三趟 trek 都在 2119–2146 / 6028–6040 一带被 zombie_at_arm 打断。
+ * 同一时刻的僵尸群稳稳压在西北 / 西侧 4.5–11 米（其中两只 targetsPlayer 在 7.2 / 7.6 米），
+ * 而正北 / 东北 / 东 20 格完全空旷 —— 可身体每一段都朝僵尸堆那一侧走。
+ * 原因不是没有判据，是**挑方向的唯一一票投给了「离目标最近」**：
+ * 本技能只看「我 → 目标」的 8 向罗盘，那条航线上有什么它一个字都不看。
+ * 于是「朝目标走」在尸群眼里就等于「朝尸群走」。
+ * → 每一段挑方位前，先问一次 lib.threats.avoidBearing(raw, goal, {span, tickMs})：
+ *   一、**目标方位 ±45° 之内**有真威胁（只认 targetsPlayer / meleeReachable / 同屋，
+ *      隔墙的直线距离不算），且它离脚下不到 12 米 —— 那就是「正对着它走」；
+ *   二、正对着走这一脚的落点离最近的真威胁不到 6 米 —— 会从它身边擦过去；
+ *   三、这时在 ±45° / ±90° 的偏转里挑**落点最空、且仍朝目标推进至少 0.5 格**的那一条。
+ *      推进量是一票（偏 45° 比偏 90° 多走一截），扇区净空只是平局时的参考。
+ *   偏过去时打一行浮字，把「哪边有几只、多远、落点离开它们多远」说清楚，观众看得见。
+ *   这一脚既然已经偏开了，就**不再走贴墙滑行**（那是「前面是墙」的处置，不是「前面是僵尸」）。
+ * 四、**连续两次因僵尸被打断的方向降权**：本段结束后，只要
+ *   （a）`settleLeg` 因为 2 米内僵尸提前收手，或
+ *   （b）结束那一刻最近的真威胁已在 3 米内，或
+ *   （c）recentActions 里本段之后出现被 cancelled / preempted 的挥砍与行走动作（zombie_at_arm 那一类），
+ *   就给这个方位记一笔（lib.threats.noteZombieStop）；连着两次就进入降权名单，
+ *   下一次挑方位时避开它，改用下一条仍朝目标推进的偏转。
+ *   反过来，**这个方位干干净净走完一段就清零**（「连续」才算数），
+ *   账本本身也按 raw.tick 在 4 分钟后过期 —— 换到别的街区，不该还被上一个街区的僵尸拖累。
+ *   连着 3 段都在同一侧被咬断就如实收工（stopBy = "harass"），不拿人命去赌一条咬人的路。
+ * 五、收尾报告里带一句「绕僵尸绕了几段、哪个方向被降权」。
+ *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
  *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
- *   ② nav_head{dir, dist: 本段格数, run:false, allowHop:true, allowWindow:true,
+ *   ② 先问 avoidBearing：正对着的那条道有 12 米内真威胁、落点会擦身而过 → 换成偏转方位；
+ *      否则照旧用 chooseTurn（含 avoidRepeatDir 的「被挡两次降权」，两者互不影响）；
+ *   ③ nav_head{dir, dist: 本段格数, run:false, allowHop:true, allowWindow:true,
  *      threatGuard:false, bleedGuard:false}；步长 = min(legTiles, 离目标还剩多少)；
- *   ③ 回读坐标量真实位移，按上面 ② 分档；
- *   ④ 真挡 → 贴墙滑行（上面 ③），再重新朝目标走；
- *   ⑤ 连续 8 次真挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
- *   ⑥ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
- *   ⑦ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
+ *   ④ 回读坐标量真实位移，按上面 ② 分档；被僵尸咬断的一脚单独记账，不算「被墙挡」；
+ *   ⑤ 真挡 → 贴墙滑行（上面 ③），再重新朝目标走；偏离僵尸的那一脚不滑行；
+ *   ⑥ 连续 8 次真挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
+ *   ⑦ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
+ *   ⑧ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
  *
  * ── 三条硬规矩 ────────────────────────────────────────────────
  * 一、**z 只取 state.z 的真实值**，绝不写死 0。
  * 二、**绝对不许死循环**：`while (legs < maxLegs)` 每圈至少消耗一段（滑行也算段），
  *    段内等待有回合上限，整趟还有 maxMs 时间预算兜底，另外连续 8 次真挡就收手。
+ *    第 24 代额外夹了一道：连着 3 段被僵尸咬断也收手 —— 同样是「有上界的收手」，不是死循环。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。
  */
@@ -54,20 +83,27 @@ export const SKILL_META = {
     "Long-haul walk to a far tile, one bearing leg at a time. Every leg is nav_head{dir, dist: legTiles(=20 max), " +
     "run:false, allowHop:true, allowWindow:true, threatGuard:false, bleedGuard:false} towards the 8-way compass bearing " +
     "of the current goal, so low fences and openable windows stop counting as walls while a barefoot limping walker " +
-    "still never runs. **Barefoot self-check first**: when state.barefoot === true or state.shoesCondition === null " +
-    "and the goal is farther than 60 tiles away, the whole run is refused on the spot and the reason is reported " +
-    "as 'barefoot, no long haul like this (goal K tiles)' — walking five hundred tiles barefoot is how the feet wear " +
-    "through, get infected and bleed the body to zero, and putting on socks does not help because socks do not fill " +
-    "the shoe slot. Barefoot trips within 60 tiles still run, but strictly at run:false in legs of at most 20 tiles. " +
-    "The coordinate is read back after each leg: a leg only counts as walked when the real displacement reaches half " +
-    "of the leg length; a leg that moved a little but still got closer to the goal simply continues to the next leg " +
-    "and records no obstacle; a leg that both fell short and left the walker within 2 tiles of where it started is a " +
-    "true block, and a true block first tries the two directions perpendicular to the goal bearing (6-10 tiles each) " +
-    "and slides along whichever one really moves, then re-aims. Eight true blocks in a row end the run with an honest " +
-    "'wall in the way' report. After every leg the sectors are scanned and any direction with a doorDist / windowDist " +
-    "/ indoorOutdoorToggleDist immediately becomes the new goal, because that doorstep is the only real entrance " +
-    "signal out here; the entrance coordinates are reported when the run ends. avoidRepeatDir demotes a direction " +
-    "after two consecutive blocks. Emits remaining tiles every 10 legs, stops and reports inside 4 tiles of the goal, " +
+    "still never runs. **Zombie-aware bearing (latest)**: before each leg lib.threats.avoidBearing is asked first — " +
+    "when a real threat (targetsPlayer / meleeReachable / same room only, never wall-through straight distances) sits " +
+    "within 12 m inside ±45° of the goal bearing and the straight leg would pass within 6 m of it, the leg is turned to " +
+    "the ±45°/±90° bearing whose landing is farthest from that crowd while still advancing at least half a tile " +
+    "towards the goal. A bearing that got interrupted by zombies twice in a row (leg stopped by a zombie inside 2 m, " +
+    "or a threat inside 3 m when the leg ended, or a cancelled zombie_at_arm / walk action seen right after the leg) " +
+    "is demoted and skipped next time; one clean leg clears the count and the ledger expires after four minutes of " +
+    "raw.tick. Three legs in a row bitten off on the same side ends the run honestly. **Barefoot self-check first**: " +
+    "when state.barefoot === true or state.shoesCondition === null and the goal is farther than 60 tiles away, the " +
+    "whole run is refused on the spot and the reason is reported as 'barefoot, no long haul like this (goal K tiles)' " +
+    "— walking five hundred tiles barefoot is how the feet wear through, get infected and bleed the body to zero, and " +
+    "putting on socks does not help because socks do not fill the shoe slot. Barefoot trips within 60 tiles still run, " +
+    "but strictly at run:false in legs of at most 20 tiles. The coordinate is read back after each leg: a leg only " +
+    "counts as walked when the real displacement reaches half of the leg length; a leg that moved a little but still " +
+    "got closer to the goal simply continues to the next leg and records no obstacle; a leg that both fell short and " +
+    "left the walker within 2 tiles of where it started is a true block, and a true block first tries the two " +
+    "directions perpendicular to the goal bearing (6-10 tiles each) and slides along whichever one really moves, then " +
+    "re-aims. Eight true blocks in a row end the run with an honest 'wall in the way' report. After every leg the " +
+    "sectors are scanned and any direction with a doorDist / windowDist / indoorOutdoorToggleDist immediately becomes " +
+    "the new goal, because that doorstep is the only real entrance signal out here; the entrance coordinates are " +
+    "reported when the run ends. Emits remaining tiles every 10 legs, stops and reports inside 4 tiles of the goal, " +
     "gives up the whole run when a zombie is within 2 m while 2-6 m is only mentioned, always takes z from state.z, " +
     "and is bounded by both maxLegs and a maxMs time budget so it can never loop forever.",
   params: {
@@ -77,7 +113,9 @@ export const SKILL_META = {
     maxLegs: "hard cap on legs for this run, slide legs included (default 120)",
     maxMs: "hard time budget for this run in milliseconds (default 300000)",
     avoidRepeatDir:
-      "demote a direction after it was blocked twice in a row and stop preferring it (default true)"
+      "demote a direction after it was blocked twice in a row and stop preferring it (default true)",
+    avoidZombies:
+      "turn the leg away from a zombie crowd sitting inside ±45° of the goal bearing and within 12 m (default true)"
   }
 };
 
@@ -143,6 +181,18 @@ const FRAME_MS = 250;
  * 现场：赤脚走了五百多格把脚走烂、感染、掉血到死；而 60 格以内还有点救。
  */
 const BAREFOOT_LONG_TRIP = 60;
+
+/**
+ * 第 24 代：这一脚走完时最近的真威胁还在这么近（米），就算「刚被僵尸咬断」。
+ * 3 米 ≒ 一格半，僵尸转身两步就够到；7 米开外的路过不算。
+ */
+const STOP_NEAR = 3;
+/** 连着这么多段都在同一侧被僵尸咬断，就如实收手（不拿人命赌一条咬人的路）。 */
+const AVOID_STOP_LIMIT = 3;
+
+/** 「这一脚是被僵尸打断的」用的动作名与结局。 */
+const MELEE_ACTION_HINT = /zombie_at_arm|ISMelee|ISAttack|critical_melee_escape/i;
+const BITTEN_OUTCOME = /cancel|preempt|abort|interrupt|supersed|replac/i;
 
 /**
  * 换方向的顺序（单位：转几个 45°，正数是顺时针）。
@@ -211,6 +261,20 @@ function nearestZombie(raw) {
     if (Number.isFinite(distance) && distance < nearest) nearest = distance;
   }
   return nearest;
+}
+
+/**
+ * 最近的一只**真威胁**（米）：只认 targetsPlayer / meleeReachable / 同屋，口径全仓唯一，
+ * 就在 lib.threats。隔着墙的直线距离不算 —— 那是 lib/threats 开头记过的那次事故。
+ * lib.threats 读不到时退回「所有僵尸里最近的」，宁可按近处处理，也不许因此停下判断。
+ */
+function nearestRealThreat(raw) {
+  const threats = lib.threats;
+  if (threats && typeof threats.realNearest === "function") {
+    const found = threats.realNearest(((raw || {}).state || {}).nearestZombies);
+    return Number.isFinite(found.distance) ? found.distance : Infinity;
+  }
+  return nearestZombie(raw);
 }
 
 /**
@@ -382,21 +446,28 @@ function turnCandidates(blocks, mem) {
 
 /**
  * 这一段该转几个 45°。avoidRepeatDir 打开时，先把「同一方向连续被挡 ≥ 2 次」的候选降权。
+ * 第 24 代：被僵尸咬断两次的方向（badDirs）同样降权，优先级排在墙之后 ——
+ * 因为墙是确定的，被咬是随机的，先避开确定的那一个也没坏处。
  */
-function chooseTurn(base, blocks, mem, streaks, avoidRepeat) {
+function chooseTurn(base, blocks, mem, streaks, avoidRepeat, badDirs) {
   const candidates = turnCandidates(blocks, mem);
-  if (avoidRepeat !== true) return candidates[0];
+  if (avoidRepeat !== true && !(badDirs && Object.keys(badDirs).length > 0)) return candidates[0];
 
   for (const turn of candidates) {
-    if (streakOf(streaks, lib.compassTurn(base, turn)) < REPEAT_LIMIT) return turn;
+    const dir = lib.compassTurn(base, turn);
+    if (badDirs && badDirs[dir] === true) continue;
+    if (avoidRepeat !== true || streakOf(streaks, dir) < REPEAT_LIMIT) return turn;
   }
 
+  // 全部候选都被降权：先挑「没被僵尸咬过」的，再挑「被挡最少」的。
   let best = candidates[0];
-  let bestStreak = Infinity;
+  let bestScore = Infinity;
   for (const turn of candidates) {
-    const streak = streakOf(streaks, lib.compassTurn(base, turn));
-    if (streak < bestStreak) {
-      bestStreak = streak;
+    const dir = lib.compassTurn(base, turn);
+    const bite = badDirs && badDirs[dir] === true ? 100 : 0;
+    const score = bite + streakOf(streaks, dir);
+    if (score < bestScore) {
+      bestScore = score;
       best = turn;
     }
   }
@@ -410,6 +481,26 @@ function* warnGate(ctx, near, warned) {
     yield ctx.emit("附近 " + metres(near) + " 米有僵尸，不停，接着走", "warn");
   }
   return true;
+}
+
+/**
+ * 这一脚是不是被僵尸咬断的（第 24 代）。
+ * 看 recentActions：本段开始之后，出现被 cancelled / preempted 的挥砍动作
+ * （zombie_at_arm / ISMeleeAttack / critical_melee_escape 那一类）就算。
+ * 只认引擎自己写下的动作记录，不靠猜。
+ */
+function bittenByZombie(raw, sinceTick) {
+  const state = (raw || {}).state || {};
+  for (const entry of lib.asList(state.recentActions)) {
+    if (!entry || typeof entry !== "object") continue;
+    const tick = Number(entry.tick);
+    if (Number.isFinite(tick) && sinceTick > 0 && tick < sinceTick) continue;
+    const label = String(entry.type || entry.name || entry.actionType || "");
+    if (!MELEE_ACTION_HINT.test(label)) continue;
+    const outcome = String(entry.outcome || entry.status || "");
+    if (BITTEN_OUTCOME.test(outcome)) return true;
+  }
+  return false;
 }
 
 /**
@@ -517,6 +608,7 @@ export function* run(params, ctx) {
   const maxLegs = clampInt(options.maxLegs, DEFAULT_MAX_LEGS, 1, 4000);
   const maxMs = positiveOr(options.maxMs, DEFAULT_MAX_MS);
   const avoidRepeat = options.avoidRepeatDir !== false;
+  const avoidZombies = options.avoidZombies !== false;
   const slideSpan = Math.min(SLIDE_MAX, Math.max(SLIDE_MIN, legTiles));
 
   const first = ctx.raw() || {};
@@ -579,6 +671,15 @@ export function* run(params, ctx) {
   const mem = { plusBlocked: false, minusBlocked: false };
   const streaks = {};
 
+  // 第 24 代：绕僵尸的账。
+  // bittenStreak = 连着几段被僵尸咬断（干净走完一段就清零）；
+  // detours = 累计偏开几段；avoidNote = 上一段打过的浮字，同一个局面只打一次；
+  // lastBittenDir = 最近一次被咬断的方位，收尾报告里要说出来。
+  let bittenStreak = 0;
+  let detours = 0;
+  let avoidNote = "";
+  let lastBittenDir = "";
+
   // 双保险之一：段数上限。每圈至少消耗一段（滑行也算），循环一定收敛。
   while (legs < maxLegs) {
     // 双保险之二：时间预算。
@@ -624,9 +725,43 @@ export function* run(params, ctx) {
 
     // ①② 算方位、发这一段：只给方位不给落点，位移自己量。
     const base = lib.bearingBetween(here, goal);
-    const turn = chooseTurn(base, blocks, mem, streaks, avoidRepeat);
-    const dir = lib.compassTurn(base, turn);
     const span = Math.max(1, Math.min(legTiles, Math.ceil(remaining)));
+
+    // 第 24 代：先问「正对着走会不会撞进尸群」。会 → 这一脚偏开。
+    const legTick = num(((raw || {}).tick), 0);
+    const tickNow = stampMs(raw);
+    const badDirs = lib.threats && typeof lib.threats.demotedDirs === "function"
+      ? lib.threats.demotedDirs(tickNow)
+      : {};
+    const avoid = avoidZombies && lib.threats && typeof lib.threats.avoidBearing === "function"
+      ? lib.threats.avoidBearing(raw, goal, { span: span, tickMs: tickNow })
+      : null;
+
+    let turn;
+    let dir;
+    if (avoid !== null) {
+      turn = avoid.turn;
+      dir = avoid.dir;
+      detours += 1;
+      const note = avoid.base + ">" + avoid.dir;
+      if (note !== avoidNote) {
+        avoidNote = note;
+        const because = avoid.baseDemoted
+          ? "往" + dirText(avoid.base) + "那条道连着被僵尸咬断过"
+          : dirText(avoid.base) + "方向 " + metres(avoid.wedgeNearest) + " 米内压着 " +
+            avoid.wedgeCount + " 只僵尸";
+        yield ctx.emit(
+          because + "，这一脚偏到" + dirText(avoid.dir) + "（落点离开它们 " +
+            metres(avoid.clearance) + " 米，仍朝目标走）",
+          "warn"
+        );
+      }
+    } else {
+      turn = chooseTurn(base, blocks, mem, streaks, avoidRepeat, badDirs);
+      dir = lib.compassTurn(base, turn);
+      avoidNote = "";
+    }
+
     const before = { x: here.x, y: here.y };
     const half = Math.max(0.5, span * 0.5);
 
@@ -636,22 +771,56 @@ export function* run(params, ctx) {
     legs += 1;
     walked += settled.moved;
 
-    if (settled.aborted) {
-      stopBy = "zombie";
-      break;
+    const afterRaw = ctx.raw() || {};
+    // 第 24 代：这一脚是不是被僵尸咬断的（下面三句只读同一次回读，不多花时间）。
+    const bitten = settled.aborted
+      || nearestRealThreat(afterRaw) < STOP_NEAR
+      || bittenByZombie(afterRaw, legTick);
+
+    if (bitten) {
+      // 给这个方位记一笔；连着两次就进降权名单。
+      const count = lib.threats && typeof lib.threats.noteZombieStop === "function"
+        ? lib.threats.noteZombieStop(dir, stampMs(afterRaw))
+        : 0;
+      bittenStreak += 1;
+      lastBittenDir = dir;
+      yield ctx.emit(
+        "往" + dirText(dir) + "这一脚被僵尸咬断了（连着第 " + bittenStreak + " 段，方向记 " +
+          count + " 次）",
+        "warn"
+      );
+
+      if (settled.aborted) {
+        stopBy = "zombie";
+        break;
+      }
+
+      // 连着三段都在咬人的一侧：如实收手，不拿命去试。
+      if (bittenStreak >= AVOID_STOP_LIMIT) {
+        stopBy = "harass";
+        break;
+      }
+
+      // 被咬断的一脚不记「墙」，下一圈重新挑方位（下一次会把咬人的方向降权）。
+      continue;
     }
 
+    // 这一脚走干净了：僵尸账清零（「连续」才算数）。
     const moved = settled.moved;
-    const after = posOf(ctx.raw() || {});
+    const after = posOf(afterRaw);
     const gain = remaining - lib.distanceBetween(after, goal);
     const parked = moved < NEAR_ORIGIN;
 
     // ③ 本段位移够一半：这一段走成了。
     if (moved >= half) {
+      bittenStreak = 0;
       blocks = 0;
       mem.plusBlocked = false;
       mem.minusBlocked = false;
       clearStreak(streaks, dir);
+      if (lib.threats && typeof lib.threats.noteCleanLeg === "function") {
+        lib.threats.noteCleanLeg(dir, stampMs(afterRaw));
+      }
       if (legs % 10 === 0) {
         const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
         yield ctx.emit("离目标还差 " + Math.round(left) + " 格（方向" + dirText(dir) + "）", "act");
@@ -661,6 +830,7 @@ export function* run(params, ctx) {
 
     // ③ 位移偏少、但方向仍对（离目标确实近了）：照常走下一段，不记障碍。
     if (!parked && gain > PARTIAL_GAIN) {
+      bittenStreak = 0;
       clearStreak(streaks, dir);
       if (legs % 10 === 0) {
         const left = lib.distanceBetween(posOf(ctx.raw() || {}), goal);
@@ -679,6 +849,16 @@ export function* run(params, ctx) {
     if (blocks >= BLOCK_LIMIT) {
       stopBy = "wall";
       break;
+    }
+
+    // 第 24 代：这一脚是用「避开僵尸」换来的，就不再走贴墙滑行 ——
+    // 滑行是「前面是墙」的处置（垂直两侧横着挪），对「前面是僵尸」正好是错的。
+    if (avoid !== null) {
+      yield ctx.emit(
+        "偏到" + dirText(dir) + "这一脚也没走成（连续第 " + blocks + " 次），下一段重新挑方向",
+        "warn"
+      );
+      continue;
     }
 
     // ③ 贴墙滑行：先往垂直的两侧各走一段，哪边有真位移就往那边滑。
@@ -715,17 +895,20 @@ export function* run(params, ctx) {
   const legsText = legs + " 段";
   const walkedText = lib.roundNumber(walked, 0) + " 格";
   const barefootTag = barefootNow(endRaw) ? "（赤脚慢慢走的）" : "";
+  const detourNote = detours > 0 ? "，绕开僵尸的方位 " + detours + " 段" : "";
+  const bittenNote = lastBittenDir !== "" ? "，被僵尸咬断过的是往" + dirText(lastBittenDir) + "那条道" : "";
 
   // ④ 到了入口：如实把入口坐标交出去，这是这趟最值钱的产出。
   if (entrance !== null && leftCurrent <= ARRIVE_RADIUS) {
     return ctx.done(
       "找到入口：" + entrance.label + "在 (" + entrance.x + "," + entrance.y + ")，已经走到跟前；" +
-        "全程走了 " + walkedText + "、" + legsText + barefootTag
+        "全程走了 " + walkedText + "、" + legsText + barefootTag + detourNote
     );
   }
 
   if (left <= ARRIVE_RADIUS) {
-    return ctx.done("到了 " + endText + "，全程走了 " + walkedText + "、" + legsText + barefootTag);
+    return ctx.done("到了 " + endText + "，全程走了 " + walkedText + "、" + legsText + barefootTag +
+      detourNote + bittenNote);
   }
 
   const entranceNote = entrance !== null
@@ -738,7 +921,16 @@ export function* run(params, ctx) {
     return ctx.done(
       "僵尸贴到 " + metres(nearNow) + " 米，这趟放弃；在 " + endText + "，目标 " + goalNowText +
         "，还差 " + Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        entranceNote
+        detourNote + bittenNote + entranceNote
+    );
+  }
+
+  if (stopBy === "harass") {
+    return ctx.done(
+      "连着 " + bittenStreak + " 段都在往" + dirText(lastBittenDir) + "那一侧被僵尸咬断，这趟先停；在 " +
+        endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) + " 格（已走 " +
+        walkedText + "、" + legsText + "）" + detourNote +
+        "；换个方向绕，或者先清掉这一片再走" + entranceNote
     );
   }
 
@@ -746,20 +938,22 @@ export function* run(params, ctx) {
     const note = lastError !== "" ? "；最后一次驳回：" + lastError : "";
     return ctx.done(
       "被墙挡住：在 " + endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) +
-        " 格（连续 " + blocks + " 次真挡）" + note + entranceNote
+        " 格（连续 " + blocks + " 次真挡）" + note + detourNote + entranceNote
     );
   }
 
   if (stopBy === "time") {
     return ctx.done(
       "时间预算用完，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
-        Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" + entranceNote
+        Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
+        detourNote + entranceNote
     );
   }
 
   return ctx.done(
     "段数到顶，还没到：在 " + endText + "，目标 " + goalNowText + "，还差 " +
-      Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" + entranceNote
+      Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
+      detourNote + entranceNote
   );
 }
 
@@ -770,5 +964,7 @@ export const CONSTANTS = {
   ABORT_DIST: ABORT_DIST,
   WARN_DIST: WARN_DIST,
   BLOCK_LIMIT: BLOCK_LIMIT,
-  BAREFOOT_LONG_TRIP: BAREFOOT_LONG_TRIP
+  BAREFOOT_LONG_TRIP: BAREFOOT_LONG_TRIP,
+  STOP_NEAR: STOP_NEAR,
+  AVOID_STOP_LIMIT: AVOID_STOP_LIMIT
 };
