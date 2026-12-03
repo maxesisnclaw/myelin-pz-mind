@@ -292,9 +292,9 @@
       "summary": "第 58 代最后 11 秒的死因是反射槽位之间的活锁（nav_head run:true 与 combat_stance clear_pocket 互相 abort，相序永远重来），不是参数问题。新增一节把死法签名、活锁机制、三条硬规矩（贴身圈唯一动作分支 + action:null 让路必须显式 + 意图靠续租/帧…"
     },
     "knowledge/bandage_reality.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第 55 代实测：背包两块 Base.DishCloth（usesLeft 0.3 / 0.7）被遥测报成「有敷料 2 件」，而 bandage{emergency:true} 回 untreatedForLackOfBandages，一帧没包上，7 处流血流到死。把这条反证、可执行判据清单与正确的止血操作顺序写进知…"
+      "summary": "第 56 代现场只读菜单探针的实测结论：毛巾（Base.BathTowel）菜单无「撕开衣服」；穿戴中的衣物必须先 onUnEquip（字段 rippableWorn→rippable、菜单重排）才有 OnNewCraft；以及「永不匹配 expectFn 只读扫 → 桥 409 回显真实 fn/label」这一条可…"
     },
     "lib/reach.js": {
       "version": 1,
