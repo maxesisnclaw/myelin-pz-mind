@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "补充本世最后时刻的实测：被 16 只僵尸围住时 care_self(first_aid) 会被贴脸护栏反复打断，止血必须优先在安静环境完成。"
+      "summary": "本世最后阶段实测：4 处伤口中两处同时流血，health 几分钟内从 100% 掉到 67%，而包扎因被围困反复被打断。这是下一世必须知道的失血节奏。"
     }
   }
 }
