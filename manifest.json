@@ -37,9 +37,9 @@
       "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
     "reflex/guard.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "极简安全底线：UI解阻、睡眠保护、流血止血、近身交权60Hz Cerebellum"
+      "summary": "旧的 3-tick 节拍会不停重启 ISApplyBandage，长动作永远做不完、角色持续流血掉血（97→94→88→85）。新逻辑：检测 currentActions/pendingActions 里已有 bandage 动作就完全不管；用 raw.tick 做 24 tick(约6秒) 冷却，动作在跑时冷却继续…"
     },
     "reflex/idle.js": {
       "version": 1,
