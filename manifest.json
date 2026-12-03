@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 16,
+      "version": 17,
       "revertCount": 0,
-      "summary": "第49代第二个根因：escapeRanked 用 banned[dir] === true 过滤，而生产者 reflex/guard 写的是帧号数字，永远不命中，导致「试过、确实挪不动」的方位从不被跳过，人被钉在 0.5m 反复重发同一方向。改为「键存在即拉黑」并且不使用真值判断（第 0 帧的账是 0，truthy …"
+      "summary": "第52代：逃生节奏（冲/走）不再由本文件各自决定，新增 escapePace() 直接复用 lib/stamina 的耐力闸门（isExhausted / canWalk），耐力见底时 escape() 落 run:false 并带 low_endurance_walk 标记；方向打分、SPRINT_DIST、FLE…"
     },
     "lib/weapon.js": {
       "version": 3,
