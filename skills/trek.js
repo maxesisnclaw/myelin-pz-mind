@@ -96,8 +96,9 @@
  *   · 已经在追的入口，每圈用最新快照再核一次；**明确判死**就丢掉、退回原目标继续走
  *     （快照里看不见了不算判死 —— 缺数据不是证据，不许把人扔在半路）；
  *   · 「脚下就是入口、一步都没走」的，丢掉当废并拉黑：那救不了这趟路。
- * 丢掉三次之后本趟不再听入口信号，只朝终点走；另加一个「没有产生位移的 continue」
- * 回合上限，保证入口来回换也不会变成死循环 —— 每圈仍然要么消耗一段、要么有上界。
+ * 丢掉三次之后本趟不再听入口信号，只朝终点走；另加一个「没有产生位移」的回合上限
+ * （idleSpins，走成一段就清零），保证入口来回换也不会变成死循环 ——
+ * 每圈仍然要么消耗一段、要么有上界。
  *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
  *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
@@ -117,7 +118,7 @@
  * 二、**绝对不许死循环**：`while (legs < maxLegs)` 每圈至少消耗一段（滑行也算段），
  *    段内等待有回合上限，整趟还有 maxMs 时间预算兜底，另外连续 8 次真挡就收手。
  *    第 24 代额外夹了一道：连着 3 段被僵尸咬断也收手 —— 同样是「有上界的收手」，不是死循环。
- *    第 26 代的入口丢弃/拉黑也有上界（丢 3 次就不再听入口信号，另有 IDLE_SPIN_LIMIT）。
+ *    第 26 代的入口丢弃 / 拉黑也有上界（丢 3 次就不再听入口信号，另有 IDLE_SPIN_LIMIT）。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。
  */
@@ -265,7 +266,7 @@ const AVOID_STOP_LIMIT = 3;
  *   候选坐标是「原点 + 方位 × 距离」四舍五入出来的，差一格以内很正常；
  *   **容差只用来把候选绑到某一扇具体的门窗上，绝不用来放行** —— 绑上了还要回去问 entryVerdict。
  * ENTRANCE_DROP_LIMIT：本趟丢掉几个入口之后就不再听入口信号（只朝终点走）。
- * IDLE_SPIN_LIMIT：没有产生任何位移的 continue 最多几次（入口来回换也不许变成死循环）。
+ * IDLE_SPIN_LIMIT：连着几次「没走出一步」的入口处置之后收手（入口来回换也不许变成死循环）。
  */
 const ENTRY_MATCH_TILES = 1.5;
 const ENTRANCE_DROP_LIMIT = 3;
@@ -505,7 +506,7 @@ function failLabelOf(reason) {
 
 /**
  * 这一扇门窗能不能过 —— 只问 lib/doors.entryVerdict。
- * 判据取不到时退回最保守的三条否决（被钉死 / 翻不过的窗 / 锁着，不问钥匙一律按没钥匙算）：
+ * 判据取不到时退回最保守的三条否决（被钉死 / 翻不过的窗 / 锁着，没钥匙一律按过不去算）：
  * 宁可少走一趟，也不许再拿一扇翻不过去的窗当入口。
  */
 function verdictOfRow(raw, row, floor) {
@@ -618,8 +619,9 @@ function recheckEntrance(raw, entrance, floor) {
   }
   if (row === null) row = entryRowNear(raw, { x: entrance.x, y: entrance.y }, floor);
   if (row === null) return "";
-  if (verdictOfRow(raw, row, floor).ok === true) return "";
-  return failLabelOf(verdictOfRow(raw, row, floor).reason);
+  const verdict = verdictOfRow(raw, row, floor);
+  if (verdict.ok === true) return "";
+  return failLabelOf(verdict.reason);
 }
 
 /**
@@ -989,7 +991,7 @@ export function* run(params, ctx) {
   const notedEntries = {};
   let entranceDrops = 0;
   let entranceDisabled = false;
-  // 没有产生位移的 continue 计数：入口来回换也不许变成死循环。
+  // 连着几次「入口处置完一步都没走出去」：走成一段就清零，攒满就收手（死循环的上界）。
   let idleSpins = 0;
 
   // 连续真挡计数、累计位移、段数；mem 记「哪一侧是临时障碍」，streaks 记「哪个方向连着被挡几次」。
@@ -1200,6 +1202,8 @@ export function* run(params, ctx) {
 
     legs += 1;
     walked += settled.moved;
+    // 这一脚真的走出去了：入口处置的「空转」计数清零，它只统计连着没走动的情形。
+    if (settled.moved >= PARTIAL_GAIN) idleSpins = 0;
 
     const afterRaw = ctx.raw() || {};
     // 第 24 代：这一脚是不是被僵尸咬断的。
@@ -1303,6 +1307,7 @@ export function* run(params, ctx) {
     const slide = yield* slideAlong(ctx, base, slideSpan, budget, mem, streaks, avoidRepeat);
     legs += slide.attempts;
     walked += slide.moved;
+    if (slide.moved >= PARTIAL_GAIN) idleSpins = 0;
 
     if (slide.aborted) {
       stopBy = "zombie";
@@ -1334,18 +1339,19 @@ export function* run(params, ctx) {
   const bittenNote = lastBittenDir !== ""
     ? "，被僵尸咬断过的是往" + dirText(lastBittenDir) + "那条道"
     : "";
+  const dropNote = entranceDrops > 0 ? "，路上丢掉 " + entranceDrops + " 个进不去的入口" : "";
 
   // ④ 到了入口：如实把入口坐标交出去，这是这趟最值钱的产出。
   if (entrance !== null && leftCurrent <= ARRIVE_RADIUS) {
     return ctx.done(
       "找到入口：" + entrance.label + "在 (" + entrance.x + "," + entrance.y + ")，已经走到跟前；" +
-        "全程走了 " + walkedText + "、" + legsText + barefootTag + detourNote + sprintNote
+        "全程走了 " + walkedText + "、" + legsText + barefootTag + detourNote + sprintNote + dropNote
     );
   }
 
   if (left <= ARRIVE_RADIUS) {
     return ctx.done("到了 " + endText + "，全程走了 " + walkedText + "、" + legsText + barefootTag +
-      detourNote + sprintNote + bittenNote);
+      detourNote + sprintNote + bittenNote + dropNote);
   }
 
   const entranceNote = entrance !== null
@@ -1358,7 +1364,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "僵尸贴到 " + metres(nearNow) + " 米，这趟放弃；在 " + endText + "，目标 " + goalNowText +
         "，还差 " + Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + bittenNote + entranceNote
+        detourNote + sprintNote + dropNote + bittenNote + entranceNote
     );
   }
 
@@ -1366,7 +1372,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "连着 " + bittenStreak + " 段都在往" + dirText(lastBittenDir) + "那一侧被僵尸咬断，这趟先停；在 " +
         endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) + " 格（已走 " +
-        walkedText + "、" + legsText + "）" + detourNote + sprintNote +
+        walkedText + "、" + legsText + "）" + detourNote + sprintNote + dropNote +
         "；换个方向绕，或者先清掉这一片再走" + entranceNote
     );
   }
@@ -1375,7 +1381,7 @@ export function* run(params, ctx) {
     const note = lastError !== "" ? "；最后一次驳回：" + lastError : "";
     return ctx.done(
       "被墙挡住：在 " + endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) +
-        " 格（连续 " + blocks + " 次真挡）" + note + detourNote + sprintNote + entranceNote
+        " 格（连续 " + blocks + " 次真挡）" + note + detourNote + sprintNote + dropNote + entranceNote
     );
   }
 
@@ -1383,7 +1389,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "时间预算用完，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
         Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + entranceNote
+        detourNote + sprintNote + dropNote + entranceNote
     );
   }
 
@@ -1391,14 +1397,14 @@ export function* run(params, ctx) {
     return ctx.done(
       "入口信号换了几轮都没走成一步，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
         Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + entranceNote
+        detourNote + sprintNote + dropNote + entranceNote
     );
   }
 
   return ctx.done(
     "段数到顶，还没到：在 " + endText + "，目标 " + goalNowText + "，还差 " +
       Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-      detourNote + sprintNote + entranceNote
+      detourNote + sprintNote + dropNote + entranceNote
   );
 }
 
