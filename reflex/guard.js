@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 52 代：耐力见底时把冲刺换成静默步行）。
+ * reflex/guard.js —— 贴脸保命反射（第 53 代：peel 到期后必须能重新接回来）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -55,7 +55,7 @@
  *        就放弃持有、退回原来的「能跑就跑」，绝不无限等 —— 死等的形状
  *        第 43 代已经吃过一次（原地站 5 秒，伤口 1 → 7 处）。
  *
- * ── 第 52 代要修的账：耐力见底还在空烧冲刺 ────────────────────────
+ * ── 第 52 代修的账：耐力见底还在空烧冲刺 ────────────────────────
  * 现场铁证：endurance 掉到 1（满值约 100，也就是约 1%），guard 却一帧接一帧
  * 下发 run:true 的 nav_head；角色一步没拉开，仅剩的耐力被烧光，
  * 紧接着 march 两次被打断在第 0 步 —— 上层技能连路都起不了步。
@@ -70,12 +70,42 @@
  * 步行时仍然按 FLEE_COOLDOWN_FRAMES 限流，绝不每帧重发。
  * 也没有新增任何「站桩」分支 —— 步行仍是移动（nav_head 照旧下发）。
  *
+ * ── 第 53 代修的账：持有 peel 的时限一到，就永久关掉了唯一有效的脱身手段 ──
+ * 第 52 代最后 30 秒原始轨迹（每一行都是真的）：
+ *   [-11.3s] guard INTERRUPT busy=nav_head reason=zombie_at_arm_escape
+ *            -> nav_head {"dir":"S","dist":12,"run":true}      最近 1.44 → 1.0 米
+ *   [- 6.6s] tactics -> nav_head {"dir":"E","dist":20,"run":true} (crowded_break_out)
+ *   [- 6.1s] guard INTERRUPT busy=nav_head reason=zombie_at_arm_escape
+ *            -> nav_head {"dir":"S","dist":12,"run":true}      最近 1.04 → 0.53 米
+ *   [- 4.8s] 最近 0.30 米；[- 4.3s] 第二处伤口；[- 3.8s] 感染未包
+ *   [- 0.6s] 最近 0.36 米，流血 4 处、感染未包 3 处，生命 78.2%
+ * 也就是说：同一只僵尸从 -12 秒一直贴到最后（0.28~1.04 米来回摆动），
+ * 5 秒里换了三个方向（S12 / E20 / S12）、6 次 run:true，净位移依然是 0。
+ *
+ * 病因不是没写对判据，而是**那条判据只在前 6 秒有效**：
+ * holdPeelWhenGrabbed 的硬上限用满 GLUE_HOLD_MAX（24 帧）之后，旧代码
+ * 直接 return null，而且从此再也不重租 —— 之后整段接触里
+ * 每一帧都走「能跑就跑」，也就是那个被测过无数次证明无效的冲刺。
+ * 第 43 代加那个上限的本意是「不许死等」，不是「从此不许再试」。
+ *
+ * 本代只改这一处：持有窗口到点后，**先交还方向盘让普通撤离跑 GLUE_BREAK_GAP 帧
+ * （8 帧 = 2 秒），然后把持有窗口重新起算**，交替往复。
+ *   · 不再有「永久放弃」这条路 —— 贴着不放就一直有 peel 可用；
+ *   · 也没有「无限死等」—— 每 6 秒必让出 2 秒给冲刺/步行，形状与
+ *     第 46 代的「打 2 秒 → 逃 2 秒」同源。
+ * 接触解除时（贴身圈 0 只且路是通的）guardGlueSince / guardGlueFrame /
+ * guardGlueNext 一起清零，下次从干净账本开始。
+ * 其余一切原样：GLUE_HOLD_FRAMES 的重租限流、cornered 状态机、shoveToFree、
+ * ARM_REACH / CONTACT_DIST / GRAB_DIST、航向锁存、拉黑账本、耐力闸门，
+ * 一个字都没动，也没有新增任何站桩分支。
+ *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
  * UI 层：只在 raw.ui 有字段时扫一遍 windows（现场 9 条），命中即返回。
  * 僵尸层：整帧只扫一遍 nearestZombies，一次循环同时算出 nearest / 2.5 米内只数 /
  * 1.3 米内只数 / 最近那只是否倒地或近战可达。
  * 帧账本全是常数级读写，没有循环、没有数组重建；威胁趋势追踪每帧只写两个数。
  * 耐力判据每帧只解析一次函数（stamina 取用不计入循环），没有新增遍历。
+ * 第 53 代的持有窗口只多读写一个帧号（guardGlueNext），没有新增扫描。
  *
  * ── 保留的硬规则 ──────────────────────────────────────────────
  * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格；
@@ -85,6 +115,7 @@
  * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、已倒地或近战可达，
  *     **而且手里那把真的能打死东西**（canKillNow）。
  * 三、打不疼的武器不许长站：只允许挣脱窗口与上面那条「贴身持有 peel」，其余时间一律脱离。
+ * 四、被抱住且打不疼时，peel 有 6 秒窗口 + 2 秒让路的节奏，永不永久关闭（第 53 代）。
  * 另外：附近干净（> 5 米）且在流血、有干净敷料时才蹲下包扎。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
@@ -100,8 +131,15 @@ const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被
 const GRAB_DIST = 0.9;
 /** 贴身持有时，重新租一次 clear_pocket 的最小间隔（4Hz → 1 秒）。 */
 const GLUE_HOLD_FRAMES = 4;
-/** 贴身持有最多这么多帧（4Hz → 6 秒）；到点还没拉开就退回能跑就跑，绝不无限等。 */
+/** 贴身持有最多这么多帧（4Hz → 6 秒）；到点还没拉开就让出方向盘，绝不无限等。 */
 const GLUE_HOLD_MAX = 24;
+/**
+ * 第 53 代：持有窗口到点之后，先让普通撤离跑这么多帧（4Hz → 2 秒），
+ * 然后把持有窗口重新起算 —— 交替往复，不再「用满 6 秒就永久关闭」。
+ * 现场铁证见文件头：一只僵尸连贴 12 秒，前 6 秒之外 peel 一次都没被重租，
+ * 后 6 秒全是净位移为 0 的冲刺。
+ */
+const GLUE_BREAK_GAP = 8;
 const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
 const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
 /**
@@ -460,7 +498,7 @@ function issueEscape(memo, raw, action) {
 
 /**
  * 第 52 代：这一脚该冲还是该走 —— 唯一口径在 lib.flee.escapePace
- * （它背后是 lib/stamina 的耐力闸门，全仓共用一份判据）。
+ * （它背后是 lib.stamina 的耐力闸门，全仓共用一份判据）。
  *
  * 返回 { run, tag, endurance }。取不到 lib.flee（旧桥 / 加载顺序异常）时
  * 一律按 { run:true, tag:"" } 处理 —— 缺数据不许把人降成慢走。
@@ -543,14 +581,21 @@ function stanceAction(memo, raw, reason) {
  * 触发（同时）：
  *   ① !lethal —— 手里那把打不死东西（含空手）。能杀就交给角斗状态机，不在这里插嘴。
  *   ② contact >= 1 且 nearest <= GRAB_DIST —— 真的贴在身上，不是隔墙。
- *   ③ 持有时间没超过 GLUE_HOLD_MAX 帧。
+ *   ③ 持有时间没超过 GLUE_HOLD_MAX 帧 —— 到点就交还方向盘（见下）。
  * 动作：
  *   · 已经挂着 clear_pocket → 这一帧什么都不发（interrupt:false / action:null），
- *     让引擎把 shove + peel 跑完。**这一条是本次修复的核心**：
+ *     让引擎把 shove + peel 跑完。**这一条是第 51 代修复的核心**：
  *     第 50 代末段那一句 `abort(call) combat_stance reason=guard preempted`
  *     就是把 0.4 米拉到 7.9 米的那只手掐断的地方。
  *   · 还没挂 → 按 GLUE_HOLD_FRAMES 限流重新租一次，不每帧重发。
- * 返回 null 表示「这条不适用」，交回原来的逻辑。
+ *
+ * 第 53 代：**期限到了不等于永久关闭**。
+ *   持有满 GLUE_HOLD_MAX 之后，先把方向盘交还普通撤离跑 GLUE_BREAK_GAP 帧，
+ *   然后把持有窗口重新起算 —— 贴着不放就一直有这个交替节奏，
+ *   既不无限死等（第 43 代的教训），也不把唯一有效的脱身手段关掉
+ *   （第 52 代末段：连贴 12 秒，后 6 秒全是净位移为 0 的冲刺）。
+ *
+ * 返回 null 表示「这条不适用 / 这一帧该让路」，交回原来的逻辑。
  */
 function holdPeelWhenGrabbed(memo, raw, info, lethal) {
   if (lethal) return null;
@@ -560,14 +605,22 @@ function holdPeelWhenGrabbed(memo, raw, info, lethal) {
   const frame = frameOf(raw);
   const now = Number.isFinite(frame) ? frame : 0;
 
+  // 让路窗口：这段里一律返回 null，交给普通撤离去冲/走。
+  const pauseUntil = Number(memo.guardGlueNext);
+  if (Number.isFinite(pauseUntil) && pauseUntil > now) return null;
+
   // 持有窗口的起点：一旦开始持有就记账；挪开了自然会重新算。
   let since = Number(memo.guardGlueSince);
   if (!Number.isFinite(since) || since < 0 || now < since) {
     memo.guardGlueSince = now;
     since = now;
   }
-  // 硬上限：死等 6 秒还没拉开，就把方向盘交回去（第 43 代吃过原地站着的亏）。
-  if (now - since > GLUE_HOLD_MAX) return null;
+  // 硬上限：这一次持有到点了 —— 交还方向盘跑 GLUE_BREAK_GAP 帧，再重新起算。
+  if (now - since > GLUE_HOLD_MAX) {
+    memo.guardGlueSince = now;
+    memo.guardGlueNext = now + GLUE_BREAK_GAP;
+    return null;
+  }
 
   if (stanceOf(raw) === "clear_pocket") {
     // 正在 peel —— 什么都别做，尤其别 abort 它。
@@ -717,9 +770,10 @@ export function step(view, raw, mem) {
       memo.guardShoveNext = 0;
       memo.guardGlueSince = 0;
       memo.guardGlueFrame = 0;
+      memo.guardGlueNext = 0;
     }
 
-    // ★ 第 51 代最优先的一条：被抱住 + 打不疼 → 让 peel 跑完，别用冲刺顶掉它。
+    // ★ 第 51/53 代最优先的一条：被抱住 + 打不疼 → 让 peel 跑完，别用冲刺顶掉它。
     const glue = holdPeelWhenGrabbed(memo, raw, info, lethal);
     if (glue !== null) return glue;
 
@@ -797,6 +851,7 @@ export function step(view, raw, mem) {
   memo.guardCornered = null;
   memo.guardGlueSince = 0;
   memo.guardGlueFrame = 0;
+  memo.guardGlueNext = 0;
 
   // 2.2~5 米：静默步行拉开（第 46 代：不再奔跑），同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
@@ -847,6 +902,7 @@ export const CONSTANTS = {
   GRAB_DIST: GRAB_DIST,
   GLUE_HOLD_FRAMES: GLUE_HOLD_FRAMES,
   GLUE_HOLD_MAX: GLUE_HOLD_MAX,
+  GLUE_BREAK_GAP: GLUE_BREAK_GAP,
   CORNERED_CROWD: CORNERED_CROWD,
   CORNERED_MIN_HEALTH: CORNERED_MIN_HEALTH,
   CORNERED_FIGHT_FRAMES: CORNERED_FIGHT_FRAMES,

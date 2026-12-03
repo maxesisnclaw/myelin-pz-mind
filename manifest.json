@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 49,
+      "version": 50,
       "revertCount": 3,
-      "summary": "第52代：三个撤离分支（角斗脱离窗口、默认贴身逃跑、2.2~5米撤退）在发动作前统一问 lib.flee.escapePace，耐力见底时动作降成 run:false 步行并在 reason 尾巴加 |low_endurance_walk；限流、航向锁存、拉黑账本、ARM_REACH/CONTACT_DIST/GRA…"
+      "summary": "第 52 代最后 30 秒轨迹：一只僵尸从 -12 秒贴到 0 秒（0.28~1.04 米），期间 guard 与 tactics 交替下发相反方向的三次 nav_head run:true（S12 / E20 / S12），最近距离反复摆动、净位移≈0；而实测唯一有效的手法是 clear_pocket 的 peel…"
     },
     "reflex/tactics.js": {
       "version": 14,
