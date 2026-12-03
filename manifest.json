@@ -77,9 +77,9 @@
       "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
     },
     "skills/make_bandage.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "上一版文件头注释里有一处中英混排的笔误（\"让出一 entire 帧\"），改为\"让出一帧\"；同时把\"五、全部候选试完…\"那条旧条目并入保留的硬规矩段落，使文件头读起来一致。代码逻辑与上一版完全一致，不改变行为。"
+      "summary": "第 24 代：旧版只会撕身上穿的衣服，现场经常一件都撕不出来就空手收队（上一代就是这么流血死的）。新增更早的一程——按 lib.loot.tierOf 的 medical / fabric 判据翻周边容器（新参数 searchRadius，默认 6 格），拿到就搬进背包并回读确认；只有容器里一件都没有时才回退到撕衣逻…"
     },
     "skills/swap_bandage.js": {
       "version": 2,
