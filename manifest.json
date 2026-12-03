@@ -115,6 +115,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第63代死因根因：被 3 只以上僵尸围住时 guard 每个快照都返回 interrupt:true 并下发一个全新的 combat_stance peel_retreat，每次都把上一个甩怪姿态重启，60Hz cerebellum 从未获得持续执行，身体在 (1977,6171) 冻结 18 秒，尸群 4→9 只把…"
+    },
+    "lib/metrics.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "state.health 是 0..1 比例、state.bodyHealth 是 0..100 百分比，两者并存；此前 numOf(state.health, 100) 得到 1 再与 60 比较导致满血被误判濒死。新增 lib/metrics.js 统一出口（0..100 百分比），并把这个坑写进文件头注释，供后…"
     }
   }
 }
