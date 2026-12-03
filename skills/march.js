@@ -8,7 +8,7 @@
  * clearDist 只有 4、blockedBy=low_fence），导航算不出终点格就把整趟否掉。
  * 而 nav_head 只给方位、不挑落点，同一段路一直能走。
  *
- * ── 第 14 代：首选从 nav_goto 换成 nav_head（本次改的）────────────
+ * ── 第 14 代：首选从 nav_goto 换成 nav_head ─────────────────────
  * 同一代同一现场连续实测，nav_goto 在这台桥上**经常直接走不动**：
  *   一、三只僵尸 targetsPlayer 追到 5.9 米，nav_goto 连发三次全 nav_failed
  *      （control.navGuard threat=true / bleed=true / interrupts=141），一步没动；
@@ -23,6 +23,15 @@
  *   方位按「我 → 目标」算 8 向罗盘，步长按耐力在 8~12 之间收放，
  *   每段回读坐标确认真位移，量不到就当这一段没走成，绝不在同一个点上原地重试。
  *
+ * ── 第 15 代：取不到 lib 的那一脚（本次改的）──────────────────
+ * 上一版开头写的是 `const travel = lib.travel;` —— 但 **lib 是扁平命名空间**：
+ * lib/travel.js 的导出（advance / positionOf / dangerOf / pickLandmark…）摊在 lib 本身上，
+ * lib.travel 永远是 undefined。于是每一趟都在第一行就 ctx.done("长途移动模块没就位")，
+ * 一段 nav_head 都没发出去，人站在 (2186,6017) 一步不动 —— 这是死路，不是保护。
+ * 现在改成按名字扁平取：lib.advance / lib.positionOf / lib.distanceBetween / lib.dangerOf，
+ * 并保留 `lib.travel && lib.travel.advance` 的兜底（万一哪天真的按聚簇导出），
+ * 再不行才用本文件里的最小本地实现（人在哪、多远、威胁多近）—— 绝不再因为取不到函数就罢工。
+ *
  * ── 三条踩过的坑，写在这里免得再踩 ─────────────────────────────
  * 一、位移一律回读确认，不信「桥说 ok」。桥可能只回执「意图被接受」，
  *    所以量到没挪动时先让几帧（lib.waitUntil 只打浮字、不碰身体），再量一次。
@@ -30,7 +39,7 @@
  * 二、判失败用 lib.flee 的口径：认 fail/block/unreach/stuck/no_path/timeout/interrupt，
  *    见到 arriv/reach/ok/done 一律当成功。nav_arrived 里也含 "nav"，
  *    老代码拿它当撞墙，这个坑 lib/flee 里已经记过一笔，这里不再重犯。
- * 三、威胁距离用 lib.flee.nearestOf（真实威胁：追我 / 够得到 / 同屋），
+ * 三、威胁距离用 dangerOf（真实威胁：追我 / 够得到 / 同屋），
  *    再补一条「看得见且很近」—— 直线距离隔着墙就把人叫停，是 lib/threats
  *    修过的老坑；visible 是引擎的视线，不是几何距离。
  */
@@ -82,6 +91,68 @@ function releaseReason(raw) {
   return String(release.reason || "");
 }
 
+/* ── 取 lib 的函数：扁平优先，聚簇兜底，本地最后兜底 ──────────── */
+
+/**
+ * lib 是扁平命名空间：lib/travel.js 的导出直接挂在 lib 上（lib.advance）。
+ * 先认扁平名，再认 `lib.travel.<name>`（万一将来改成聚簇导出），都没有就返回 null。
+ */
+function pickFn(name) {
+  const flat = lib[name];
+  if (typeof flat === "function") return flat;
+  const clustered = lib.travel;
+  if (clustered && typeof clustered[name] === "function") return clustered[name];
+  return null;
+}
+
+/** 兜底：人在哪一格。取不到就写 0，绝不拼出 NaN。 */
+function localPositionOf(raw) {
+  const state = (raw || {}).state || {};
+  const x = Number(state.x);
+  const y = Number(state.y);
+  return {
+    x: Number.isFinite(x) ? x : 0,
+    y: Number.isFinite(y) ? y : 0
+  };
+}
+
+/** 兜底：两点直线距离。 */
+function localDistanceBetween(origin, target) {
+  const from = origin || { x: 0, y: 0 };
+  const to = target || { x: 0, y: 0 };
+  return Math.hypot(numberOr(to.x, 0) - numberOr(from.x, 0), numberOr(to.y, 0) - numberOr(from.y, 0));
+}
+
+/**
+ * 兜底：最近的真实威胁距离。口径同 lib/travel.dangerOf ——
+ * 追我 / 够得到 / 同屋的算威胁，另补「看得见、站着、且进了 limit」的。
+ * 一只都没有返回 Infinity，绝不因为缺数据就把人钉在原地。
+ */
+function localDangerOf(raw, limit) {
+  const bound = Number.isFinite(Number(limit)) ? Number(limit) : Infinity;
+  const zombies = lib.asList(((raw || {}).state || {}).nearestZombies);
+  let best = Infinity;
+
+  const shared = lib.flee;
+  if (shared && typeof shared.nearestOf === "function") {
+    const distance = Number(shared.nearestOf(raw));
+    if (Number.isFinite(distance)) best = distance;
+  }
+
+  for (const zombie of zombies) {
+    if (!zombie) continue;
+    const distance = Number(zombie.distance);
+    if (!Number.isFinite(distance)) continue;
+    const hostile = zombie.targetsPlayer === true
+      || zombie.meleeReachable === true
+      || (zombie.sameBuilding === true && zombie.sameRoom === true);
+    const seen = zombie.visible === true && zombie.knockedDown !== true && distance <= bound;
+    if (!hostile && !seen) continue;
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+
 export function* run(params, ctx) {
   const options = params || {};
   const targetX = Number(options.x);
@@ -95,22 +166,27 @@ export function* run(params, ctx) {
   const step = numberOr(options.step, DEFAULT_STEP);
   const maxHops = Math.max(4, Math.round(numberOr(options.maxHops, MAX_HOPS)));
 
-  const travel = lib.travel;
-  if (!travel || typeof travel.advance !== "function") {
+  // 扁平取用（上一版写成 lib.travel.* 是死路：lib.travel 永远是 undefined）。
+  const advance = pickFn("advance");
+  const positionOf = pickFn("positionOf") || localPositionOf;
+  const distanceBetween = pickFn("distanceBetween") || localDistanceBetween;
+  const dangerOf = pickFn("dangerOf") || localDangerOf;
+
+  if (typeof advance !== "function") {
     return ctx.done("长途移动模块没就位，这趟先不走");
   }
 
   const first = ctx.raw() || {};
   if (((first.state || {}).playerDead) === true) return ctx.done("人已经死了，走不动");
 
-  const startPos = travel.positionOf(first);
-  const startRemaining = lib.distanceBetween(startPos, target);
+  const startPos = positionOf(first);
+  const startRemaining = distanceBetween(startPos, target);
 
   if (startRemaining <= arriveRadius) {
     return ctx.done("已经站在目标 " + arriveRadius + " 格内，不用走");
   }
 
-  const startDanger = travel.dangerOf(first, stopDist);
+  const startDanger = dangerOf(first, stopDist);
   if (startDanger < stopDist) {
     return ctx.done("出发前 " + metres(startDanger) + " 米就有僵尸，这趟先不走");
   }
@@ -121,8 +197,8 @@ export function* run(params, ctx) {
     "act"
   );
 
-  // 主体全在 lib.travel.advance：首选 nav_head，nav_goto 只做兜底。
-  const result = yield* travel.advance(ctx, target, {
+  // 主体全在 lib/travel.advance：首选 nav_head，nav_goto 只做兜底。
+  const raw_result = yield* advance(ctx, target, {
     step: step,
     maxHops: maxHops,
     arriveRadius: arriveRadius,
@@ -130,39 +206,52 @@ export function* run(params, ctx) {
     allowHop: true,
     allowWindow: false
   });
+  const result = raw_result && typeof raw_result === "object" ? raw_result : {};
 
-  const endPos = travel.positionOf(ctx.raw() || {});
-  const remainingNow = lib.distanceBetween(endPos, target);
+  const endPos = positionOf(ctx.raw() || {});
+  const remainingNow = distanceBetween(endPos, target);
+  const hops = numberOr(result.hops, 0);
+  const headHops = numberOr(result.headHops, 0);
+  const gotoHops = numberOr(result.gotoHops, 0);
+  const blockedHops = numberOr(result.blockedHops, 0);
+  const net = numberOr(result.net, distanceBetween(startPos, endPos));
+  const walked = numberOr(result.walked, net);
+  const stoppedBy = String(result.stoppedBy || "");
+  const lastError = String(result.lastError || "");
+
   const fromText = "(" + Math.round(startPos.x) + "," + Math.round(startPos.y) + ")";
   const toText = "(" + Math.round(endPos.x) + "," + Math.round(endPos.y) + ")";
-  const legs = result.hops + " 段（方位 " + result.headHops + " 段、落点 " +
-    result.gotoHops + " 段）";
-  const walkedText = "从 " + fromText + " 走到 " + toText + "，直线 " + tenths(result.net) +
-    " 格、累计 " + tenths(result.walked) + " 格，共 " + legs;
-  const blockedNote = result.blockedHops > 0 ? "，" + result.blockedHops + " 段被挡" : "";
+  const legs = hops + " 段（方位 " + headHops + " 段、落点 " + gotoHops + " 段）";
+  const walkedText = "从 " + fromText + " 走到 " + toText + "，直线 " + tenths(net) +
+    " 格、累计 " + tenths(walked) + " 格，共 " + legs;
+  const blockedNote = blockedHops > 0 ? "，" + blockedHops + " 段被挡" : "";
 
-  if (remainingNow <= arriveRadius) {
+  if (remainingNow <= arriveRadius || stoppedBy === "arrived") {
     return ctx.done("到目标了：" + walkedText + "，离目标还剩 " + tenths(remainingNow) + " 格" + blockedNote);
   }
 
-  if (result.stoppedBy === "zombie") {
-    const dangerNow = travel.dangerOf(ctx.raw() || {}, stopDist);
+  if (stoppedBy === "zombie") {
+    const dangerNow = dangerOf(ctx.raw() || {}, stopDist);
     return ctx.done(
       "被僵尸叫停（" + metres(dangerNow) + " 米）：" + walkedText + "，离目标还剩 " +
         tenths(remainingNow) + " 格，身体交回护栏"
     );
   }
 
-  if (result.stoppedBy === "stall") {
+  if (stoppedBy === "stall") {
     // 方位段和落点段都试过了还推不动：把最后一条驳回理由原样写出来。
     const reason = releaseReason(ctx.raw());
-    const why = result.lastError !== ""
-      ? result.lastError
+    const why = lastError !== ""
+      ? lastError
       : (reason !== "" ? reason : "方向也走不动");
     return ctx.done(
       "推不动了，卡在 " + toText + "（" + why + "）：" + walkedText + "，离目标还剩 " +
         tenths(remainingNow) + " 格" + blockedNote
     );
+  }
+
+  if (stoppedBy === "no_target") {
+    return ctx.done("目标坐标在推进行里失效了，原地收工：" + walkedText);
   }
 
   return ctx.done(

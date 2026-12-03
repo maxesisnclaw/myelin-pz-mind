@@ -127,9 +127,9 @@
       "summary": "house_raid 在洗衣房报「没找到能拿的东西」，屋里两块 Base.DishCloth 抹布（可撕成绷带）与 Base.Socks 因为 tierOf 返回 null 被整队跳过；第 7 代死因之一就是缺敷料撕不出布。新增 fabric 档（布料/可撕衣物）：TIER_RANK 排在 medical 之后、wa…"
     },
     "skills/march.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "同一现场实测：march 34 段里落点段（nav_goto）失败 3 段、方位段（nav_head）全成功；nav_goto 在零威胁下也会 nav_failed。把每段首选从 nav_goto 改成 nav_head{dir,dist:8~12,run}，逻辑统一交给 lib/travel.advance，nav…"
+      "summary": "march.js 开头 `const travel = lib.travel` 在扁平 lib 命名空间下恒为 undefined，导致每趟立刻 ctx.done('长途移动模块没就位')、一段 nav_head 都发不出去。改为扁平取 lib.advance / lib.positionOf / lib.dista…"
     },
     "lib/stamina.js": {
       "version": 1,
