@@ -3,6 +3,12 @@
 // ISApplyBandage forever (progress stuck at 0.1) and the character bled 100 -> 69. All bandage
 // bookkeeping now lives in lib.bandageGate so guard and tactics share one cooldown and neither can
 // touch a bandage that is already in flight.
+//
+// Combat stances are leases for the same reason: dispatching the same stance again RESTARTS it.
+// Generation 63 died from that — guard answered every 250ms snapshot with a brand-new peel_retreat
+// (interrupt:true), each one preempting the previous one, and the body froze on (1977,6171) for 18s
+// while the pack around it went 4 -> 9. Every combat_stance below therefore goes through
+// lib.stanceGate: already running -> hands off, less than ~2.5s since the last switch -> hands off.
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -45,7 +51,8 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
-  // 5. Immediate close-quarters danger: let 60Hz NavGuard handle 2.8-4.5m; hard-preempt inside 2.2m or pack <= 3.0m.
+  // 5. Immediate close-quarters danger: preempt once a standing zombie is inside 2.2m, or once 2+
+  //    standing zombies are inside 3.0m. Anything looser is left to the 60Hz NavGuard / combat layer.
   const nearDist = threats.nearestStandingDist;
   const packNear = threats.standingWithin(3.0);
   if (nearDist > 2.2 && packNear < 2) {
@@ -56,6 +63,10 @@ export function step(view, raw, mem) {
   const canFight = lib.isCombatWeapon(weapon) && packNear === 1 && hp >= 60 && endurance >= 0.30 && wounds.bleeding === 0;
 
   if (canFight) {
+    // A clear_pocket already holding the body: hands off, let the cerebellum finish it.
+    const fightGate = lib.stanceGate(safeRaw, "clear_pocket");
+    if (fightGate.same || !fightGate.ready) return { interrupt: false };
+    lib.markStanceSent(safeRaw, "clear_pocket");
     return {
       interrupt: true,
       reason: "guard_fight",
@@ -66,7 +77,12 @@ export function step(view, raw, mem) {
     };
   }
 
+  // A peel_retreat already holding the body: hands off, let the cerebellum run it out.
+  const peelGate = lib.stanceGate(safeRaw, "peel_retreat");
+  if (peelGate.same || !peelGate.ready) return { interrupt: false };
+
   const escapeDir = lib.pickEscapeDir(safeRaw, null);
+  lib.markStanceSent(safeRaw, "peel_retreat");
   return {
     interrupt: true,
     reason: "guard_peel",

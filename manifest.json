@@ -37,9 +37,9 @@
       "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
     "reflex/guard.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "守卫自己那套 24 tick 冷却对 tactics 不可见，两个反射每帧互相重启包扎动画。改为读 lib.bandageGate 的共享闸门：有 Bandage 动作在跑就绝不插手，下发前必须 gate.ready（34 tick ≈ 8.5s 冷却，反复无效后 68 tick）。"
+      "summary": "第63代死因：guard 每个快照都返回 interrupt:true 并下发全新 peel_retreat，把上一个姿态重启，身体冻结 18 秒被咬死。guard_fight / guard_peel 下发前先过 lib.stanceGate：same（姿态已在跑）或 !ready（换姿态不足约 2.5s）就 re…"
     },
     "reflex/idle.js": {
       "version": 1,
