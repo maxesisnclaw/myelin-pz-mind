@@ -182,9 +182,9 @@
       "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
     },
     "skills/trek.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "「被僵尸打断」的第三个入口原本是「段末真威胁已在 3 米内」，会把「走满了一脚、僵尸还在 3 米外跟着」的正常逃跑误记成被咬，连着三次就误触发 harass 收手。改成该入口额外要求这一脚没走满一半；走满但有僵尸跟随的情况交给下一段的 avoidBearing 处理（方向问题用方向解，打断问题才记账）。"
+      "summary": "trek 每一段都写死 run:false，同速僵尸总能追上并反复打断（现场连续 5 次 zombie_at_arm / zombie_closing）。改成：默认慢走，但 state.endurance > 0.35 且最近真威胁在 12 米内时这一段用 run:true；连续最多 2 段小跑后强制回一段慢走，威胁…"
     },
     "skills/wall_follow.js": {
       "version": 2,
