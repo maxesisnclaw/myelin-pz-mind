@@ -287,9 +287,9 @@
       "summary": "第 57 代握着已上膛的霰弹枪和 25 发子弹，被一只僵尸从 1.56 米贴到 0.39 米咬到 27% 死亡，一枪没放，击杀数 0——这已是连续第三代被单只僵尸咬死而毫无击杀。根因是枪的能力完全没有通路：lib/weapon 的 killPowerOf/usableForCombat 对 ranged 一律返回 0…"
     },
     "knowledge/close_quarters.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第 59 代当场实测到 bitten:true / woundInfected:true 的完整伤口原始数据，需要把「咬伤不可逆」这个跨世代判定写死，并给出被咬后四条硬优先级（先止血→记坐标与地标→高价值地标侦察→不为活命硬打），同时用同代 zombieKills=13 纠正「木锤 0.4 过不了 0.9 线所以杀不…"
+      "summary": "第 59 代逐帧实测推翻了旧第七节的「咬伤不可逆」结论：脏布条被引擎拒收，撕抹胸得到干净 RippedSheets 后包上，同一部位 bitten 由 true 变 false、bleeding 转 false、pain 50.09→20.91（woundInfected 仍 true，那是需抗生素的另一件事）。把第…"
     },
     "knowledge/bandage_reality.md": {
       "version": 4,

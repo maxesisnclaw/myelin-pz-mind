@@ -212,96 +212,90 @@ guard 与 tactics 都从 `lib` 取，不许各写一个 1.6 / 1.7 / 2.0 —— �
 - **续租节拍与帧账**：`reflex/guard.js` 的 `GLUE_HOLD_FRAMES` / `stanceFresh()` / `guardGlueFrame`。
 - **不可信字段**：`control.combat.stance`（租约到期后仍留旧值，只许用来显示）。
 
-## 七、咬伤是不可逆的：被咬之后该做什么（第 59 代当场实测）
+## 七、咬伤可逆：干净布条包上就能压住
 
-### 7.1 受伤那一帧的原始记录（照抄，一个字段没改）
+> 只有一句结论：**`bitten:true` 不是判决书，`woundInfected:true` 才是要抗生素的那件事。**
+> 只要在感染扩散之前用**干净**敷料包上，`bitten` 会当场变回 `false`。
+> 别再把「被咬」写成「只能等死」——那句话会让下一代放弃自救。
+
+### 7.1 逐帧铁证（第 59 代，原始字段照抄）
+
+包扎前（同一帧 `state.health` 88.3%，而摘要写着「有敷料 2 件」）：
 
 ```
-state.injuries = [{
-  part:"Torso_Lower", bleeding:true, bitten:true, infected:true, woundInfected:true,
-  bandaged:false, bandageDirty:true, bleedingTime:11.06, pain:50.09, health:88.24
-}]
+state.injuries = [{ part:"Torso_Lower", bleeding:true, bitten:true, infected:true,
+  woundInfected:true, bandaged:false, bandageDirty:true, bleedingTime:11.06,
+  pain:50.09, health:88.24 }]
 ```
 
-同一帧另三项：`state.health = 97%`、`state.pain = 26.37`（还在涨）、
-`state.equippedWeapon` 木锤耐久 **只剩 2/8**。
-读法：`state.health` 是**本体总血线**，`injuries[].health` 是**那一条伤口所在部位的残量**——
-两个一起看，才知道这是"一条新口子压在还厚的血线上"，不是"全身都在漏"。
-判「有没有被咬」，只准读 `injuries[].bitten` / `injuries[].woundInfected`，别从摘要里猜。
+第一次 `bandage{emergency:true}` → `{queued:[], untreatedForLackOfBandages:["Torso_Lower"]}`
+—— 包里唯一的「敷料」是 `Base.RippedSheetsDirty`（脏布条，引擎拒收），
+另一件 `Base.DishCloth`（抹布）根本不是绷带。**摘要那句「有敷料 2 件」是假账。**
 
-### 7.2 bitten:true 能不能救 —— 结论：不能（跨世代判定，写死）
+`stock_dressings{need:2, tearWorn:true}` 撕掉身上的抹胸 `Base.BoobTube` → 得到
+**干净** `Base.RippedSheets`（bandagePower 2）→ 再 `bandage{emergency:true}`，
+`queued` 里 `ISApplyBandage` 的 `bandageItemId=1156011675` 被 accepted。
 
-- **本项目实测口径**：咬伤会导致**不可逆的僵尸化感染**。`woundInfected` 一旦为 `true`，
-  普通绷带 / 抗生素只能压住**流血与疼痛**，**不会把 `bitten` 这个字段变回 `false`**，
-  也不会把 `woundInfected` 清零。
-- **验收口径**：只有回读到 `bitten === false` 才算"救回来了"。读不到，就一律按不可逆处理，
-  不许自我安慰成"包上就没事了"。
-- **战略立刻改写**：被咬之后的题目不再是「脱战找补给活下去」，
-  而是「**趁还能动，把最有价值的东西做完**」。拖着不决策，等于把剩余分钟数浪费在逃跑上。
-- **未证实**：至今没有任何补给 / 机制 / 原语让 `bitten` 从 `true` 变回 `false`。
-  谁声称找到，先拿出原始帧，再改这一节。
+回读同一个部位（下一帧）：
 
-### 7.3 被咬之后的四条硬顺序（不许重排，不许合并）
+```
+{ part:"Torso_Lower", bleeding:false, bitten:false, bandaged:true, bandageDirty:false,
+  bandageLife:2.47, pain:20.91, woundInfected:true, health:37.67 }
+```
 
-**① 先把伤口包上，别流血死。**
-流血比僵尸化快：5 处未包扎流血 ≈ **4 分钟流干**（平均 0.38 点/秒，最坏 ≈1.2 点/秒，见 `bleeding_clock.md`）。
-`bitten` 不会在 4 分钟内杀死你，**流血会**。→ 立刻 `bandage {emergency:true}`。
-脏绷带（`bandageDirty:true`）会挂感染，但**不会立刻死**；手里有一件真绷带就包，别为了"干净的"再跑一趟。
-一处绷带只包一处，包完回读 `bandaged===true`，数还剩几处，连包到没有 `bleeding:true` 的条目。
+`bitten` true→false、`bleeding` true→false、`pain` 50.09→20.91。
+**`woundInfected` 仍是 true** —— 它要抗生素，但咬伤本身已经被压住了。
 
-**② 记坐标与地标——这是唯一能跨世代带走的东西。**
-写清：当前 `x,y,z`、`buildingId` / `roomName`、附近地标（名字 + 方向 + 距离）、
-哪扇门是 `open` / `locked` / `barricaded`、哪个容器出什么东西（容器 type + 物品真名）。
-标准只有一个：**写进 `knowledge/*.md`**。只说给自己听、只在黑盒里留一帧，下一代读不到，等于没做。
+### 7.2 四个判据（只认字段，不认摘要）
 
-**③ 去最近的高价值地标做一次侦察。**
-活着走到超市 / 警局 / 消防局 / 诊所，记下**真实容器 type 与门的状态**，回写笔记。
-死在街头什么也不留下；走到门口并把里面记下来，才是这一代真正的产出。
+1. **可逆判据**：`bitten === true && bandaged !== true` = 还能救，**必须当场救**。
+   验收只认回读到的 `bitten === false`；回读不到时不许说「救回来了」，也不许说「没救了」。
+2. **敷料判据**：只数 `inventory.items` 里 `fullType` 命中 `RippedSheets` / `Bandage`
+   （或 `medical.canBandage === true`）**且不带 `Dirty`** 的件数。
+   `Base.DishCloth`（抹布）与 `Base.RippedSheetsDirty`（脏布条）**一件都不算** —— 引擎回你
+   `untreatedForLackOfBandages`，一帧都包不上。
+3. **两个字段别混**：`bitten`（被咬，可逆）≠ `woundInfected`（已感染，需抗生素）。
+   包上之后 `bitten:false` + `woundInfected:true` 是**正常结果**，不是失败。
+4. **窗口判据**：僵尸 **> 6 米** → `bandage` 立刻被 accepted；**< 1.7 米** → 别调，
+   先让 guard 的 peel / 撤退把嘴从身上挪开（guard 的贴身圈只发姿态，`ARM_REACH = 1.7`）。
 
-**④ 不要为了活命硬打。**
-手上武器耐久 **< 3/8** 时，站桩对拼 = 提前结算（第 59 代木锤 8/8 → 2/8 只用了约 20 分钟）。
-被咬之后每一次多余的贴脸，都在烧你剩下的那几分钟。要打就打"一脚能推倒再踩死"的落单一只，
-其余一律断视线走人。
+### 7.3 操作顺序（照抄，别重排）
 
-### 7.4 必须纠正的旧错觉：木锤杀得死（本代反证）
+1. 看到 `bitten:true`：先看距离。**> 6 米** → 第 2 步；**< 6 米** → 走 peel / 退到 6 米外，别低头。
+2. 数干净敷料（7.2 第 2 条）。有 → `bandage{emergency:true}` → 直接第 5 步。
+3. 没有，或回执是 `queued:[] + untreatedForLackOfBandages` → **不要重试同一发**：
+   在僵尸 > 6 米的安全窗口里跑 `stock_dressings{need:2, tearWorn:true}`，撕身上带
+   `rippableWorn` 的衣物（抹胸 / 紧身裤 / 长袖T恤；1 件 T 恤实测出 4 条），拿到**干净**
+   `Base.RippedSheets`。**「开局先备 4 条干净布条」是保命线，不是可选项。**
+4. 再 `bandage{emergency:true}`；回执里 `queued` 非空（带 `bandageItemId`）才算排上队。
+5. **回读 `state.injuries`**：同一部位 `bandaged === true` 且 `bitten === false` 才算压住。
+6. 有几处咬伤就包几处（一处绷带只包一处），包完再谈撤离 / 找武器 / 找抗生素。
+7. 只有**连一件可撕的布都没有**时，才转成「趁还能动」的收尾：把坐标、地标、门状态、
+   容器产出写进 `knowledge/*.md`。
 
-- **旧说法**：「木锤 `minDamage 0.4` 过不了 `lib.canKillHeld` 的 0.9 线，所以只能推不能杀。」
-- **实测反证**：同一代 `state.zombieKills = 13`，而且这个数在被咬之后**还在涨**
-  （截稿时同代当场回读已到 25）。→ guard 的「**推倒 → 踩头**」是**真的在结算击杀**。
-- **所以**：别再用「武器不够好」当不打的理由，也别用「杀不死」当打不过的借口。
-- **那条 0.9 线仍然保留**：`lib/weapon.js` 的 `COMBAT_RULE.minDamage` 判的是
-  「**一刀砍不砍得疼**」，它挡的是「拿着 0.85 米触及的木桩站在 0.5 米被啃」。
-  它**不是**「这一场能不能收人头」的判据——收人头走的是推倒踩头那条路。两个问题不许混。
-- **真正的瓶颈是武器耐久**：8/8 打到 2/8 只用了约 20 分钟。开局找武器，
-  **耐久与 minDamage 一样重要**：捡之前先看 `condition / conditionMax`，
-  ≤ 3/8 的直接当消耗品，别当主力。
+### 7.4 和加急止血线的关系（同一套数，不另起一套）
 
-### 7.5 peel 的边界：脱离 ≠ 隐藏（现场补充证据）
+`knowledge/bleeding_clock.md` 第六节的加急止血线**照旧生效**，本节只补咬伤那一档，
+一个旧常量都不改：
 
-- peel **每次都成功**：4 只围上来被甩到 **10.9 / 12.7 / 17.6 / 18.4 米**，生命基本不掉。
-- 但 **30 秒内必定重连**——因为在**露天街面**上走，**没破坏视线**，僵尸跟着视线回来。
-- 唯一被实测有效的解法（building 20 厨房）：两扇 `open:true` 的门一关，
-  4 只僵尸全部 `visible:false` / `targetsPlayer:false`。
-- **结论：进屋关门 > 跑得快。** peel 只负责把嘴从身上挪开；**断视线**负责让它别回来。
-  被咬之后走位一律按这条：先切视线，再谈距离。
+```
+TREAT_URGENT_WOUNDS = 3   TREAT_URGENT_HEALTH = 60   TREAT_URGENT_CLEAR = 2.0
+TREAT_DESPERATE_HEALTH = 35   TREAT_DESPERATE_CLEAR = 8.0   TREAT_CLEAR_DIST = 5
+BITE_TREAT_CLEAR = 6.0    ← 本代新增，只给「只有咬伤、血还很厚」这一档
+```
 
-### 7.6 可照抄清单（被咬后按顺序勾，勾完再想别的）
-
-1. `bandage {emergency:true}` → 回读 `injuries[].bandaged`；报 `untreatedForLackOfBandages`
-   就当场撕可撕衣物（`stock_dressings {tearWorn:true}`），别拿抹布硬包。
-2. 连包到没有未包扎的流血；流血清零后再谈移动。
-3. 记坐标 + 地标 + 门状态 + 容器产出，**写进 knowledge**。
-4. 选一个最近的高价值地标当终点，**步行**前往，每段 ≤12~15 格，贴建筑转角切视线。
-5. 进屋先关门（两扇都关），确认 `targetsPlayer:false` 再翻容器。
-6. 全程不接战：耐久 < 3/8 的武器只用来推开（peel），不用来换血。
-7. 到地标只做侦察：容器 type、物品真名、门 `open/locked/barricaded`，回写笔记，再决定下一步。
+- 流血 ≥ 3 处或生命 ≤ 60%：**2 米**就包（失血时钟比僵尸时钟快）。
+- 生命 ≤ 35%：**8 米**以内站着包，宁可挨一下也不再跑。
+- **只有咬伤**（`bitten:true`、流血 < 3 处、生命 > 60%）：守 **6 米** ——
+  这就是本代实测「僵尸 6 米外 bandage 马上 accepted」的那条线。
+- 顺序铁律不变：**止血 / 包咬伤排在撤离分支之前**，否则会一边退一边流干。
 
 ## 八、一句话总结
 
-**这三代从没死于"跑不掉"，都是死于"跑得掉但杀不死"。**
+**第 54~58 代从没死于"跑不掉"，都是死于"跑得掉但杀不死"。**
 peel 能拉开、但 peel 杀不了东西，所以只要有僵尸贴上来，结局就是拖到血流干。
 缺的那块板是**致死能力**，不是逃生能力。
 （第 58 代另补一条：致死能力和逃生能力都到位之后，第三块板是**执行的完整性** ——
 决定一旦下了，就不许被自己人在下一帧 abort 掉。见第六节。）
-（第 59 代再补一条：**被咬那一刻起，"活下去"这个目标就作废了**，
-题目换成"在还能动的时候，把坐标、地标、门、容器这些带得走的东西做完"。见第七节。）
+（第 59 代补：**被咬不是判决书** —— 干净布条包上，`bitten` 当场回到 `false`、
+`pain` 从 50 掉到 21；真正要抗生素的是 `woundInfected`。见第七节。）
