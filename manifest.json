@@ -32,9 +32,9 @@
       "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
     },
     "skills/loot_matching.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "上一版在同一次改动里留了一个多余的标签块（missedCount: { ... }），语义虽然正确但可读性差、容易在后续维护中误读成立即跳出循环。改为顺序执行的普通分支，并补上 pulled 计数以便收尾如实报告「几次搬运没落地」。"
+      "summary": "本文件原来完全没有桥的判据：nav_approach / transfer_item 失败一并算进 approachMisses / misses，连续 3 次就报「路被挡住了」。于是游戏暂停或 error 原文是 intent_lost 时（身体一步没动）会被洗成「这一带走不通 / 一件都没搬进来」。改为统一调 l…"
     },
     "skills/treat_wounds.js": {
       "version": 3,

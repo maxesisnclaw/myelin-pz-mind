@@ -4,7 +4,7 @@
  * 之前是「按容器距离一个个翻」，结果 2880 卡的大米排在 10 卡的罐头后面。
  * 现在把所有能看到的候选物放在一起，按每公斤价值排序，再逐个走过去拿。
  *
- * ── 修过的两次账 ─────────────────────────────────────────
+ * ── 修过的几次账 ─────────────────────────────────────────────
  * 一、把「桥接受了这笔搬运」当成「东西已经进了背包」，被取消的搬运也记进负重，
  *    它自以为背了 9.8 公斤，实际只有 5.9 公斤。
  * 二、反过来又坏了（本次修的）：改成搬完立刻回读一次背包，可搬运动作
@@ -23,6 +23,24 @@
  *      候选池里有一件 5 公斤的护肩不该顺手把 0.2 公斤的止痛药和 0.05 公斤的创可贴一起毙掉。
  *      软线是 maxWeightRatio（默认 0.8 = 9.6/12），硬线是真实 maxWeight；
  *      0.25 公斤以下的急救小件允许跨过软线，只要没顶到硬线就拿。
+ *
+ * ── 这一版修的账：把「桥不接指令」洗成「路被挡住了」──────────────
+ * 本文件原来压根没有桥的判据：nav_approach / transfer_item 失败一律并进
+ * approachMisses / misses，连续 3 次就 emit「路被挡住了」然后 break。
+ * 于是 control.paused = true 或者 error 原文是 intent_lost 的时候 ——
+ * 身体一步都没动过 —— 收尾会写成「找到 N 件匹配，但一件都没搬进来」，
+ * 与「够不到 / 手被占住」完全混在一起，前台据此会以为这一带没东西。
+ *
+ * 现在的规矩（判据一个字都不自己抄，全部走 lib.bridge 的唯一出口）：
+ *   · lib.bridge.bridgeDown(raw)          —— 只认 control.paused === true；
+ *   · lib.bridge.isBridgeRefusal(r, raw) —— 只认 error 原文有 intent_lost /
+ *                                            intent rejected，或游戏暂停；
+ *   · lib.bridge.refusalText(raw, r)     —— 收队那句话（含实况与 armed 提示）；
+ *   · lib.bridge.armedHint(raw)          —— armed=false 时的一句人话提示。
+ * 命中「桥真的不接指令」就**立刻收队**，并把「已经拿走几件」如实写进那句话里：
+ * 不重试、不继续下一个容器，也不把这些容器记成够不到。
+ * armed = false 明确**不是**停止条件 —— 手动接管、意图刚被释放都会让它变 false，
+ * 而一次性操作照样被接受，所以它只打一行提示，照常干活。
  */
 
 export const SKILL_META = {
@@ -47,6 +65,65 @@ const RETRY_ROUNDS = 4;
 const MISS_LIMIT = 3;
 /** 顶到硬线之前，这个重量以下的小件允许跨过软性预算（创可贴、止痛药一类）。 */
 const TINY_ITEM = 0.25;
+
+/** armed = false 时唯一的那行提示：说清它只是提示，然后照常翻。 */
+const ARMED_ONLY_HINT = "armed=false 只作提示，一次性操作照样会被接受，先照常翻";
+
+/**
+ * lib.bridge 的唯一入口。「桥到底还接不接指令」的判据只此一份，
+ * 本文件只借不抄 —— 抄一份就会出现「这边说能动、那边说动不了」。
+ */
+function bridgeOf() {
+  const shared = lib.bridge;
+  return shared && typeof shared === "object" ? shared : null;
+}
+
+function controlOf(raw) {
+  const control = (raw || {}).control;
+  return control && typeof control === "object" ? control : null;
+}
+
+/**
+ * 桥断了没有（别再发任何意图）。判据在 lib.bridge.bridgeDown：只认 control.paused === true。
+ * armed === false 明确不算 —— 它只说明 cerebellum 此刻没抓着方向盘。
+ * 取不到 lib.bridge 时按同一口径保守判（只认 paused），绝不退回 armed 硬停。
+ */
+function bridgeDown(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.bridgeDown === "function") return shared.bridgeDown(raw) === true;
+  const control = controlOf(raw);
+  return control !== null && control.paused === true;
+}
+
+/** 这一次失败是不是「桥根本不接指令」（只认 intent_lost / intent rejected / 游戏暂停）。 */
+function isBridgeRefusal(result, raw) {
+  if (!result || result.ok === true) return false;
+  const shared = bridgeOf();
+  if (shared && typeof shared.isBridgeRefusal === "function") return shared.isBridgeRefusal(result, raw) === true;
+  return bridgeDown(raw);
+}
+
+/** 收队那句话（含 control 实况与 armed 提示）。 */
+function refusalText(raw, result) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.refusalText === "function") return String(shared.refusalText(raw, result) || "");
+  return "桥没接管，身体动不了";
+}
+
+/** armed=false 的人话提示；armed 为真时返回空串。 */
+function armedHint(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.armedHint === "function") return String(shared.armedHint(raw) || "");
+  return "";
+}
+
+/** 把一次 syscall 的失败压成一句能放进报告的原文（唯一实现也在 lib.bridge）。 */
+function resultText(result) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.resultText === "function") return String(shared.resultText(result) || "");
+  if (!result || !result.error) return "";
+  return String(result.error);
+}
 
 function matches(item, fragment) {
   if (fragment.length === 0) return true;
@@ -115,6 +192,13 @@ export function* run(params, ctx) {
   let taken = 0;
   let misses = 0;
 
+  // 出发前先看桥：只有游戏暂停才算硬停。armed = false 只打一行提示，照常翻。
+  if (bridgeDown(startRaw)) {
+    yield ctx.emit("身体动不了，先如实收队", "warn");
+    return ctx.done(refusalText(startRaw, null));
+  }
+  if (armedHint(startRaw) !== "") yield ctx.emit(ARMED_ONLY_HINT, "warn");
+
   const boxes = lib.asList((startRaw.containers || {}).containers).filter((box) => {
     return Number(box.distance) <= maxDistance && box.explored !== false;
   });
@@ -136,7 +220,7 @@ export function* run(params, ctx) {
     }
   }
 
-  if (candidates.length === 0) return ctx.done("附近没有匹配的东西");
+  if (candidates.length === 0) return ctx.done("附近没有匹配的东西" + armedHint(startRaw));
 
   // 「当前装得下」的排前面：一件 5 公斤的护肩不该压在 0.2 公斤的止痛药前面，
   // 也不该让整轮的节奏被它带到「装不下 → 收工」。
@@ -188,8 +272,15 @@ export function* run(params, ctx) {
     if (approached[key] !== true) {
       const approach = yield ctx.call("nav_approach", { x: entry.box.x, y: entry.box.y, z: entry.box.z });
       if (!approach || approach.ok !== true) {
+        // 桥根本不接指令：身体一步都没动过，这不是「这条路走不通」，立刻收队。
+        const failedRaw = ctx.raw() || {};
+        if (isBridgeRefusal(approach, failedRaw)) {
+          yield ctx.emit("指令被拒，身体动不了", "warn");
+          return ctx.done(gotText(taken, carried, maxWeight) + "，" + refusalText(failedRaw, approach));
+        }
         approached[key] = "bad";
         approachMisses += 1;
+        lastError = resultText(approach) || lastError;
         if (approachMisses >= MISS_LIMIT) {
           yield ctx.emit("路被挡住了", "warn");
           break;
@@ -204,7 +295,13 @@ export function* run(params, ctx) {
     const request = { itemId: itemId, from: entry.box.containerKey, to: "inventory" };
     const result = yield ctx.call("transfer_item", request);
     if (!result || result.ok !== true) {
-      lastError = result && result.error ? String(result.error) : "桥没接受搬运";
+      // 同上：桥不接指令 ≠ 这件东西拿不到。已经搬走的如实报出去再收队。
+      const failedRaw = ctx.raw() || {};
+      if (isBridgeRefusal(result, failedRaw)) {
+        yield ctx.emit("指令被拒，身体动不了", "warn");
+        return ctx.done(gotText(taken, carried, maxWeight) + "，" + refusalText(failedRaw, result));
+      }
+      lastError = resultText(result) || "桥没接受搬运";
       misses += 1;
       if (misses >= MISS_LIMIT) {
         yield ctx.emit("手不听使唤，先停下", "warn");
@@ -227,7 +324,12 @@ export function* run(params, ctx) {
       // 不会多搬一件；东西如果还在路上，这一下只是把它推完。
       const again = yield ctx.call("transfer_item", request);
       if (!again || again.ok !== true) {
-        lastError = again && again.error ? String(again.error) : lastError || "重试也被拒";
+        const retryRaw = ctx.raw() || {};
+        if (isBridgeRefusal(again, retryRaw)) {
+          yield ctx.emit("指令被拒，身体动不了", "warn");
+          return ctx.done(gotText(taken, carried, maxWeight) + "，" + refusalText(retryRaw, again));
+        }
+        lastError = resultText(again) || lastError || "重试也被拒";
       }
       landed = yield* lib.waitUntil(
         ctx,
@@ -273,5 +375,14 @@ export function* run(params, ctx) {
   }
 
   const tail = heavySkipped > 0 ? "，" + heavySkipped + " 件太重跳过" : "";
-  return ctx.done("拿走 " + taken + " 件，负重 " + carried.toFixed(1) + "/" + maxWeight + tail);
+  const hint = armedHint(ctx.raw() || {});
+  return ctx.done(
+    "拿走 " + taken + " 件，负重 " + carried.toFixed(1) + "/" + maxWeight + tail + (hint !== "" ? "，" + hint : "")
+  );
+}
+
+/** 中途被桥挡下时的那半句：已经搬走几件，一件都不能少报。 */
+function gotText(taken, carried, maxWeight) {
+  if (taken > 0) return "已经拿走 " + taken + " 件（负重 " + carried.toFixed(1) + "/" + maxWeight + "）";
+  return "一件都没搬进来（负重 " + carried.toFixed(1) + "/" + maxWeight + "）";
 }
