@@ -15,6 +15,11 @@
 // All health/endurance reads go through lib.metrics and come out as 0..100 percent — see the header
 // of lib/metrics.js for the whole story. Stance params stay 0..1 ratios on purpose: they belong to
 // the cerebellum, not to these thresholds.
+//
+// 敢不敢打，用 lib.isViableWeapon（综合武器分过线 = 能打死东西），不是 isCombatWeapon（优质武器）。
+// 门槛低到厨房刀能过，否则永远只会撤退、zombieKills 永远是 0、占楼的尸群永远清不掉。
+// 但放宽的只是「武器」，不是「局面」：只打单只、血量体力达标、不流血，stance 固定 maxEngaged:1。
+// 成堆、状态一般、带伤流血 —— 照样 peel_retreat。
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -64,8 +69,14 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
+  // 只打「单只 + 状态良好 + 武器够用」。三项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
   const weapon = lib.equippedMeleeWeapon(safeRaw);
-  const canFight = lib.isCombatWeapon(weapon) && packNear === 1 && hp >= 60 && endurance >= 30 && wounds.bleeding === 0;
+  const canFight =
+    lib.isViableWeapon(weapon) &&
+    packNear === 1 &&
+    hp >= 80 &&
+    endurance >= 55 &&
+    wounds.bleeding === 0;
 
   if (canFight) {
     // A clear_pocket already holding the body: hands off, let the cerebellum finish it.
@@ -77,7 +88,7 @@ export function step(view, raw, mem) {
       reason: "guard_fight",
       action: {
         name: "combat_stance",
-        params: { stance: "clear_pocket", params: { maxEngaged: 2, staminaFloor: 0.25 } },
+        params: { stance: "clear_pocket", params: { maxEngaged: 1, staminaFloor: 0.25 } },
       },
     };
   }

@@ -37,9 +37,9 @@
       "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
     "reflex/guard.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "guard 里 hp = numOf(state.bodyHealth,100) 与 endurance = numOf(state.endurance,1) 混着两套量纲和 60/0.30 阈值比较；改为 lib.healthPct / lib.endurancePct（统一 0..100），阈值同步为 60 / …"
+      "summary": "canFight 用 isCombatWeapon 卡绝对伤害，厨房刀永远判不可战，反射层只会 peel_retreat，zombieKills 恒为 0。改判 lib.isViableWeapon，但把战斗条件收紧到只打单只：standingWithin(3.0)===1、healthPct>=80、enduran…"
     },
     "reflex/idle.js": {
       "version": 1,
