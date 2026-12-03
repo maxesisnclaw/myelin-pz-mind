@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "现场：出生屋 laundry（10 个容器、负重 8.91/12）跑 scavenge_run 很快被 '#next: execution exceeded 5 ms' 打断。根因是 lootPhase 每回合调 pickBest，在一次 resume 里把全部容器 × 全部物品重新扫完、每件都重跑 gradeOf …"
+      "summary": "第二次 5ms 超预算的根因不是 gradeOf，而是每回合的固定开销：lootPhase 每回合用 asList 重建整张容器表、scanBest 每回合从下标 0 重扫、且每本容器每回合都要重新取 items 逐件判档，三者都随容器数线性增长（厨房 14 个容器即复发）。另有一条被忽略的同步热点：pickEntr…"
     },
     "skills/enter_and_loot.js": {
       "version": 3,
