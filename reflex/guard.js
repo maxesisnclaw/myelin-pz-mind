@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 50 代：被抱住时先推搡挣脱，再冲刺）。
+ * reflex/guard.js —— 贴脸保命反射（第 51 代：不许用冲刺顶掉正在起作用的推搡）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -22,47 +22,40 @@
  *          （SW 冲到 4.79 米后改选 N，净位移为零）；cornered 只看血量 > 10 不看武器
  *          能否打死东西（钝刀站桩 5 秒掉 24% 血、伤口 1→6 处、零击杀）。
  *
- * ── 第 50 代要修的账：冲刺在「被抓」状态下是空转的 ─────────────────
- * 本代末段 8.6 秒的原始轨迹（每一行都是真的）：
- *   [-8.6s] guard -> nav_head NE 12 run:true   → 最近僵尸 1.47 米
- *   [-7.3s]                                     → 2.18 米   ← 这一冲有效
- *   [-5.8s]                                     → 0.38 米   ← 又贴回来
- *   [-4.1s] guard -> nav_head NW 12 run:true   → 0.40 米
- *   [-3.7s] call  -> nav_head NE 14           → abort by guard
- *   [-3.3s] guard -> nav_head NW 12           → 0.40 米
- *   [-2.1s] guard -> nav_head NW 12           → 0.45 米
- *   [-1.8s] guard -> nav_head NW 12           → 0.45 米
- *   [-0.3s] 生命 38.9%，流血 6 处、感染未包 6 处
- * 同期地标「学校 78→88 米」几乎不动，生命 79.3% → 38.9%。也就是说：**六次冲刺，
- * 净位移约等于零**。方向锁存、拉黑账本、限流这三笔第 49 代的修复都平安无事地
- * 生效了（同一方向没被反复重发），可人仍然一步没挪 —— 因为僵尸是**抱住**他的
- * （0.4~0.55 米、targetsPlayer、meleeReachable 全真），引擎在抓取状态下不接受
- * 位移。这不是选错方向，是「跑」这个动作本身无效。
+ * ── 第 50 代修的账：冲刺在「被抓」状态下是空转的 ─────────────────
+ * 8.6 秒里 6 次 run:true，最近距离始终 0.3~0.75 米，生命 79%→39%。
+ * 于是加了有时限的挣脱窗口（grabbed_shove_free，推 1 秒 → 冲 2 秒）。
  *
- * 第 49 代的修复方向对了一半、又走过了头：
- *   · 对的那半 —— 均伤 0.4 的开罐器站 5 秒硬换确实是白送命，不许站；
- *   · 过头的这半 —— 把 cornered 的站桩**彻底**关死，于是「武器打不疼」等于
- *     「只剩冲刺」，而冲刺被抓取封住，人就进入了唯一的死路：
- *     一直冲 → 一直被抱 → 一直挨咬 → 死亡。
- * 空手 / 0.4 场均伤害的场面下，唯一能让身体离开抓取的动作是**引擎自带的推搡**：
- * control.combat 里 retreatFrames=155、shoves=0 说明本代一次推搡都没发生；
- * 而 shoveReach = 1.1 米 —— 推搡不需要武器伤害，它只要把对方推开一点点，
- * 就能把「跑」这个动作重新变得有效。
+ * ── 第 51 代要修的账：那个挣脱窗口几乎没被用上，因为冲刺先把它顶掉了 ──
+ * 第 50 代最后 12.5 秒的原始轨迹（每一行都是真的）：
+ *   [-12.5s] guard INTERRUPT busy=combat_stance reason=zombie_at_arm_escape
+ *            → abort(call) combat_stance reason=guard preempted a sustained call
+ *   [-11.7s] guard -> nav_head SW run:true  (weak_weapon_keep_moving)   0.55 米
+ *   [-10.5s] guard -> nav_head SW run:true                               0.06 米
+ *   [-8.5s]  guard -> nav_head SE run:true  (zombie_at_arm_escape)       1.11 米
+ *   [-7.7s]  guard -> nav_head W  run:true  (weak_weapon_keep_moving)    0.37 米
+ *   [ 0.0s]  生命 58.2%，流血 7 处、感染未包 5 处
+ * 同期地标「超市 70→71 格」几乎不动 —— 又一次净位移≈0。
  *
- * 本版新增：**有时限的挣脱窗口**（grabbed_shove_free）。
- *   触发条件（四个同时）：
- *     ① 手里那把打不疼（!lethal，含空手 —— 打死了就不用挣了）；
- *     ② 贴身圈里至少 1 只（contact >= 1）且最近那只 <= CONTACT_DIST；
- *     ③ 身体已经证明自己挪不动（noRoute = 上一脚没挪、或账本里还有拉黑方位）；
- *     ④ 挣脱冷却已过（SHOVE_BREAK_FRAMES + SHOVE_COOLDOWN_FRAMES）。
- *   动作：下发一次 combat_stance{clear_pocket}，让引擎做推搡；
- *   时限：最多 SHOVE_BREAK_FRAMES 帧（1 秒），随后 SHOVE_COOLDOWN_FRAMES 帧
- *         （2 秒）只许冲刺 —— 也就是「推一秒 → 冲两秒」的交替，
- *         与第 49 代判死的「连站 5 秒」不是同一个东西。
- *   只要有一帧真的挪动了（reconcileStuck 清账），这条分支立刻不再触发。
+ * 而**同一代开头**留下了正面的铁证：当时 control.combat 是
+ *   stance=clear_pocket, phaseName=peel, retreatFrames=155
+ * 就在那个状态下，最近距离从 0.4 米一路拉到 7.86 米（相邻两帧快照），
+ * 人真的脱身了。也就是说：
+ *   · clear_pocket 的 peel **在被抱住时有效**；
+ *   · guard 的 run:true 冲刺在被抱住时**无效**；
+ *   · 而第 51 代之前，guard 会在贴身瞬间把正在 peel 的战斗姿态 abort 掉，
+ *     换成那个无效的冲刺 —— 把自己唯一的活路亲手掐了。
  *
- * 第四个改动（第 49 代留下，保留）：2.2~5 米那段「慢退」不再每 4 帧重发，
- *   已经在走且威胁没在逼近时不出声，让技能的长路线跑完。
+ * 本版第三条硬规则（新）：**贴身且武器打不疼时，绝不抢占正在跑的 clear_pocket。**
+ *   触发（同时）：① !lethal（含空手）；② contact >= 1 且 nearest <= GRAB_DIST(0.9 米)；
+ *   动作：若 control.combat.stance 已经是 clear_pocket → 这一帧什么都不发
+ *        （interrupt:false、action:null），让引擎把 peel 跑完；
+ *        否则按 GLUE_HOLD_FRAMES 限流重新租一次 clear_pocket。
+ *   硬上限：连续持有超过 GLUE_HOLD_MAX 帧（24 帧 = 6 秒）仍未拉开，
+ *        就放弃持有、退回原来的「能跑就跑」，绝不无限等 —— 死等的形状
+ *        第 43 代已经吃过一次（原地站 5 秒，伤口 1 → 7 处）。
+ *   为什么 0.9 米这条线：它比 CONTACT_DIST(1.3) 更紧，只覆盖「已经抱在身上、
+ *   引擎不接受位移」的那一段；1.0~1.3 米之间离得开，仍然交给冲刺。
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
  * UI 层：只在 raw.ui 有字段时扫一遍 windows（现场 9 条），命中即返回。
@@ -76,7 +69,7 @@
  *     并且**锁存航向**（FLEE_HEADING_TTL），不许每帧改主意。
  * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、已倒地或近战可达，
  *     **而且手里那把真的能打死东西**（canKillNow）。
- * 三、打不疼的武器不许长站：只允许上面那个 1 秒的挣脱窗口，其余时间一律脱离。
+ * 三、打不疼的武器不许长站：只允许挣脱窗口与上面那条「贴身持有 peel」，其余时间一律脱离。
  * 另外：附近干净（> 5 米）且在流血、有干净敷料时才蹲下包扎。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
@@ -84,6 +77,16 @@
 
 const ARM_REACH = 1.7;          // 米：已经贴脸
 const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被顶住走不动
+/**
+ * 第 51 代：真正「被抱住」的距离线（米）。
+ * 这一条以内引擎不接受位移（两代实测净位移为 0），冲刺纯属烧耐力烧帧；
+ * 这一段唯一的有效动作是 clear_pocket 的推搡与 peel。
+ */
+const GRAB_DIST = 0.9;
+/** 贴身持有时，重新租一次 clear_pocket 的最小间隔（4Hz → 1 秒）。 */
+const GLUE_HOLD_FRAMES = 4;
+/** 贴身持有最多这么多帧（4Hz → 6 秒）；到点还没拉开就退回能跑就跑，绝不无限等。 */
+const GLUE_HOLD_MAX = 24;
 const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
 const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
 /**
@@ -101,8 +104,6 @@ const CORNERED_FIGHT_MIN_HEALTH = 55;
 /**
  * 第 50 代：被抓住时的挣脱窗口。手里那把打不疼、身体又已经证明挪不动，
  * 就允许下发一次推搡姿态，最多这么多帧（4Hz → 1 秒）。
- * 这不是「站桩硬换」：它唯一的目的，是把抱住人的那具身体推开一点点，
- * 让下面那条固定的规则（能跑就跑）重新变得有效。
  */
 const SHOVE_BREAK_FRAMES = 4;
 /** 挣脱之后的冷却：这么多帧内只许冲刺，不许再要姿态。4Hz → 2 秒。 */
@@ -188,6 +189,12 @@ function healthOf(view, raw) {
 function movingAlready(raw) {
   const move = raw && raw.state && raw.state.activeMove;
   return Boolean(move && typeof move.status === "string" && move.status !== "idle");
+}
+
+/** 当前挂在身上的战斗姿态名（没有就是空串）。 */
+function stanceOf(raw) {
+  const combat = raw && raw.control && raw.control.combat;
+  return combat && typeof combat.stance === "string" ? combat.stance : "";
 }
 
 /**
@@ -438,13 +445,62 @@ function stanceAction(memo, raw, reason) {
   const fresh = !Number.isFinite(lastFrame) || !Number.isFinite(frame)
     ? true
     : frame - lastFrame >= STANCE_STICKY_FRAMES;
-  const combat = raw && raw.control && raw.control.combat;
-  const stance = combat && typeof combat.stance === "string" ? combat.stance : "";
+  const stance = stanceOf(raw);
   if (stance === "clear_pocket" && !fresh) return { interrupt: true, reason: "", action: null };
   memo.guardStanceFrame = frame;
   return {
     interrupt: true,
     reason: reason,
+    action: { name: "combat_stance", params: { stance: "clear_pocket" } },
+  };
+}
+
+/**
+ * 第 51 代：**贴身持有 peel** —— 被抱住时，绝不把正在起作用的 clear_pocket 顶掉。
+ *
+ * 触发（同时）：
+ *   ① !lethal —— 手里那把打不死东西（含空手）。能杀就交给角斗状态机，不在这里插嘴。
+ *   ② contact >= 1 且 nearest <= GRAB_DIST —— 真的贴在身上，不是隔墙。
+ *   ③ 持有时间没超过 GLUE_HOLD_MAX 帧。
+ * 动作：
+ *   · 已经挂着 clear_pocket → 这一帧什么都不发（interrupt:false / action:null），
+ *     让引擎把 shove + peel 跑完。**这一条是本次修复的核心**：
+ *     第 50 代末段那一句 `abort(call) combat_stance reason=guard preempted`
+ *     就是把 0.4 米拉到 7.9 米的那只手掐断的地方。
+ *   · 还没挂 → 按 GLUE_HOLD_FRAMES 限流重新租一次，不每帧重发。
+ * 返回 null 表示「这条不适用」，交回原来的逻辑。
+ */
+function holdPeelWhenGrabbed(memo, raw, info, lethal) {
+  if (lethal) return null;
+  if (info.contact < 1) return null;
+  if (!Number.isFinite(info.nearest) || info.nearest > GRAB_DIST) return null;
+
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+
+  // 持有窗口的起点：一旦开始持有就记账；挪开了自然会重新算。
+  let since = Number(memo.guardGlueSince);
+  if (!Number.isFinite(since) || since < 0 || now < since) {
+    memo.guardGlueSince = now;
+    since = now;
+  }
+  // 硬上限：死等 6 秒还没拉开，就把方向盘交回去（第 43 代吃过原地站着的亏）。
+  if (now - since > GLUE_HOLD_MAX) return null;
+
+  if (stanceOf(raw) === "clear_pocket") {
+    // 正在 peel —— 什么都别做，尤其别 abort 它。
+    return { interrupt: false, reason: "", action: null };
+  }
+
+  const last = Number(memo.guardGlueFrame);
+  if (Number.isFinite(last) && now - last < GLUE_HOLD_FRAMES) {
+    return { interrupt: false, reason: "", action: null };
+  }
+  memo.guardGlueFrame = now;
+  memo.guardStanceFrame = now;
+  return {
+    interrupt: true,
+    reason: "grabbed_hold_peel",
     action: { name: "combat_stance", params: { stance: "clear_pocket" } },
   };
 }
@@ -574,7 +630,13 @@ export function step(view, raw, mem) {
       memo.guardEscapeBlocked = false;
       memo.guardFleeHeading = null;
       memo.guardShoveNext = 0;
+      memo.guardGlueSince = 0;
+      memo.guardGlueFrame = 0;
     }
+
+    // ★ 第 51 代最优先的一条：被抱住 + 打不疼 → 让 peel 跑完，别用冲刺顶掉它。
+    const glue = holdPeelWhenGrabbed(memo, raw, info, lethal);
+    if (glue !== null) return glue;
 
     const cornered = health > CORNERED_MIN_HEALTH
       && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && noRoute));
@@ -642,6 +704,8 @@ export function step(view, raw, mem) {
 
   // 接触线外：角斗账本不再成立。
   memo.guardCornered = null;
+  memo.guardGlueSince = 0;
+  memo.guardGlueFrame = 0;
 
   // 2.2~5 米：静默步行拉开（第 46 代：不再奔跑），同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
@@ -687,6 +751,9 @@ export function step(view, raw, mem) {
 export const CONSTANTS = {
   ARM_REACH: ARM_REACH,
   CONTACT_DIST: CONTACT_DIST,
+  GRAB_DIST: GRAB_DIST,
+  GLUE_HOLD_FRAMES: GLUE_HOLD_FRAMES,
+  GLUE_HOLD_MAX: GLUE_HOLD_MAX,
   CORNERED_CROWD: CORNERED_CROWD,
   CORNERED_MIN_HEALTH: CORNERED_MIN_HEALTH,
   CORNERED_FIGHT_FRAMES: CORNERED_FIGHT_FRAMES,
