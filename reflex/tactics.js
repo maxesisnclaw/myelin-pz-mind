@@ -1,5 +1,5 @@
 /**
- * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 50 代）。
+ * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 51 代）。
  *
  * ── 这一版要修的死因（前两代只写了诊断，一行代码都没落盘）──────────────
  * 现场铁证：
@@ -33,6 +33,28 @@
  * 「3.5 米内站着的真威胁」，guard 的 mayTradeBlows / cornered 也不再拿 2.5 米
  * 那个更松的数字放行姿态 —— 否则一只 3 米外站着的第二只就会漏过去。
  *
+ * ── 第 51 代修的账：guard 已经接管时，tactics 不许再改方向 ────────────
+ * 第 52 代最后 30 秒原始轨迹（每一行都是真的）：
+ *   [-11.3s] guard   -> nav_head {"dir":"S","dist":12,"run":true}  最近 1.44 → 1.0 米
+ *   [- 6.6s] tactics -> nav_head {"dir":"E","dist":20,"run":true} (crowded_break_out)
+ *   [- 6.1s] guard   -> nav_head {"dir":"S","dist":12,"run":true}  最近 1.04 → 0.53 米
+ *   [- 4.8s] 最近 0.30 米；[- 4.3s] 第二处伤口；[- 3.8s] 感染未包
+ *   [- 0.6s] 最近 0.36 米，流血 4 处、感染未包 3 处，生命 78.2%
+ * 5 秒里三次下发换了三个方向（S12 / E20 / S12），最近距离在 0.28~1.04 米之间
+ * 反复摆动，净位移≈0 —— 三条指令互相顶掉，等于一次都没走。
+ *
+ * 病因：tactics 挑方向只看**自己那本** memo.tacticsFlee，从不看 guard 刚锁存的
+ * 航向（memo.guardFleeHeading / guardFleeFrame）。它自己的账本一开始是空的，
+ * 所以第一次判 crowded 就重新贪心挑了一扇「看着最空」的，把 guard 正在跑的那一脚
+ * 顶掉。而 guard 那边有航向锁存、拉黑账本、被抱住时的 peel 持有 —— 那一套比
+ * 这里的扇区贪心更知道现场能不能挪动，谁该说话很清楚。
+ *
+ * 现在的规矩：**guard 刚刚下发过撤离，tactics 一律让路**（返回 action:null，
+ * reason 写 guard_flee_in_charge —— 不改方向、不重发、不添乱）。
+ * 让路窗口 GUARD_HANDOFF_MS = 2 秒：guard 自己的 FLEE_COOLDOWN 是 4 帧（1 秒），
+ * 所以它仍在管这一段时 tactics 从头到尾不出声；guard 真的不管了（窗口过期），
+ * tactics 照旧接过方向盘，规则 ①②③④ 一个字没改。
+ *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能，这里一行不写。
  */
 
@@ -52,6 +74,12 @@ const ESCAPABLE_CLEAR = 1;
 const FLEE_TICK_MS = 750;
 /** 航向锁存时长（毫秒）：同一段脱离里不许改主意。 */
 const FLEE_HOLD_MS = 1500;
+/**
+ * 第 51 代：guard 刚下发撤离后的让路窗口（毫秒）。
+ * 比 guard 自己的 FLEE_COOLDOWN（4 帧 ≈ 1 秒）宽一倍 ——
+ * 只要它还在管这一段，tactics 就一次都不许改方向。
+ */
+const GUARD_HANDOFF_MS = 2000;
 /** 同一姿态的粘滞窗口（毫秒）：已在 clear_pocket 里就别秒续。 */
 const STANCE_STICKY_MS = 2000;
 /** 冲刺格数区间：要求 15~20 格，按扇区净空挑一档。 */
@@ -144,6 +172,21 @@ function canKillNow(raw) {
   if (typeof lib === "undefined" || !lib || !lib.weapon
     || typeof lib.weapon.usableForCombat !== "function") return true;
   return lib.weapon.usableForCombat(held) === true;
+}
+
+/**
+ * 第 51 代：guard 是不是刚刚（GUARD_HANDOFF_MS 内）下发过撤离。
+ *
+ * 两边共用同一份 memo，guard 每次发撤离都会写 memo.guardFleeFrame（帧号）。
+ * 只要它在窗口内，就说明这一段的航向已经由一个带锁存 + 拉黑 + peel 持有的
+ * 模块负责了 —— tactics 再挑一扇「看着最空」的扇区，只会把它顶掉。
+ * 读不到帧号（旧桥 / 换了一份 memo）时一律返回 false，退回旧行为，绝不因此停摆。
+ */
+function guardEscapeRecently(memo, tick) {
+  const at = numOrNaN(memo && memo.guardFleeFrame);
+  if (!Number.isFinite(at)) return false;
+  if (!Number.isFinite(tick)) return true;
+  return tick - at <= GUARD_HANDOFF_MS;
 }
 
 /** raw.sectors 可能是数组，也可能是带 .sectors 的盒子；只留标量，字段缺失按 0。 */
@@ -320,11 +363,17 @@ export function step(view, raw, mem) {
   const bleeding = openWound(raw);
   const lethal = canKillNow(raw);
   const sectors = readSectors(raw);
+  // 第 51 代：guard 刚下发过撤离 → 这一整段的方向归它，tactics 只在它松手后接手。
+  const guardInCharge = guardEscapeRecently(memo, tick);
 
   // 规则 ②（以及 ①② 的交集）：被两只以上围着、血线不够、伤口敞着 → 一律先跑。
   const crowded = info.standingNear >= 2;
   const lowHealth = Number.isFinite(health) && health <= HEALTH_FLOOR;
   if (crowded || lowHealth || bleeding) {
+    if (guardInCharge) {
+      // 不改方向、不重发、不顶掉正在跑的那一脚 —— 那正是第 52 代最后 30 秒的死法。
+      return { action: null, reason: "guard_flee_in_charge" };
+    }
     const reason = crowded ? "crowded_break_out" : (bleeding ? "wounded_break_out" : "low_health_break_out");
     const move = fleeStep(raw, sectors, memo, tick, reason);
     if (move !== null) return move;
@@ -342,6 +391,7 @@ export function step(view, raw, mem) {
   const mayStance = inReach && info.standingNear === 1 && fitToFight && !bleeding && lethal;
 
   if (!mayStance) {
+    if (guardInCharge) return { action: null, reason: "guard_flee_in_charge" };
     // 打不了就别站桩：贴到 3.5 米内一律先拉开（同样限流 + 航向锁存）。
     const move = fleeStep(raw, sectors, memo, tick, lethal ? "cant_engage_step_away" : "weak_weapon_step_away");
     if (move !== null) return move;
@@ -360,6 +410,7 @@ export const CONSTANTS = {
   ESCAPABLE_CLEAR: ESCAPABLE_CLEAR,
   FLEE_TICK_MS: FLEE_TICK_MS,
   FLEE_HOLD_MS: FLEE_HOLD_MS,
+  GUARD_HANDOFF_MS: GUARD_HANDOFF_MS,
   STANCE_STICKY_MS: STANCE_STICKY_MS,
   FLEE_DIST_MIN: FLEE_DIST_MIN,
   FLEE_DIST_MAX: FLEE_DIST_MAX,

@@ -17,9 +17,9 @@
       "summary": "第 52 代最后 30 秒轨迹：一只僵尸从 -12 秒贴到 0 秒（0.28~1.04 米），期间 guard 与 tactics 交替下发相反方向的三次 nav_head run:true（S12 / E20 / S12），最近距离反复摆动、净位移≈0；而实测唯一有效的手法是 clear_pocket 的 peel…"
     },
     "reflex/tactics.js": {
-      "version": 14,
+      "version": 15,
       "revertCount": 0,
-      "summary": "前两代只做了诊断没落盘：煎锅 0.45、厨房刀 0.465 都过不了 minDamage>=0.9，可 tactics 的「3.5 米内 <=2 只就 clear_pocket」会反复续租姿态，人 4~5 只围住站桩掉血到 67.8%。本代把 combat_stance 的准入改成硬条件（站着的恰好 1 只 + 1.…"
+      "summary": "第 52 代最后 30 秒：[-11.3s] guard 下发 nav_head S12 run:true，[-6.6s] tactics 用 crowded_break_out 改成 E20 run:true，[-6.1s] guard 又抢回 S12；5 秒内三个方向互相顶掉，最近距离在 0.28~1.04 米之…"
     },
     "reflex/motion.js": {
       "version": 13,
