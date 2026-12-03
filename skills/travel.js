@@ -1,7 +1,12 @@
 export const SKILL_META = {
   name: "travel",
   description:
-    "Walk quietly (run:false) to target coordinates or along a heading, dodging zombies via sector clearance and delegating close packs to 60Hz peel_retreat before resuming. stopNearBuilding:true stops once another building's door/window is reachable, after skipLegs.",
+    "Walk quietly (run:false) to target coordinates or along a heading, dodging zombies via sector clearance " +
+    "and delegating close packs to 60Hz peel_retreat before resuming. Indoors (including upper floors) it first " +
+    "runs a leave-building flow: nav_goto to the nearest exterior door/climbable window opening (stairs handled " +
+    "by the navigator), open or climb it, step outside, verify isOutside. Two nav_head legs with <2 tiles of real " +
+    "displacement while still indoors also force that flow instead of spinning. stopNearBuilding:true stops once " +
+    "another building's door/window is reachable, after skipLegs.",
   params: {
     targetX: "destination tile X",
     targetY: "destination tile Y",
@@ -40,6 +45,115 @@ function foreignEntry(raw, startPos, herePos) {
   return null;
 }
 
+function freshEntry(raw, objectKey) {
+  const list = lib.nearbyDoors(raw);
+  for (const entry of list) {
+    if (entry && entry.objectKey === objectKey) return entry;
+  }
+  return null;
+}
+
+// 门口再往外迈两格的方向（穿门/翻窗后真正踏到室外）。
+function outwardTile(fromX, fromY, exit) {
+  const dx = exit.x - fromX;
+  const dy = exit.y - fromY;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0.001)) return { x: exit.x, y: exit.y };
+  return {
+    x: Math.round(exit.x + (dx / len) * 2),
+    y: Math.round(exit.y + (dy / len) * 2),
+  };
+}
+
+function isOutsideNow(ctx) {
+  return lib.playerPos(ctx.raw() || {}).isOutside === true;
+}
+
+// 离楼子流程：门口格 nav_goto（楼梯交给导航器）→ 开门/翻窗 → 迈到室外 → 校验 isOutside。
+// 门窗口都不行时退到 60Hz peel_retreat（室内会自己找出口），仍出不去就带原因返回失败。
+function* leaveBuilding(ctx, targetX, targetY) {
+  let via = "";
+  let lastReason = "附近没有可用的通外门窗";
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (isOutsideNow(ctx)) return { ok: true, via: via || "已到室外" };
+
+    const raw = ctx.raw() || {};
+    const pos = lib.playerPos(raw);
+    const exits = lib.exitCandidates(raw);
+    const take = attempt === 0 ? 2 : 3;
+
+    for (let i = 0; i < exits.length && i < take; i += 1) {
+      const exit = exits[i];
+      const stepZ = exit.sameFloor ? pos.z : exit.z;
+      let navRes = yield ctx.call("nav_goto", {
+        x: exit.x,
+        y: exit.y,
+        z: stepZ,
+        run: false,
+        allowHop: true,
+        allowWindow: exit.type === "window",
+        threatGuard: true,
+        bleedGuard: true,
+        timeoutMs: 14000,
+        arrivalRadius: 1.4,
+      });
+      if (!navRes || navRes.ok !== true) {
+        navRes = yield ctx.call("nav_approach", { x: exit.x, y: exit.y, z: stepZ, run: false, threatGuard: true });
+        if (!navRes || navRes.ok !== true) {
+          lastReason = "走不到 " + (exit.type === "door" ? "门" : "窗") + " (" + exit.x + "," + exit.y + ",z" + exit.z + ")";
+          continue;
+        }
+      }
+
+      const fresh = freshEntry(ctx.raw() || {}, exit.objectKey) || exit;
+      if (fresh.locked === true && fresh.open !== true) {
+        yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "unlock" });
+      }
+      if (fresh.open !== true) {
+        yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "open" });
+      }
+      if (exit.type === "window") {
+        yield ctx.call("climb_window", { objectKey: exit.objectKey });
+      }
+
+      const herePos = lib.playerPos(ctx.raw() || {});
+      const outTile = outwardTile(herePos.x, herePos.y, exit);
+      if (outTile.x !== Math.round(herePos.x) || outTile.y !== Math.round(herePos.y)) {
+        yield ctx.call("nav_goto", {
+          x: outTile.x,
+          y: outTile.y,
+          z: exit.z,
+          run: false,
+          allowHop: true,
+          allowWindow: true,
+          threatGuard: true,
+          bleedGuard: true,
+          timeoutMs: 12000,
+          arrivalRadius: 1.2,
+        });
+      }
+
+      if (isOutsideNow(ctx)) {
+        via = exit.type === "door" ? "走门离楼" : "翻窗离楼";
+        return { ok: true, via };
+      }
+      lastReason = (exit.type === "door" ? "门" : "窗") + " (" + exit.x + "," + exit.y + ",z" + exit.z + ") 过去了还是没出去";
+    }
+
+    if (isOutsideNow(ctx)) return { ok: true, via: via || "已到室外" };
+
+    const escBase = lib.playerPos(ctx.raw() || {});
+    const escDir = lib.pickEscapeDir(ctx.raw() || {}, lib.dirBetween(escBase.x, escBase.y, targetX, targetY));
+    yield ctx.emit("门口走不通，交给自动脱离找出口", "warn");
+    yield ctx.call("combat_stance", { stance: "peel_retreat", params: { dir: escDir, distance: 18 } });
+    if (isOutsideNow(ctx)) return { ok: true, via: "自动脱离找到出口" };
+    lastReason = lastReason + "；自动脱离也没能带出建筑";
+  }
+
+  return { ok: false, reason: lastReason };
+}
+
 export function* run(params, ctx) {
   const opts = params || {};
   const startPos = lib.playerPos(ctx.raw());
@@ -58,6 +172,18 @@ export function* run(params, ctx) {
   let peels = 0;
   let legsDone = 0;
   let movedLegs = 0;
+  let leaves = 0;
+
+  // 0) 起步前先判断：人在室内（含楼上）就先离楼，绝不拿 nav_head 在屋里撞墙。
+  if (!startPos.isOutside) {
+    yield ctx.emit("人在室内，先离楼再赶路", "act");
+    const leave = yield* leaveBuilding(ctx, targetX, targetY);
+    if (!leave.ok) {
+      return ctx.done("离楼失败，赶路没起步：" + leave.reason);
+    }
+    leaves += 1;
+    yield ctx.emit(leave.via + "，开始赶路", "act");
+  }
 
   for (let leg = 0; leg < maxLegs; leg += 1) {
     const raw = ctx.raw() || {};
@@ -68,6 +194,21 @@ export function* run(params, ctx) {
 
     if (remain <= stopDist) {
       return ctx.done("已抵达目标附近 (" + Math.round(nowX) + "," + Math.round(nowY) + ")，共走 " + legsDone + " 段");
+    }
+
+    // 途中被推进屋/走进屋里：同样先离楼，而不是继续原地 nav_head。
+    if (!pos.isOutside) {
+      if (leaves >= 3) {
+        return ctx.done("反复进出建筑无法摆脱，停在 (" + Math.round(nowX) + "," + Math.round(nowY) + ")，距目标 " + Math.round(remain) + " 格");
+      }
+      leaves += 1;
+      yield ctx.emit("又进屋了，先出来", "warn");
+      const leave = yield* leaveBuilding(ctx, targetX, targetY);
+      if (!leave.ok) {
+        return ctx.done("被卡在室内出不来：" + leave.reason + "，当前 (" + Math.round(nowX) + "," + Math.round(nowY) + ")");
+      }
+      stuckLegs = 0;
+      continue;
     }
 
     if (stopNearBuilding && legsDone >= skipLegs) {
@@ -115,12 +256,40 @@ export function* run(params, ctx) {
     });
     legsDone += 1;
 
-    const afterPos = lib.playerPos(ctx.raw());
+    // 每段都校验真实位移：不只看 ok，看的是真的挪了几格。
+    const afterRaw = ctx.raw() || {};
+    const afterPos = lib.playerPos(afterRaw);
     const moved = lib.dist2d(nowX, nowY, afterPos.x, afterPos.y);
+
     if (moved < 2.0) {
       stuckLegs += 1;
+      // 连续 2 段几乎没动且人还在室内 → 立刻中止 nav_head 循环，改走离楼流程。
+      if (stuckLegs >= 2 && !afterPos.isOutside) {
+        const remainAfter = lib.dist2d(afterPos.x, afterPos.y, targetX, targetY);
+        if (leaves >= 3) {
+          return ctx.done(
+            "室内原地兜圈 " + legsDone + " 段（" + stuckLegs + " 段几乎没动）仍出不去，停在 (" +
+              Math.round(afterPos.x) + "," + Math.round(afterPos.y) + ")，距目标剩 " + Math.round(remainAfter) + " 格"
+          );
+        }
+        leaves += 1;
+        yield ctx.emit("在屋里兜圈，改走离楼流程", "warn");
+        const leave = yield* leaveBuilding(ctx, targetX, targetY);
+        if (!leave.ok) {
+          return ctx.done(
+            "在屋里兜圈且离楼失败：" + leave.reason + "，停在 (" + Math.round(afterPos.x) + "," + Math.round(afterPos.y) + ")"
+          );
+        }
+        stuckLegs = 0;
+        yield ctx.emit(leave.via + "，继续赶路", "act");
+        continue;
+      }
       if (stuckLegs >= 6) {
-        return ctx.done("前方受阻无法继续推进，停在 (" + Math.round(afterPos.x) + "," + Math.round(afterPos.y) + ")，距目标 " + Math.round(lib.dist2d(afterPos.x, afterPos.y, targetX, targetY)) + " 格");
+        const remainStuck = lib.dist2d(afterPos.x, afterPos.y, targetX, targetY);
+        return ctx.done(
+          "前方受阻无法继续推进，停在 (" + Math.round(afterPos.x) + "," + Math.round(afterPos.y) + ")，距目标 " +
+            Math.round(remainStuck) + " 格"
+        );
       }
     } else {
       stuckLegs = 0;
@@ -131,6 +300,6 @@ export function* run(params, ctx) {
   const endPos = lib.playerPos(ctx.raw());
   return ctx.done(
     "走完 " + legsDone + " 段，当前 (" + Math.round(endPos.x) + "," + Math.round(endPos.y) + ")，距目标剩 " +
-    Math.round(lib.dist2d(endPos.x, endPos.y, targetX, targetY)) + " 格"
+      Math.round(lib.dist2d(endPos.x, endPos.y, targetX, targetY)) + " 格"
   );
 }

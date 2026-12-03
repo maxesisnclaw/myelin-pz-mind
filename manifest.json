@@ -92,9 +92,9 @@
       "summary": "安全屋封门拉窗帘、进卧室找床并静默睡到天亮"
     },
     "skills/travel.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第一版的距离保护被外层 legsDone>=skipLegs 直接吃掉成了死代码。改为独立统计真实挪动过的段数 movedLegs：距目标 > stopDist*3 时必须 movedLegs>=skipLegs 才允许 stopNearBuilding 生效，近目标处只按 legsDone 门槛，两档都有实际约束力。"
+      "summary": "第 65 代实测：二楼卧室调用 travel 走 14 段净位移只有 5 格，因为技能无条件 yield nav_head，而上层窗 locked:true + climbable:false 翻不出去。新增 leaveBuilding 子流程（exitCandidates 排序 → nav_goto 到门口格让导航…"
     },
     "knowledge/engine_facts.md": {
       "version": 2,
