@@ -1,5 +1,5 @@
 /**
- * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 54 代）。
+ * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 60 代）。
  *
  * ── 四条硬规则（书写顺序 = 判定顺序）──────────────────────────────
  * ① 3.5 米内站着的真威胁 >= 2 只 → **绝不下发 combat_stance**，改下发一次
@@ -14,9 +14,54 @@
  * ④ 只有「最近僵尸 <= 1.0 米」且「sectors 里没有任何可跑扇区」时，才保留一次应急
  *    clear_pocket；被两只以上围住时这条不生效（① 是绝对的）。
  *
+ * ★ 第 60 代追加的全域闸门：**贴身硬线（1.7 米）以内，tactics 一律不发 nav_head。**
+ *   ①②③ 三条规则里凡是「跑」的出口（fleeStep）都要先过这道闸；命中就
+ *   return { action: null, reason: "arm_band_defer_to_guard" }，
+ *   把贴身圈的方向盘整个让给 reflex/guard.js 的 combat_stance 通道。
+ *   规则 ③④ 的**姿态**分支（combat_stance）一个字都没动 —— 它们本来就不是活锁的来源。
+ *
  * ── 与 guard 的分工 ──────────────────────────────────────────
  * 反射求值顺序是 guard → tactics，两边**各自只返回一个动作**，所以同一帧不可能
- * 既要求移动又要求战斗姿态：guard 只要给了动作，tactics 这一帧根本不会被问到。
+ * 既要求移动又要求战斗姿态：guard 只要给出了 action，tactics 这一帧根本不会被问到。
+ *
+ * ★ 但「guard 返回 action:null」并不等于「tactics 可以随便开火」：
+ *   guard 在贴身圈里的 keepStance()（grabbed_hold_peel / arm_band_stance_hold …）
+ *   返回的正是 action:null —— 它的意思是「继续持有姿态，别换手」，
+ *   而不是「方向盘空出来了」。tactics 在第 59 代之前读不懂这句话，
+ *   于是紧跟着补一条 nav_head run:true，把刚续上的 clear_pocket 顶掉 ——
+ *   这就是第 60 代要堵的那半条活锁。
+ *
+ * ── 第 58 代最后 11 秒的黑盒（活锁的完整波形）─────────────────────
+ *   [-11.0s] 1.37m  nav_head {dir:N, dist:12, run:true}
+ *   [-10.8s] 0.93m  combat_stance clear_pocket
+ *   [- 9.3s] 1.55m  nav_head run:true
+ *   [- 8.3s] 0.45m  combat_stance clear_pocket
+ *   两条分支每 1~1.5 秒互相 abort 一次，clear_pocket 的相序永远从头再来，
+ *   一次都没跑完整 → 流血 1 → 5 处、感染 1 → 6 处，人就死在 0.2~1.5 米之间。
+ *
+ *   来源有两个，各占一半：
+ *     · guard 的默认撤离分支（第 59 代已堵：ARM_REACH 圈内只返回 combat_stance，
+ *       peel 无条件续租，不再有「没进展就投降」的出口）；
+ *     · **本文件的规则 ①②**（第 60 代堵）：被两只以上围着 / 低血 / 伤口敞着时，
+ *       它完全不看距离就调 fleeStep 发 nav_head run:true。僵尸贴到 0.5 米时，
+ *       那条命令的净位移是 0（冲刺在 1.3 米内净位移为 0，第 54/55/57/58 代各验证一次），
+ *       唯一的实际效果是 abort 掉 guard 刚续上的 combat_stance。半条活锁就够致死了。
+ *
+ * ── 这条硬线的数字从哪来（别再各写一份）──────────────────────────
+ * 1.7 米是 guard 与 tactics 必须共用的**同一条线**：两边各自拍一个数（1.6 / 1.7 / 2.0）
+ * 就会在两条线之间裂出一条「谁都不管」的缝，活锁原样回来。
+ *
+ * 沙盒拒绝 import / require，reflex/*.js 之间也没有互相 import 的通道
+ * （唯一的共享通道 mem 是给状态与帧号用的，不该拿它传常量），
+ * 所以跨模块共享常量的唯一合法去处是**扁平的 lib 命名空间**
+ * （全仓教训 knowledge/lib_namespace.md：lib.weapon / lib.doors / lib.stamina 这些
+ *   子盒子从来不存在，导出一律直接挂在 lib 顶层）。
+ *
+ * 于是数字的家只有一个：**lib/reach.js**（ARM_REACH = 1.7、armReach()、inArmBand()）。
+ * 本文件先取 lib.inArmBand(dist)，取不到再取 lib.armReach() / lib.ARM_REACH 自己比 ——
+ * **一个字面数字都不重写**。只有连 lib/reach 都取不到（病态加载顺序）时，
+ * 才按「只要附近有真威胁就保守让路」处理：让路的代价是多走几步，
+ * 发一条净位移为零的 nav_head 的代价是被咬死。
  *
  * ── 第 54 代修的账：那个「让路闸」因为单位错配，从上代起一次都没生效 ──────
  * 第 53 代把让路闸写成这样：
@@ -43,7 +88,7 @@
  * 另外第 54 代把本地脱离也接上同一份耐力闸门（lib.flee.escapePace）：
  * guard 松手后由 tactics 接管的那一段，同样不该在耐力见底时烧 run:true。
  *
- * ── 第 56 代（本次改的一笔）：「能不能打死」不许再各写一份 ────────────
+ * ── 第 56 代：「能不能打死」不许再各写一份 ────────────
  * 规则 ③ 的准入原来在本文件里另有一份 canKillNow，与 reflex/guard.js 逐字相同：
  *     if (!lib.weapon || typeof lib.weapon.usableForCombat !== "function") return true;
  * 而 **lib 是扁平命名空间**（每个 lib/*.js 的导出直接挂在 lib 上，
@@ -64,8 +109,12 @@
 
 /** 姿态准入的**唯一**人数口径：这个半径内「站着」的真威胁有几只。 */
 const STANDING_RADIUS = 3.5;
-/** 最近那只到这个距离以内、或引擎说 meleeReachable，才算「已经在伸手范围内」。 */
-const ARM_REACH = 1.6;
+/**
+ * 规则 ③ 的「已经在伸手范围内」：引擎说 meleeReachable，或最近那只到了这条线。
+ * ★ 这条 1.6 是规则 ③ 自己的历史阈值（姿态准入），**不是**贴身硬线；
+ *   贴身硬线是 lib/reach 的 1.7，两者用途不同、不许互相顶替。
+ */
+const STANCE_REACH = 1.6;
 /** 四面无路时的最后一道门：僵尸贴到这么近才谈应急姿态。 */
 const EMERGENCY_REACH = 1.0;
 /** 出了这条线就不归 tactics 管（远处的威胁交给技能和 guard 的接近线）。 */
@@ -95,6 +144,11 @@ const FLEE_DIST_MID = 18;
 const FLEE_DIST_MAX = 20;
 /** 合法罗盘方位（顺手当 sectors 的过滤表用）。 */
 const RUN_DIRS = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: true, NW: true };
+/**
+ * 第 60 代：贴身圈内被让路时写进 reason 的唯一标记。
+ * 黑盒靠它核对「这一帧 tactics 主动闭嘴了」——静默必须留痕。
+ */
+const ARM_BAND_DEFER = "arm_band_defer_to_guard";
 
 function numOrNaN(value) {
   const number = Number(value);
@@ -114,6 +168,64 @@ function tickOf(raw) {
 function frameOf(raw) {
   const frame = numOrNaN(raw && raw.control && raw.control.frame);
   return frame;
+}
+
+/**
+ * 第 60 代：贴身硬线的值 —— **只从 lib/reach 取，本文件不持有数字**。
+ *
+ * 取用顺序（先命名空间、再扁平，命中即短路；见 knowledge/lib_namespace.md）：
+ *   lib.reach.armReach() → lib.armReach() → lib.ARM_REACH
+ * 三条都取不到就返回 NaN，由 inArmBand 决定保守方向。
+ */
+function armReachLine() {
+  const ns = typeof lib !== "undefined" && lib ? lib : null;
+  if (ns === null) return NaN;
+
+  const nested = ns.reach && typeof ns.reach === "object" ? ns.reach : null;
+  if (nested !== null && typeof nested.armReach === "function") {
+    const value = Number(nested.armReach());
+    if (Number.isFinite(value) && value > 0) return value;
+  }
+  if (typeof ns.armReach === "function") {
+    const value = Number(ns.armReach());
+    if (Number.isFinite(value) && value > 0) return value;
+  }
+  const flat = Number(ns.ARM_REACH);
+  if (Number.isFinite(flat) && flat > 0) return flat;
+
+  return NaN;
+}
+
+/**
+ * 第 60 代：这个距离是不是已经落在**贴身硬线**（1.7 米）以内。
+ *
+ * 优先直接用 lib/reach 的 inArmBand（同一份判据，含「<=」的口径），
+ * 拿不到就退到 armReachLine() 自己比 —— 数字仍然只有 lib 那一份。
+ *
+ * 两处「不确定」的处置，方向都是**偏向让路**：
+ *   · 距离读不到（NaN / 缺字段）→ 不算贴身（不许在没有任何威胁时把方向盘锁死）；
+ *   · 硬线的值读不到（病态加载顺序）→ 只要附近有真威胁就当真贴身。
+ * 让路的代价是多走几步；发一条净位移为零的 nav_head 的代价是被咬死在 0.4 米上。
+ */
+function inArmBand(distance) {
+  const ns = typeof lib !== "undefined" && lib ? lib : null;
+  if (ns !== null && typeof ns.inArmBand === "function") {
+    return ns.inArmBand(distance) === true;
+  }
+  if (!Number.isFinite(distance)) return false;
+  const line = armReachLine();
+  if (!Number.isFinite(line)) return true;
+  return distance <= line;
+}
+
+/**
+ * 第 60 代：贴身圈里「把方向盘让给 guard」的唯一出口。
+ * 命中返回 { action: null, reason: ARM_BAND_DEFER }，否则返回 null。
+ */
+function deferToGuard(info) {
+  if (!info || !Number.isFinite(info.nearest)) return null;
+  if (!inArmBand(info.nearest)) return null;
+  return { action: null, reason: ARM_BAND_DEFER };
 }
 
 /** 生命：只认真数字；读不到返回 NaN（「不知道」不等于「快死了」，也不等于「满血能打」）。 */
@@ -405,6 +517,18 @@ function stanceStep(raw, memo, tick, reason) {
   };
 }
 
+/**
+ * 规则 ④ 的应急姿态（四面没路时的最后一张牌）。
+ * 第 60 代把它抽成一个函数，好让「贴身圈让路」那条分支原样保留这张牌 ——
+ * 它下发的是 combat_stance，不是 nav_head，本来就不在活锁里。
+ */
+function emergencyStance(raw, info, memo, tick, crowded) {
+  if (crowded) return null;
+  if (!Number.isFinite(info.nearest) || info.nearest > EMERGENCY_REACH) return null;
+  if (info.standingNear > 1) return null;
+  return stanceStep(raw, memo, tick, "last_stand_no_escape");
+}
+
 export function step(view, raw, mem) {
   const memo = mem || {};
   const tick = tickOf(raw);
@@ -435,26 +559,44 @@ export function step(view, raw, mem) {
       // 不改方向、不重发、不顶掉正在跑的那一脚 —— 那正是第 53 代最后 30 秒的死法。
       return { action: null, reason: "guard_flee_in_charge" };
     }
+
+    // ★★ 第 60 代：贴身硬线以内**一律不发 nav_head**。
+    //   guard 侧照旧只做轻量兜底，却在这条线上把「只发 combat_stance」写成了铁律，
+    //   而且贴身圈里最有效的撤离是 peel（0.4 米 → 7.86 米，四代实测）。
+    //   所以这条线以内，方向盘完全归 guard —— 这里连一条净位移为零的
+    //   nav_head run:true 都不许发出去，否则就是把 guard 刚续上的姿态 abort 掉。
+    const defer = deferToGuard(info);
+    if (defer !== null) {
+      // 唯一例外：四面真的没路时的应急姿态（规则 ④，下发的是 combat_stance）。
+      const lastStand = emergencyStance(raw, info, memo, tick, crowded);
+      if (lastStand !== null) return lastStand;
+      return defer;
+    }
+
     const reason = crowded ? "crowded_break_out" : (bleeding ? "wounded_break_out" : "low_health_break_out");
     const move = fleeStep(raw, sectors, memo, tick, reason, pace);
     if (move !== null) return move;
 
     // 规则 ④：四面确实没有可跑的扇区，才允许一次应急姿态 ——
     // 而且被两只以上围住时这条不生效（① 是绝对的）。
-    if (!crowded && info.nearest <= EMERGENCY_REACH && info.standingNear <= 1) {
-      return stanceStep(raw, memo, tick, "last_stand_no_escape");
-    }
+    const lastStand = emergencyStance(raw, info, memo, tick, crowded);
+    if (lastStand !== null) return lastStand;
     return { action: null, reason: "no_escape_route" };
   }
 
   // 规则 ③：近战可达 / 1.6 米内、站着的恰好 1 只、血 > 70、伤口干净、武器真能打死东西。
   //   lethal 只来自 lib.canKillHeld（第 56 代：判据取不到时为 false，
   //   煎锅 / 菜刀 / 螺丝刀一律不进来，改走下面的拉开分支）。
-  const inReach = info.nearestMelee === true || info.nearest <= ARM_REACH;
+  const inReach = info.nearestMelee === true || info.nearest <= STANCE_REACH;
   const mayStance = inReach && info.standingNear === 1 && fitToFight && !bleeding && lethal;
 
   if (!mayStance) {
     if (guardInCharge) return { action: null, reason: "guard_flee_in_charge" };
+    // ★ 第 60 代：「打不了就别站桩」这条拉开分支同样受贴身硬线约束。
+    //   1.6~1.7 米这一段最容易裂成「guard 认为归它、tactics 认为归自己」的缝，
+    //   上一代那两次致命 nav_head（1.37 / 1.55 米）就是从这里出去的。
+    const defer = deferToGuard(info);
+    if (defer !== null) return defer;
     // 打不了就别站桩：贴到 3.5 米内一律先拉开（同样限流 + 航向锁存）。
     const move = fleeStep(
       raw, sectors, memo, tick,
@@ -470,7 +612,10 @@ export function step(view, raw, mem) {
 
 export const CONSTANTS = {
   STANDING_RADIUS: STANDING_RADIUS,
-  ARM_REACH: ARM_REACH,
+  /** 规则 ③ 的姿态准入半径（1.6，历史阈值，不是贴身硬线）。 */
+  STANCE_REACH: STANCE_REACH,
+  /** 第 60 代：贴身硬线，值与 lib/reach.js 同源（黑盒对账用，不参与本文件判定）。 */
+  ARM_REACH: armReachLine(),
   EMERGENCY_REACH: EMERGENCY_REACH,
   ENGAGE_LINE: ENGAGE_LINE,
   HEALTH_FLOOR: HEALTH_FLOOR,
@@ -482,4 +627,6 @@ export const CONSTANTS = {
   STANCE_STICKY_MS: STANCE_STICKY_MS,
   FLEE_DIST_MIN: FLEE_DIST_MIN,
   FLEE_DIST_MAX: FLEE_DIST_MAX,
+  /** 第 60 代：贴身圈内主动闭嘴时写进 reason 的标记。 */
+  ARM_BAND_DEFER: ARM_BAND_DEFER,
 };
