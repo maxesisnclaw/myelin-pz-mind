@@ -12,9 +12,9 @@
       "summary": "第 72 代实测：从 (2159,6113) 出发，最近的 5 个地标全是 kind=junkyard（废车场/汽修，引擎事实：默认 0 容器、桥不扫车厢、空手勿去），lib.nearestLandmarkDir 把它们当成建筑方向，search_area 的 wanderDir 一路指向东南 sectors.SE（…"
     },
     "lib/items.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "实测 maxRange<1.1 的近战武器整代击杀恒为 0（厨房刀 0.9 反复空挥、管钳 1.1 单代 9 杀零伤），空手 meleeReach 即 1.1。原逻辑只用武器分判定，匕首(0.349)刚过 needScore(0.33) 就会被捡起并装备，导致整代空挥被咬。加入 MELEE_MIN_RANGE 硬底线…"
+      "summary": "第 69 代实测：民居 dresser 里躺着 M1911(maxDamage 1.2, 10/10) + 盒装 .45 子弹，旁边货架有急救箱、衣柜有两卷窗帘布(RipSheets)，而 loot_building 跑了 17 个容器只捡到豌豆。根因是 lootGrade 只会给近战武器打分：weaponScore…"
     },
     "lib/menu.js": {
       "version": 1,
