@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 51,
+      "version": 52,
       "revertCount": 3,
-      "summary": "第 53 代最后 30 秒轨迹显示：-9.6s 角斗脱离分支下发 SW、-8.6s 默认逃跑分支下发 S、-7.4s 又 SW、-7.1s 又 SW，1 秒内两次 abort 自己刚下发的 nav_head。原因是 ARM_REACH 内的默认逃跑路径缺少第 49 代为 2.2~5 米档加的「已在移动且威胁未逼近就不…"
+      "summary": "第 54 代手里是杠铃（minDamage 1.8，远超 lib/weapon 的 0.9 致死门槛），是本世界第一次真正持有致命武器，却一刀没挥出去就被咬死。最后 30 秒轨迹：[-9.5s] 下发 nav_head N8 run:false，[-7.7s] 改成 nav_head W12 run:true，此后 …"
     },
     "reflex/tactics.js": {
       "version": 16,
