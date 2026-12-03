@@ -250,6 +250,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "上一代死于「有伤口时全屋没布」；make_bandage 只看伤口，永远不会在没伤时备货。本技能由预防触发（完全不读 injuries），用 lib.loot.tierOf / lib.isDressingItem 统一判据清点与选货，先撕包里的可撕布料、再翻 8 格内容器，撕布只认探针读到的 ISInventory…"
+    },
+    "skills/stop_bleeding.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "bandage 原语只认成品绷带（回 untreatedForLackOfBandages），而现场唯一还剩的布是 rippableWorn:\"RipClothing\" 的穿戴衣物与 rippable:\"RipSheets\" 的窗帘布。新增 stop_bleeding：先下一次 bandage，之后只要它报缺敷料就挑…"
     }
   }
 }
