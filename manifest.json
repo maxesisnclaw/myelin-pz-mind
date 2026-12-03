@@ -52,9 +52,9 @@
       "summary": "空闲期被尾随时的安静步行拉开"
     },
     "reflex/tactics.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "tactics_clear / tactics_peel 每帧重发 combat_stance 会重启上一个姿态，和 guard 抢方向盘。改为下发前调 lib.stanceGate：same 或 !ready 直接 return null 放弃本槽位，真正下发前 markStanceSent。与 guard.js …"
+      "summary": "tactics_clear 用 isCombatWeapon 卡绝对伤害，永远不会触发；同时血量体力用 numOf(state.bodyHealth,100)/numOf(state.endurance,1) 两套量纲混比。改用 lib.isViableWeapon + lib.healthPct/lib.endur…"
     },
     "skills/combat_engage.js": {
       "version": 1,
