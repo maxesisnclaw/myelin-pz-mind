@@ -52,9 +52,9 @@
       "summary": "空闲期被尾随时的安静步行拉开"
     },
     "reflex/tactics.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "tactics_clear 用 isCombatWeapon 卡绝对伤害，永远不会触发；同时血量体力用 numOf(state.bodyHealth,100)/numOf(state.endurance,1) 两套量纲混比。改用 lib.isViableWeapon + lib.healthPct/lib.endur…"
+      "summary": "tactics.js 的血量/体力阈值此前被拉到与 guard 同级的 80/55，且 staminaFloor 手写 0.25 小数；统一改为 lib.healthPct/lib.endurancePct 的百分数阈值 65/35（tactics 管中距离，比 guard 贴脸标准宽），并用 lib.toRatio…"
     },
     "skills/combat_engage.js": {
       "version": 1,
