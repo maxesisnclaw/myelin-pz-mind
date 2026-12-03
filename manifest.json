@@ -2,9 +2,9 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "shape() 归一化时没有透传 haveKey / canUnlock，导致 entryDashPlan 对「锁着但能开」的外墙门一律判 passable=false（entryCandidates 在原始字段上放行了这类门，归一化后却看不到了）。补上两个布尔字段，让唯一判据读到真实状态，不新增任何阈值。"
+      "summary": "新增纯函数 exitSafetyPlan(raw, exit)：只统计 state.nearestZombies 里 sameBuilding !== true（本楼外面）的僵尸，看 8 格内站立数、4 格内站立数与最近距离，返回 safe/crowded 与中文理由。这是「离楼硬安全闸」的唯一判据来源，供 trav…"
     },
     "lib/geo.js": {
       "version": 3,
