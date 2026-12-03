@@ -1,5 +1,5 @@
 /**
- * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 62 代）。
+ * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 63 代）。
  *
  * ── 四条硬规则（书写顺序 = 判定顺序）──────────────────────────────
  * ① 3.5 米内站着的真威胁 >= 2 只 → **绝不下发 combat_stance**，改下发一次
@@ -17,6 +17,36 @@
  *   凡是「跑」的出口（fleeStep）都要先过这道闸；命中就
  *   return { action: null, reason: "arm_band_defer_to_guard" }，
  *   把贴身圈的方向盘整个让给 reflex/guard.js 的 combat_stance 通道。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * ★★★ 第 63 代新增：**「室内 + 威胁全隔墙」闸门 —— 人在屋里，本文件什么都不发。**
+ *
+ * 现场铁证（第 62 代逐帧，照抄黑盒）：
+ *   (1) enter_building 回「门在 (2133,5908)，站在 (2134,5909)，状态确认室内，房间 hall，
+ *       门已经关上，僵尸视线被墙体截断」；
+ *   (2) 紧接着 transfer_item 连发两次都回 accepted:true，物品始终没落地
+ *       （inventory 7 → 8 件，只多了原本就在包里的辣酱罐头）；
+ *   (3) 黑盒紧接着是「打断了一个正在进行的长动作 unarmed_exit_run」，
+ *       state.isOutside 变回 true、x 从 2134 变成 2139.45；
+ *   (4) 那一帧最近三只：5.01 米 visible:false、5.93 米 visible:false（墙外失明）、
+ *       11.59 米 visible:true targetsPlayer:true（还在 11 米外）。
+ *
+ * 那一笔的首要责任在 guard（它自己发的 unarmed_exit_run），第 63 代已经在
+ * reflex/guard.js 里堵上。但**同一个洞在本文件里也开着**：规则 ① / ② 的每一个
+ * 出口都是 nav_head（15~20 格、run:true），只要出现「流血 / 低血 / 3.5 米内两只」，
+ * 本文件就会朝着 sectors 里最空的那一扇往外踢 —— 人刚关上的门就是被这一脚重新推开的。
+ * 而求值链里 guard 返回 action:null（= 我这一帧不动手）之后会**立刻问到本文件**，
+ * 所以「让技能拿到方向盘」这件事必须在这里也成立，不能只写在 guard。
+ *
+ * 判据（与 guard 同源，全仓只有一份实现）：
+ *   一、`info.nearest >= 贴身硬线`（值只从 lib/reach 取）—— 贴身档一寸不让，
+ *      这一档照旧交给 guard 的推搡 / grab_fight / 撤离；
+ *   二、`lib.indoorSafe(raw) === true` —— 人在室内（state.isOutside === false），
+ *      而且**每一只**威胁都被墙挡着（lib/threats 的口径：visible / sameBuilding /
+ *      sameRoom / meleeReachable / 楼层；贴身线也从 lib/reach 取）；
+ *   三、取不到 lib.indoorSafe 或读不到硬线 → 判据不成立（缺数据不许假装安全）。
+ * 命中 → return { action: null, reason: "indoor_walled_off_let_finish" }：
+ * 连 nav_head 都不发，让技能把柜子翻完、把货架上的武器搬进包。
  *
  * ══════════════════════════════════════════════════════════════════
  * ★★★ 第 62 代新增：**「hands_busy」闸门 —— 手上多秒动作在跑时不许发位移。**
@@ -88,8 +118,8 @@
  * 现在两边统一用帧号，窗口 GUARD_HANDOFF_FRAMES = 8 帧（4Hz → 2 秒）。
  *
  * ── 第 56 代：「能不能打死」不许再各写一份 ────────────
- * 规则 ③ 的准入曾经在本文件里另有一份 canKillNow，且用 `lib.weapon.usableForCombat`
- * 探测 —— lib 是扁平命名空间，`lib.weapon` 子对象不存在，于是 typeof 恒为失败
+ * 规则 ③ 的准入曾经在本文件里另有一份 canKillNow，且用 `lib.weapon.usableForCombat` 探测
+ * —— lib 是扁平命名空间，`lib.weapon` 子对象不存在，于是 typeof 恒为失败
  * → 任何手持武器都被判成致命武器（厨房刀 0.465、煎锅 0.45、螺丝刀 0.3 全过线）。
  * 现在唯一入口是 lib/weapon.js 的 **canKillHeld(raw)**，取不到时为 false（保守）。
  *
@@ -134,7 +164,16 @@ const RUN_DIRS = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: t
  */
 const ARM_BAND_DEFER = "arm_band_defer_to_guard";
 
-/* ── 第 62 代：手上多秒动作的保护（本版的正身）─────────────────── */
+/* ── 第 63 代：室内安全窗口（与 guard 同源，判据只有 lib/threats 那一份）── */
+
+/**
+ * 「室内 + 威胁全隔墙」时本文件主动闭嘴的 reason 标记。
+ * 黑盒对账：出现 indoor_walled_off_let_finish 就说明这一帧**没有** nav_head 出去 ——
+ * 那正是进屋翻柜子、搬货架上武器能成立的窗口。
+ */
+const INDOOR_WALLED_OFF = "indoor_walled_off_let_finish";
+
+/* ── 第 62 代：手上多秒动作的保护（本版保留）─────────────────── */
 
 /**
  * ★ 手上动作的保护线（米）：最近僵尸在这么远以外，就不许拿位移去打断它。
@@ -222,6 +261,58 @@ function deferToGuard(info) {
   if (!info || !Number.isFinite(info.nearest)) return null;
   if (!inArmBand(info.nearest)) return null;
   return { action: null, reason: ARM_BAND_DEFER };
+}
+
+/**
+ * ★★ 第 63 代：这一帧算不算「人在室内、而且每一只威胁都被墙挡着」。
+ *
+ * **判据只有一份，住在 lib/threats.indoorSafe(raw)**（第 63 代新出口）；
+ * 本文件绝不另写一份肉眼判断。取用顺序：扁平 lib.indoorSafe →
+ * 退一步 lib.threats.indoorSafe；两处都取不到、或调用抛错 → **false**
+ * （缺数据不许假装安全，老路照走）。
+ */
+function indoorSafeOf(raw) {
+  const ns = typeof lib !== "undefined" && lib ? lib : null;
+  if (ns === null) return false;
+  if (typeof ns.indoorSafe === "function") {
+    try {
+      return ns.indoorSafe(raw) === true;
+    } catch (error) {
+      return false;
+    }
+  }
+  const nested = ns.threats && typeof ns.threats === "object" ? ns.threats : null;
+  if (nested !== null && typeof nested.indoorSafe === "function") {
+    try {
+      return nested.indoorSafe(raw) === true;
+    } catch (error) {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * ★★ 第 63 代的唯一出口：**屋里关门就是安全窗口，本文件这一帧什么都不发。**
+ *
+ * 判据两条，缺一不可（顺序就是安全语义）：
+ *   一、`info.nearest >= 贴身硬线`（值只从 lib/reach 取；**读不到硬线就当作贴身**，
+ *      这一档一寸不让，照旧交给 guard 的推搡 / grab_fight / 撤离）；
+ *   二、`lib.threats.indoorSafe(raw) === true` —— isOutside === false 且每一只威胁
+ *      都被墙挡着（visible:false / sameBuilding:false / 别的楼层，且没有一只同屋、
+ *      够得到、或贴着窗）。
+ * 命中 → { action: null, reason: "indoor_walled_off_let_finish" }：
+ * 连 nav_head 都不发，让技能把柜子翻完、把货架上的武器搬进包。
+ * 现场证据（第 62 代：x 2134 → 2139.45、isOutside 变回 true、transfer_item 两次
+ * accepted 都没落地）写在文件头「第 63 代」那一节。
+ */
+function indoorWalledOffStep(raw, info) {
+  if (!info || !Number.isFinite(info.nearest)) return null;
+  const line = armReachLine();
+  // 读不到硬线 → 当作贴身（保守：保留原有全部抢占逻辑，不新增任何放行）。
+  if (!Number.isFinite(line) || info.nearest < line) return null;
+  if (!indoorSafeOf(raw)) return null;
+  return { action: null, reason: INDOOR_WALLED_OFF };
 }
 
 /** 生命：只认真数字；读不到返回 NaN（「不知道」不等于「快死了」，也不等于「满血能打」）。 */
@@ -583,6 +674,22 @@ export function step(view, raw, mem) {
   const handsBusy = handsBusyGuard(memo, raw, info);
   if (handsBusy !== null) return handsBusy;
 
+  /* ════════════════════════════════════════════════════════════════
+   * ★★★ 第 63 代：**室内 + 威胁全隔墙 → 本文件这一帧也不发位移。**
+   *
+   * 现场铁证（第 62 代）：进屋关门之后，那条「打断了一个正在进行的长动作
+   * unarmed_exit_run」把 x 从 2134 推到 2139.45、isOutside 变回 true，
+   * 正在跑的 transfer_item 连发两次都只回 accepted、物品始终没落地。
+   * guard 那一侧已经堵上（它自己的撤离分支），但本文件规则 ① / ② 的每个出口
+   * 同样是 15~20 格的 nav_head —— 流血 / 低血 / 3.5 米内两只时就会照发。
+   * 所以「进屋关门就是安全窗口」这件事必须在这里也成立。
+   *
+   * 判据与 guard 同源：贴身硬线（值只从 lib/reach 取）之外 + lib.threats.indoorSafe。
+   * 贴身档（含读不到硬线的病态情况）一律不进这一支，推搡 / 打 / 撤离逐字不变。
+   * ════════════════════════════════════════════════════════════════ */
+  const indoorWalled = indoorWalledOffStep(raw, info);
+  if (indoorWalled !== null) return indoorWalled;
+
   const health = healthOf(view, raw);
   const fitToFight = Number.isFinite(health) && health > HEALTH_FLOOR;
   const bleeding = openWound(raw);
@@ -672,6 +779,12 @@ export const CONSTANTS = {
   FLEE_DIST_MAX: FLEE_DIST_MAX,
   /** 第 60 代：贴身圈内主动闭嘴时写进 reason 的标记。 */
   ARM_BAND_DEFER: ARM_BAND_DEFER,
+  /**
+   * ★★ 第 63 代：**室内 + 威胁全隔墙 → 本文件也不发位移。**
+   * 黑盒对账：reason 里出现 indoor_walled_off_let_finish 就说明这一帧没有 nav_head 出去，
+   * 技能可以放心把柜子翻完、把货架上的武器搬进包。
+   */
+  INDOOR_WALLED_OFF: INDOOR_WALLED_OFF,
   /**
    * ★ 第 62 代：手上多秒动作的保护（撕布 / 包扎）。
    * 黑盒对账：reason 里出现 hands_busy_let_finish 就是它在起作用 ——

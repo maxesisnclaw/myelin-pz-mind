@@ -17,9 +17,9 @@
       "summary": "第 62 代逐帧现场：enter_building 进屋关门成功后，transfer_item 连发两次都 accepted 但物品没落地；黑盒随后是「打断了一个正在进行的长动作 unarmed_exit_run」，isOutside 变回 true、x 从 2134 到 2139.45；当时最近三只僵尸 5.01m…"
     },
     "reflex/tactics.js": {
-      "version": 21,
+      "version": 22,
       "revertCount": 0,
-      "summary": "第 62 代第二个结构性死因：guard 在贴身圈与空手脱离态里刻意返回 {interrupt:false, action:null}（意为「这一帧我不动手」），但求值链把 action:null 读成「方向盘空出来了」，于是 tactics 紧接着补一条 nav_head，把刚被受理的 ISHandcraftAct…"
+      "summary": "第 62 代那个洞在本文件里也开着：规则 ① / ② 的每个出口都是 15~20 格 run:true 的 nav_head，流血 / 低血 / 3.5 米内两只时会照发，而求值链在 guard 返回 action:null 后会立刻问到本文件——所以只在 guard 里堵，窗口仍然会被这一脚毁掉。新增 indoor…"
     },
     "reflex/motion.js": {
       "version": 14,
