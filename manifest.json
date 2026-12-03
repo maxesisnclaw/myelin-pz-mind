@@ -47,9 +47,9 @@
       "summary": "第 64/65 代死因之一是流血时没有干净敷料。让 idle 反射在「室内隔墙安全 + 干净敷料 0 + 身上有 rippableWorn 衣物」时自己走游戏右键菜单（interact_invoke，路径沿用 skills/first_aid.js 已验证的先脱再撕）撕布条；因反射拿不到菜单回执，用「命中过的槽位缓存…"
     },
     "reflex/motion.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "空闲期被尾随时的安静步行拉开"
+      "summary": "旧逻辑在有导航意图时仍反复下发 nav_head{dist:12}，导致整代 nav_goto/nav_head 全部 nav_failed、位移方向与目标相反、永远进不了建筑。改为：存在活着的 intent/导航器移动/未完成 activeMove 时无条件 return null 并记录 anchor；只有身体真…"
     },
     "reflex/tactics.js": {
       "version": 4,
