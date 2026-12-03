@@ -300,6 +300,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 58 代最后 11 秒的活锁有两个来源，guard 与 tactics 都要用「贴身 1.7 米」这条线来判；沙盒禁用 import/require，反射之间也没有传常量的通道，所以跨模块共享的唯一合法去处是扁平的 lib 命名空间。新增 lib/reach.js 作为这条硬线的唯一一份数字（ARM_REACH …"
+    },
+    "knowledge/long_haul.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 61 代现场实测：137 格超市之路因 trek 不带 skipEntrances 被入口提示反复改写目标而原地打转；NW 扇区 solid 墙只剩 7 格必须横向绕；弱武器被贴身咬时一次冲刺即可甩开；nearestZombies 混入 floor:1 的僵尸会误导逃跑判据。把这些收成一篇可照抄的规程。"
     }
   }
 }
