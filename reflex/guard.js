@@ -17,7 +17,7 @@
  * 于是「方向 N 被挡 → 位置没动 → 再算还是 N」形成一个稳定不动点，
  * 整个 10 秒都在重发同一条跑不动的意图。
  *
- * ── 所以这一版加了一本「跑不动」的账（stuckDirs）───────────────
+ * ── 这一版加了一本「跑不动」的账（stuckDirs）───────────────
  * 一、每次发出撤离意图时，记下 { dir, x, y, frame }。
  * 二、下一次要发撤离时先对账：如果上一脚发出去已经过 STUCK_FRAMES 帧，
  *     而人几乎没挪（< STUCK_MOVE 格）—— 那这个方位就是跑不动的，
@@ -27,6 +27,11 @@
  *     宁可试一条旧路，也绝不站在原地。
  * 四、账本按帧号过期：换了街区、或者 12 秒（约 48 帧）之后，
  *     不该还因为上一个拐角被挡而绕着某条路走。
+ * 五、**重发不等于重新计时**（这一版自查补的漏洞）：撤离意图每 4 帧会被
+ *     重发一次续租，如果每次都把记账的帧号刷成新的，elapsed 永远到不了
+ *     STUCK_FRAMES，账本一辈子不会触发 —— 那等于这个补丁不存在。
+ *     所以同一条方向、同一个出发点（位移仍 < STUCK_MOVE）时**保留最初的
+ *     帧号**；只有真的换方向、或者确实挪动了，才重新起算。
  *
  * ── 保留的三条硬规则 ──────────────────────────────────────────
  * 一、能跑就跑（默认路径）：贴到 2.2 米以内冲刺 12 格；2.2~5 米步行 8 格。
@@ -245,31 +250,45 @@ function reconcileStuck(memo, raw) {
   return dir;
 }
 
-/** 发出撤离意图并记账（记的是「这一脚朝哪儿、从哪儿出发、哪一帧」）。 */
+/**
+ * 发出撤离意图并记账。
+ * 关键：**同一条方向、仍然没挪动的重发不许刷新帧号** ——
+ * 否则每次续租都把时钟归零，STUCK_FRAMES 永远到不了，账本形同废纸。
+ */
 function issueEscape(memo, raw, action) {
   const params = (action && action.params) || {};
   const here = posOf(raw);
   const frame = frameOf(raw);
   const book = stuckBook(memo, raw);
+
+  // 从排好序的活路里取第一条没被拉黑的。
   const ranked = lib.flee && typeof lib.flee.escapeRanked === "function"
     ? lib.flee.escapeRanked(raw, { banned: book })
     : [];
-  // 避开账本里被拉黑的方向：从排好的顺序里挑第一条没被拉黑的。
   let dir = String(params.dir || "");
-  if (ranked.length > 0) {
-    for (const candidate of ranked) {
-      if (book[candidate] === true) continue;
-      dir = candidate;
-      break;
-    }
+  for (const candidate of ranked) {
+    if (book[candidate] === true) continue;
+    dir = candidate;
+    break;
   }
+
+  // 记账：只有换方向、或者确实挪动了，才重新起算时钟。
   if (here !== null) {
-    memo.guardEscapeAttempt = {
-      dir: dir,
-      x: here.x,
-      y: here.y,
-      frame: Number.isFinite(frame) ? frame : 0,
-    };
+    const previous = memo.guardEscapeAttempt;
+    const sameDir = previous && typeof previous === "object" && String(previous.dir || "") === dir;
+    const stillParked = sameDir
+      ? Math.sqrt(
+          Math.pow(here.x - Number(previous.x), 2) + Math.pow(here.y - Number(previous.y), 2)
+        ) < STUCK_MOVE
+      : false;
+    if (!stillParked) {
+      memo.guardEscapeAttempt = {
+        dir: dir,
+        x: here.x,
+        y: here.y,
+        frame: Number.isFinite(frame) ? frame : 0,
+      };
+    }
   }
   return { name: "nav_head", params: Object.assign({}, params, { dir: dir }) };
 }

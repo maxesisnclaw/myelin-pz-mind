@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 39,
+      "version": 40,
       "revertCount": 3,
-      "summary": "第 44 代黑盒：10 秒里 guard 每隔 1 秒重发同一脚 nav_head dir=N，而 N 扇区 nearestZombie=0.46，位置没变所以 escapeDir 每次算出来还是 N —— 撞墙成了稳定不动点。现在 guard 记账 guardEscapeAttempt{dir,x,y,frame}…"
+      "summary": "自查发现的漏洞：撤离意图每 4 帧续租一次，issueEscape 每次都把 guardEscapeAttempt 的 frame 刷成新值，elapsed 永远到不了 STUCK_FRAMES=8，拉黑逻辑永远不会触发；补上「同方向且位移仍 <1.2 格时保留最初帧号，只有换方向或真的挪动了才重新起算」。"
     },
     "reflex/tactics.js": {
       "version": 13,
