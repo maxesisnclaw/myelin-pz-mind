@@ -3,13 +3,16 @@ export const SKILL_META = {
   description:
     "Sweep a neighbourhood building by building: pick an unvisited building's exterior:true door/window, walk to it, " +
     "open the door or climb in (climb_window twice), run loot_building indoors, then leave through an exterior exit " +
-    "(climb twice + nav_goto one tile outside + verify isOutside). Keeps its own visited{} of building ids so the same " +
-    "house is never cleared twice. The last few tiles into a confirmed exterior door/window use a short dash " +
-    "(run:true, threatGuard:false) via lib.entryDashPlan so nav's 4.5-tile threat abort cannot bounce the player out of " +
-    "the doorway; long legs stay quiet with threatGuard:true. Doors only show up inside a 5-tile snapshot radius, so when " +
-    "there is no candidate it hops up to 12 times (14 tiles each) toward the nearest landmark and re-picks after every hop. " +
-    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a dasheable entrance " +
-    "is right there.",
+    "(climb once + nav_goto one tile outside + verify isOutside… see leaveBuilding). Keeps its own visited{} of " +
+    "building ids so the same house is never cleared twice. The last few tiles into a confirmed exterior door/window " +
+    "use a short dash (run:true, threatGuard:false) via lib.entryDashPlan so nav's 4.5-tile threat abort cannot " +
+    "bounce the player out of the doorway; long legs stay quiet with threatGuard:true. Doors only show up inside a " +
+    "5-tile snapshot radius, so when there is no candidate it hops toward the nearest landmark that actually has " +
+    "containers (lib.nearestExplorableLandmark: junkyards with 0 containers are excluded), re-picking after every hop; " +
+    "if that direction is too hot or no explorable landmark is known it pushes toward the calmest sector " +
+    "(lib.pickCalmDir: fewest zombies, something to break line of sight). " +
+    "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a dasheable " +
+    "entrance is right there.",
   params: {
     maxBuildings: "how many buildings to fully search (default 6)",
     maxContainers: "containers per building handed to loot_building (default 12)",
@@ -26,7 +29,8 @@ const LEAVE_ATTEMPTS = 2;
 // 原始 doors 快照是固定 5 格半径的（实测 doors.radius = 5）。人站在空地/街心时
 // doors.doors 直接是空数组，pickEntry 必然 null —— 这不是「这一片没楼」，只是「五格内没楼」。
 // 旧版 wandered >= 2 就 break，实测整趟 0 栋房子。现在给足 12 段路，每段 14 格，
-// 而且是朝最近的地标（教堂/超市/警局都是建筑群）推，走到哪儿五格内自然会冒出新的门窗。
+// 而且是朝最近的「有容器可搜」的地标（教堂/超市/警局都是建筑群）推，
+// 走到哪儿五格内自然会冒出新的门窗。
 const WANDER_LIMIT = 12;
 const WANDER_HOPS = 14;
 
@@ -92,24 +96,15 @@ function pickEntry(raw, visited, blocked) {
 }
 
 // ── 探路方向 ────────────────────────────────────────────────────────────────
-// 首选最近地标的方向（地标全是建筑：教堂/超市/警局/诊所…），
-// 但如果那个扇区贴脸有墙或者有僵尸，就用 pickTravelDir 绕一点、仍然大体对准地标。
+// 首选最近「有容器可搜」地标的方向，但下面三种情况会改写它：
+//   1) 那个扇区贴脸有实心障碍；
+//   2) 那个扇区是尸群扇区（第 72 代实测：sectors.SE zombies=10 / nearestZombie=6.76，
+//      人被 peel 甩来甩去，整代一栋楼都没进）；
+//   3) 根本没有合格地标（城区边缘整片废车场把民居挤出最近 12 个名字时就是这个场景）。
+// 第 3 种走 lib.pickCalmDir：僵尸最少、有墙/障碍可挡的那一侧。
 function nearestLandmark(raw) {
-  const marks = lib.asList(raw && raw.landmarks);
-  if (marks.length === 0) return null;
-  const pos = lib.playerPos(raw);
-  let best = null;
-  let bestDist = Infinity;
-  for (let i = 0; i < marks.length; i += 1) {
-    const mk = marks[i];
-    if (!mk || typeof mk !== "object") continue;
-    const dist = lib.dist2d(pos.x, pos.y, lib.numOf(mk.x, pos.x), lib.numOf(mk.y, pos.y));
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = mk;
-    }
-  }
-  return best;
+  // 只用「有容器可搜」的地标（废车场 0 容器，空手勿去，见 knowledge/engine_facts.md 第 2 条）。
+  return lib.nearestExplorableLandmark(raw, []);
 }
 
 function dirTooHot(raw, dir) {
@@ -122,20 +117,35 @@ function dirTooHot(raw, dir) {
   const zombies = lib.numOf(sec.zombies, 0);
   const nearZ = Number(sec.nearestZombie);
   if (zombies > 0 && Number.isFinite(nearZ) && nearZ < 6) return true;
+  // 密集扇区（3 只以上、最近的还在 9 格内）不往里推：那不是「路过」，那是终点在尸群里。
+  if (zombies >= 3 && (!Number.isFinite(nearZ) || nearZ < 9)) return true;
   return false;
 }
 
 function wanderDir(raw) {
-  const lmDir = lib.nearestLandmarkDir(raw, []); // 空数组 = 不限种类
-  if (lmDir && !dirTooHot(raw, lmDir)) return lmDir;
+  const pos = lib.playerPos(raw);
   const mark = nearestLandmark(raw);
+  const lmDir = mark
+    ? lib.dirBetween(pos.x, pos.y, lib.numOf(mark.x, pos.x), lib.numOf(mark.y, pos.y))
+    : lib.nearestLandmarkDir(raw, []);
+
+  if (lmDir && !dirTooHot(raw, lmDir)) return lmDir;
+
+  // 直着对准地标太凶：沿同一大方向绕开（pickTravelDir 对僵尸扇区扣分很重）。
   if (mark) {
     const refined = lib.pickTravelDir(raw, lib.numOf(mark.x, 0), lib.numOf(mark.y, 0));
     if (refined && !dirTooHot(raw, refined)) return refined;
   }
+
+  // 没有合格地标可参考（或地标方向整片都是尸群）：挑僵尸最少、有墙能挡的一侧。
+  const calm = lib.pickCalmDir(raw, {});
+  if (calm && !dirTooHot(raw, calm)) return calm;
+
+  // 再退一步：朝有墙/有门的方向（能早点把视线切断）。
   const shelter = lib.pickShelterDir(raw, {});
   if (shelter && !dirTooHot(raw, shelter)) return shelter;
-  return lmDir || lib.pickEscapeDir(raw, null) || "N";
+
+  return calm || shelter || lib.pickEscapeDir(raw, null) || "N";
 }
 
 function freshDoor(raw, objectKey) {
@@ -386,8 +396,8 @@ export function* run(params, ctx) {
     const dashPlan = pick === null ? null : lib.entryDashPlan(raw, pick.entry);
 
     // 终止 3：6 格内站着 3 只以上僵尸，街区不是现在该扫的地方。
-    // 例外：8 格内就有一扇已确认可通的外墙门/窗（dashPlan.dash）—— 这正是「被尸群挡在门口」
-    // 的场景，此时把尸群当成进屋的理由而不是撤退的理由，让人冲进去关门脱战。
+    // 例外：8 格内就有一扇已确认可通的外墙门/窗（dashPlan.dash）—— 这正是「被尸群挡在门口」的
+    // 场景，此时把尸群当成进屋的理由而不是撤退的理由，让人冲进去关门脱战。
     // 没有这条例外，第 71 代实测就是：门前 4 只站立僵尸 → 立刻 return done → 前台的技能链
     // 又把身体送回门口 → 再次 done，一小时下来一栋楼都没进。
     const threats = lib.activeThreats(raw);
@@ -421,10 +431,10 @@ export function* run(params, ctx) {
 
     if (pick === null) {
       // 没候选 ≠ 没楼：doors 快照只有 5 格半径，站在空地/街心时它永远是空的。
-      // 所以朝最近的建筑地标一路走，每走一段都回到循环顶部重读快照、重新 pickEntry。
+      // 所以朝最近的「有容器可搜」地标一路走，每走一段都回到循环顶部重读快照、重新 pickEntry。
       if (wandered >= WANDER_LIMIT) {
         lastReason = lastReason ||
-          "朝地标走了 " + wandered + " 段（每段 " + WANDER_HOPS + " 格）仍没有没搜过的建筑门窗";
+          "朝可搜地标走了 " + wandered + " 段（每段 " + WANDER_HOPS + " 格）仍没有没搜过的建筑门窗";
         break;
       }
       wandered += 1;
