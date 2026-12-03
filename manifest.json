@@ -97,9 +97,9 @@
       "summary": "第 73 代死因：离楼时一步踏到室外 (2099,6004)，15 只僵尸在 0.2 格内被咬死。travel 的 tryExteriorExit 现在在三个时点（走过去之前、走到门口开门之前、迈出门槛之前）都调用 lib.exitSafetyPlan；crowded 的开口连走过去都不去，改用下一个通外开口，一轮全…"
     },
     "knowledge/engine_facts.md": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "第 66 代最致命的结构性问题：反射的下发优先级高于技能导航意图，任何「僵尸在附近就持续下发移动」的反射都会让角色永远无法进入建筑（nav_goto/nav_head 全 nav_failed、navigator.reason 反复 stuck、位移方向与目标相反）。补记实测证据与四条铁律，供后续世代所有移动类反射遵…"
+      "summary": "把第 68 代「墙内 15 只隔墙安全、一步踏出室外 0.2 格被咬死」的机械原因写成引擎事实与代码契约：doors 快照只有 5 格半径导致通外门常不在表内（内部门被误当出口转了 60 秒）、同一距离数值在墙内外语义相反（所以出门判定必须独立于挑出口），并固定 exitSafetyPlan 的阈值（8 格 ≤3、4…"
     },
     "knowledge/survival_playbook.md": {
       "version": 7,
