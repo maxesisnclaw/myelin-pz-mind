@@ -230,6 +230,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "guard / tactics / motion 三处各自拿着一套「僵尸靠近就收队」的距离线（1.5 / 2.5 / 3.5 / 4 米），实测这些线在常态尾随下恒为真，导致每 2–3 秒白打断一次移动、血量却从未掉。把「真危险」的阈值收敛成全仓唯一一份纯函数判据，供三个反射共用，避免再出现两份口径。"
+    },
+    "lib/weight.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Brandon 死时 inventoryWeight 11.51 而 maxWeight 掉到 11，长期超重导致移速被拖慢、同速僵尸总能贴上；全仓没有任何槽位会把包袱卸掉。新增 lib/weight.js 作为唯一的减重口径（软线 maxWeight*0.85、扔货顺序、保命禁扔清单），价值一律复用 lib/loo…"
     }
   }
 }
