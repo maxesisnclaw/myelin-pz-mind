@@ -182,9 +182,9 @@
       "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
     },
     "skills/trek.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "同一代的小修：recheckEntrance 原来把 entryVerdict 问了两遍（判 ok 一次、取原因又一次），改成只问一遍；另外 idleSpins 只在入口切换上加、从不清零，长路上会慢慢攒到上限，现在每走成一段就清零，让它真正只统计「连着没走动」的回合。"
+      "summary": "长距离赶路被入口信号切碎：从 (2099,6032) 去超市 (2073,5959) 的 158 格，两趟分别走 86 格和 7 格就停在窗/门上。新增 skipEntrances 参数（默认 false 保持旧行为），为 true 时整趟不扫、不核、不换 goal，只朝 targetX/targetY 一段一段走。"
     },
     "skills/wall_follow.js": {
       "version": 2,

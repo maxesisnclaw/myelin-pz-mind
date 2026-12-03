@@ -9,7 +9,7 @@
  * 三、grid_survey 在一个 90×40 格的矩形里试了 8 段、被挡 10 次、两条轴都被墙顶住就收工，
  *    而那里其实是室外开阔地 —— 它被判「走不通」是因为把「一脚没走成」直接当成了「这一侧是墙」。
  * 四、两趟都在 (3255,5700) 这类地方收工报「被墙挡住」，
- *    可同一帧 sectors 显示八个方向里七向 firstWallDist=1 / blockedBy:"solid"，
+ *    可同一帧 sectors 显示八个方向里七向 firstWallDist=1 / blockedBy:\"solid\"，
  *    而 E / S / W 三向 clearDist=20 完全空旷；手动 nav_head 带 allowHop:true 就能跨矮栅栏走出去。
  *    也就是说：那不是墙，是**矮栅栏与院墙围出来的一格**。
  *
@@ -57,7 +57,7 @@
  *   交给 avoidBearing 下一段避开，不算「被打断」—— 否则正常逃跑也会被记成被咬。
  *   反过来，**这个方位干干净净走完一段就清零**（「连续」才算数），
  *   账本本身也按 raw.tick 在 4 分钟后过期 —— 换到别的街区，不该还被上一个街区的僵尸拖累。
- *   连着 3 段都在同一侧被咬断就如实收工（stopBy = "harass"），不拿人命去赌一条咬人的路。
+ *   连着 3 段都在同一侧被咬断就如实收工（stopBy = \"harass\"），不拿人命去赌一条咬人的路。
  * 五、收尾报告里带一句「绕僵尸绕了几段、哪个方向被降权」。
  *
  * ── 第 25 代：被追近了可以小跑 1–2 段 ────────────────────────
@@ -75,7 +75,7 @@
  * 其余硬规矩一个字没动：2 米内放弃整趟、2~6 米只提醒、门窗入口优先、
  * 一段 ≤ 20 格、连续 8 次真挡 / 连续 3 段被咬 / 段数 / 时间预算照旧收手。
  *
- * ── 第 26 代：入口信号必须先过门口判据（本次改的）───────────────
+ * ── 第 26 代：入口信号必须先过门口判据 ────────────────────────
  * 现场铁证：人在 (2159.5,6092.5) 的屋里，终点是 (2073,5959) 的超市（还有 130 多格），
  * 而 trek 把 goal 换成了 window:2159,6093 —— 那一扇在 doors 快照里写着
  * locked:true、climbable:false；于是一步没走就判「到了入口」，
@@ -100,6 +100,23 @@
  * （idleSpins，走成一段就清零），保证入口来回换也不会变成死循环 ——
  * 每圈仍然要么消耗一段、要么有上界。
  *
+ * ── 第 27 代：赶路可以整趟不听入口信号（skipEntrances）──────────
+ * 现场账本（这一次改的原因）：从 (2099,6032) 走回 (2073,5959) 的超市，直线 158 格。
+ *   trek 跑了两趟：第一趟走了 86 格，停在 (2099,6032) 的一扇**窗**上；
+ *   第二趟只走了 7 格，就停在 (2097,6026) 的一扇**门**上。
+ *   每碰到一扇门窗，goal 就被换成门口那两格；一到跟前（≤4 格）就当「找到入口」收工。
+ *   于是一条 158 格的路被切成几十趟，每趟都从「走 7 格」重新开始，永远走不到超市。
+ * 根因是**定位错了，不是判据错了**：第 26 代的 entryVerdict 只负责证明
+ *   「这扇门窗真的能过」，它从来没有说过「这趟的任务就是进这栋楼」。
+ *   赶路和进楼是两件不同的事 —— 长距离赶路要的是「别停」，
+ *   进楼是到站之后下一步的事（break_in / enter_and_loot 那些技能的事）。
+ * → 新增参数 **skipEntrances**（默认 false，旧行为一字不动）：
+ *   为 true 时本趟**完全不听** sectors 的门口 / 窗口 / 室内外门槛信号 ——
+ *   不扫候选、不核判据、不换 goal、也不做「已经在追的入口」那套每圈回收；
+ *   goal 从第一段到最后一段都只是 targetX/targetY，一段一段走过去。
+ *   收尾报告里会写明「整趟没听入口信号」，免得前台以为它忘了找门。
+ *   其余一切照旧：僵尸避让、小跑、贴墙滑行、真挡上限、赤脚自检、段数与时间预算。
+ *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
  *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
  *   ② 先问 avoidBearing：正对着的那条道有 12 米内真威胁、落点会擦身而过 → 换成偏转方位；
@@ -119,6 +136,7 @@
  *    段内等待有回合上限，整趟还有 maxMs 时间预算兜底，另外连续 8 次真挡就收手。
  *    第 24 代额外夹了一道：连着 3 段被僵尸咬断也收手 —— 同样是「有上界的收手」，不是死循环。
  *    第 26 代的入口丢弃 / 拉黑也有上界（丢 3 次就不再听入口信号，另有 IDLE_SPIN_LIMIT）。
+ *    第 27 代的 skipEntrances 只是把整条入口分支关掉，收手条件一条都没减少。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。
  */
@@ -128,41 +146,46 @@ export const SKILL_META = {
   description:
     "Long-haul walk to a far tile, one bearing leg at a time. Every leg is nav_head{dir, dist: legTiles(=20 max), " +
     "allowHop:true, allowWindow:true, threatGuard:false, bleedGuard:false} towards the 8-way compass bearing " +
-    "of the current goal, so low fences and openable windows stop counting as walls. **Entrance hints are only " +
-    "candidates (latest)**: after every leg the sectors are scanned for doorDist / windowDist / " +
-    "indoorOutdoorToggleDist, but a hint may only replace the goal after lib.doors.entryVerdict confirms the " +
-    "entry is really usable — barricaded entries, doors locked without a matching carried key, windows that " +
-    "cannot be climbed, entries on another floor, and entries the doors snapshot cannot even see are dropped on " +
-    "the spot and the walk simply continues towards the original goal (an indoorOutdoorToggle threshold with no " +
-    "door or window slab is a passable opening and does count). A candidate must also still advance towards the " +
-    "original goal to be worth a detour. An entrance that turns out locked while walking is dropped and the " +
-    "original goal resumes, an 'entrance' already underfoot without a single leg walked is dropped as useless, " +
-    "and after three drops entrances are ignored for the rest of the run. **Sprint in short bursts**: a leg is " +
-    "walked at run:false by default, but when state.endurance > 0.35 and the nearest real threat is within 12 m, " +
-    "that leg is issued with run:true to open the gap — at most two running legs in a row (the next leg is " +
-    "forced back to a walk), and it falls back to walking automatically as soon as the threat is farther than " +
-    "12 m or endurance drops to 0.35 or below. Barefoot (state.barefoot === true or state.shoesCondition === " +
-    "null) never runs, ever; wall-slide legs are always walked as well. **Zombie-aware bearing**: before each " +
-    "leg lib.threats.avoidBearing is asked first — when a real threat (targetsPlayer / meleeReachable / same " +
-    "room only, never wall-through straight distances) sits within 12 m inside ±45° of the goal bearing and the " +
-    "straight leg would pass within 6 m of it, the leg is turned to the ±45°/±90° bearing whose landing is " +
-    "farthest from that crowd while still advancing at least half a tile towards the goal. A bearing that got " +
-    "interrupted by zombies twice in a row (the leg was cut short by a zombie inside 2 m, or it fell short of " +
-    "half its length while a real threat was already inside 3 m, or a cancelled zombie_at_arm / melee action " +
-    "appeared right after the leg) is demoted and skipped next time; one clean leg clears the count and the " +
-    "ledger expires after four minutes of raw.tick. Three legs in a row bitten off on the same side ends the run " +
-    "honestly. **Barefoot self-check first**: when barefoot and the goal is farther than 60 tiles away, the " +
-    "whole run is refused on the spot — walking five hundred tiles barefoot is how the feet wear through, get " +
-    "infected and bleed the body to zero, and socks do not help because they do not fill the shoe slot. Barefoot " +
-    "trips within 60 tiles still run, but strictly at run:false in legs of at most 20 tiles. The coordinate is " +
-    "read back after each leg: a leg only counts as walked when the real displacement reaches half of the leg " +
-    "length; a leg that moved a little but still got closer to the goal simply continues to the next leg and " +
-    "records no obstacle; a leg that both fell short and left the walker within 2 tiles of where it started is a " +
-    "true block, and a true block first tries the two directions perpendicular to the goal bearing and slides " +
-    "along whichever one really moves, then re-aims. Eight true blocks in a row end the run with an honest 'wall " +
-    "in the way' report. Emits remaining tiles every 10 legs, stops and reports inside 4 tiles of the goal, " +
-    "gives up the whole run when a zombie is within 2 m while 2-6 m is only mentioned, always takes z from " +
-    "state.z, and is bounded by both maxLegs and a maxMs time budget so it can never loop forever.",
+    "of the current goal, so low fences and openable windows stop counting as walls. **skipEntrances=true keeps " +
+    "the goal fixed (latest)**: with that flag the whole run ignores every sectors door / window / " +
+    "indoorOutdoorToggle hint — nothing is scanned, nothing is verified, the goal is never swapped for a doorway " +
+    "and no entrance recheck runs — because walking a long way and entering a building are two different jobs " +
+    "(the field case: a 158-tile grocery trip was cut into dozens of 7-tile runs that each 'arrived at an " +
+    "entrance'). Default false keeps the older behaviour. **Entrance hints are only candidates by default**: " +
+    "after every leg the sectors are scanned for doorDist / windowDist / indoorOutdoorToggleDist, but a hint may " +
+    "only replace the goal after lib.doors.entryVerdict confirms the entry is really usable — barricaded entries, " +
+    "doors locked without a matching carried key, windows that cannot be climbed, entries on another floor, and " +
+    "entries the doors snapshot cannot even see are dropped on the spot and the walk simply continues towards the " +
+    "original goal (an indoorOutdoorToggle threshold with no door or window slab is a passable opening and does " +
+    "count). A candidate must also still advance towards the original goal to be worth a detour. An entrance that " +
+    "turns out locked while walking is dropped and the original goal resumes, an 'entrance' already underfoot " +
+    "without a single leg walked is dropped as useless, and after three drops entrances are ignored for the rest " +
+    "of the run. **Sprint in short bursts**: a leg is walked at run:false by default, but when state.endurance > " +
+    "0.35 and the nearest real threat is within 12 m, that leg is issued with run:true to open the gap — at most " +
+    "two running legs in a row (the next leg is forced back to a walk), and it falls back to walking " +
+    "automatically as soon as the threat is farther than 12 m or endurance drops to 0.35 or below. Barefoot " +
+    "(state.barefoot === true or state.shoesCondition === null) never runs, ever; wall-slide legs are always " +
+    "walked as well. **Zombie-aware bearing**: before each leg lib.threats.avoidBearing is asked first — when a " +
+    "real threat (targetsPlayer / meleeReachable / same room only, never wall-through straight distances) sits " +
+    "within 12 m inside ±45° of the goal bearing and the straight leg would pass within 6 m of it, the leg is " +
+    "turned to the ±45°/±90° bearing whose landing is farthest from that crowd while still advancing at least " +
+    "half a tile towards the goal. A bearing that got interrupted by zombies twice in a row (the leg was cut " +
+    "short by a zombie inside 2 m, or it fell short of half its length while a real threat was already inside " +
+    "3 m, or a cancelled zombie_at_arm / melee action appeared right after the leg) is demoted and skipped next " +
+    "time; one clean leg clears the count and the ledger expires after four minutes of raw.tick. Three legs in a " +
+    "row bitten off on the same side ends the run honestly. **Barefoot self-check first**: when barefoot and the " +
+    "goal is farther than 60 tiles away, the whole run is refused on the spot — walking five hundred tiles " +
+    "barefoot is how the feet wear through, get infected and bleed the body to zero, and socks do not help " +
+    "because they do not fill the shoe slot. Barefoot trips within 60 tiles still run, but strictly at run:false " +
+    "in legs of at most 20 tiles. The coordinate is read back after each leg: a leg only counts as walked when " +
+    "the real displacement reaches half of the leg length; a leg that moved a little but still got closer to the " +
+    "goal simply continues to the next leg and records no obstacle; a leg that both fell short and left the " +
+    "walker within 2 tiles of where it started is a true block, and a true block first tries the two directions " +
+    "perpendicular to the goal bearing and slides along whichever one really moves, then re-aims. Eight true " +
+    "blocks in a row end the run with an honest 'wall in the way' report. Emits remaining tiles every 10 legs, " +
+    "stops and reports inside 4 tiles of the goal, gives up the whole run when a zombie is within 2 m while 2-6 m " +
+    "is only mentioned, always takes z from state.z, and is bounded by both maxLegs and a maxMs time budget so " +
+    "it can never loop forever.",
   params: {
     targetX: "target tile x (required)",
     targetY: "target tile y (required)",
@@ -174,7 +197,9 @@ export const SKILL_META = {
     avoidZombies:
       "turn the leg away from a zombie crowd sitting inside ±45° of the goal bearing and within 12 m (default true)",
     sprintWhenChased:
-      "allow short run:true legs while a real threat is inside 12 m and endurance stays above 0.35, at most two in a row (default true)"
+      "allow short run:true legs while a real threat is inside 12 m and endurance stays above 0.35, at most two in a row (default true)",
+    skipEntrances:
+      "ignore every sectors door / window / indoorOutdoorToggle hint for the whole run and keep walking straight at targetX/targetY (default false); use it for long hauls, where entering a building is a separate job"
   }
 };
 
@@ -632,6 +657,8 @@ function recheckEntrance(raw, entrance, floor) {
  * 排序仍是「距离 + 种类代价」；被否掉的候选进 rejected（供上层打一行浮字说原因），
  * 第一个核过的才作为 signal 返回；一个都没有就是 null，调用方照旧朝原目标走。
  *
+ * 第 27 代：skipEntrances 为 true 时调用方根本不会调到这里（整趟不听入口信号）。
+ *
  * options: { here, goal, floor, banned }
  *   · goal   —— 原终点：候选必须朝它**推进**（比现在离终点更近）才值得换目标；
  *   · banned —— 本趟已被否掉 / 已丢掉的那些候选（键是 objectKey 或 "tile:x,y"）。
@@ -934,6 +961,8 @@ export function* run(params, ctx) {
   const avoidRepeat = options.avoidRepeatDir !== false;
   const avoidZombies = options.avoidZombies !== false;
   const sprintAllowed = options.sprintWhenChased !== false;
+  // 第 27 代：赶路模式。true = 整趟不听 sectors 的门口 / 窗 / 门槛信号，goal 永远是终点。
+  const skipEntrances = options.skipEntrances === true;
   const slideSpan = Math.min(SLIDE_MAX, Math.max(SLIDE_MIN, legTiles));
 
   const first = ctx.raw() || {};
@@ -977,11 +1006,13 @@ export function* run(params, ctx) {
 
   yield ctx.emit(
     "走长途：从 " + startText + " 去 " + goalText + "，还有 " + Math.round(startRemaining) +
-      " 格，一段 " + legTiles + " 格慢慢走（第 " + startFloor + " 层，矮栏和窗都敢过）",
+      " 格，一段 " + legTiles + " 格慢慢走（第 " + startFloor + " 层，矮栏和窗都敢过）" +
+      (skipEntrances ? "，这趟不听门口信号，直奔终点" : ""),
     "act"
   );
 
   // 当前目标：默认是终点；核过能进的入口才允许换成那一格（第 26 代）。
+  // 第 27 代：skipEntrances 为 true 时 goal 从头到尾都只是 originalGoal，一次都不换。
   let goal = { x: originalGoal.x, y: originalGoal.y };
   let goalNowText = goalText;
   let entrance = null;
@@ -1054,6 +1085,7 @@ export function* run(params, ctx) {
 
     // 第 26 代：已经在追的那个入口，每圈用最新快照再核一次。
     // 只有「门窗明确判死」（锁上 / 钉死 / 翻不过 / 换层）才丢；看不见不算证据。
+    // 第 27 代：skipEntrances 时根本不会有在追的入口，这一段自然不进来。
     if (entranceActive && entrance !== null) {
       const dead = recheckEntrance(raw, entrance, floorNow);
       if (dead !== "") {
@@ -1102,7 +1134,9 @@ export function* run(params, ctx) {
     warned = yield* warnGate(ctx, near, warned);
 
     // ④ 入口信号优先于终点 —— 但只有核过能进的入口才允许替换 goal（第 26 代）。
-    if (!entranceDisabled && !entranceActive) {
+    // 第 27 代：skipEntrances 为 true 时这一整块都不执行 —— 不扫、不核、不换 goal，
+    // 目的是让长路「别停」：赶路和进楼是两件事，进楼交给 break_in / enter_and_loot。
+    if (!skipEntrances && !entranceDisabled && !entranceActive) {
       const scan = entranceSignal(raw, {
         here: here,
         goal: originalGoal,
@@ -1340,6 +1374,8 @@ export function* run(params, ctx) {
     ? "，被僵尸咬断过的是往" + dirText(lastBittenDir) + "那条道"
     : "";
   const dropNote = entranceDrops > 0 ? "，路上丢掉 " + entranceDrops + " 个进不去的入口" : "";
+  // 第 27 代：明确说出「这趟根本没听入口信号」，免得前台以为它忘了找门。
+  const skipNote = skipEntrances ? "，整趟没听门口信号、只朝终点走" : "";
 
   // ④ 到了入口：如实把入口坐标交出去，这是这趟最值钱的产出。
   if (entrance !== null && leftCurrent <= ARRIVE_RADIUS) {
@@ -1351,7 +1387,7 @@ export function* run(params, ctx) {
 
   if (left <= ARRIVE_RADIUS) {
     return ctx.done("到了 " + endText + "，全程走了 " + walkedText + "、" + legsText + barefootTag +
-      detourNote + sprintNote + bittenNote + dropNote);
+      detourNote + sprintNote + bittenNote + dropNote + skipNote);
   }
 
   const entranceNote = entrance !== null
@@ -1364,7 +1400,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "僵尸贴到 " + metres(nearNow) + " 米，这趟放弃；在 " + endText + "，目标 " + goalNowText +
         "，还差 " + Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + dropNote + bittenNote + entranceNote
+        detourNote + sprintNote + dropNote + skipNote + bittenNote + entranceNote
     );
   }
 
@@ -1372,7 +1408,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "连着 " + bittenStreak + " 段都在往" + dirText(lastBittenDir) + "那一侧被僵尸咬断，这趟先停；在 " +
         endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) + " 格（已走 " +
-        walkedText + "、" + legsText + "）" + detourNote + sprintNote + dropNote +
+        walkedText + "、" + legsText + "）" + detourNote + sprintNote + dropNote + skipNote +
         "；换个方向绕，或者先清掉这一片再走" + entranceNote
     );
   }
@@ -1381,7 +1417,8 @@ export function* run(params, ctx) {
     const note = lastError !== "" ? "；最后一次驳回：" + lastError : "";
     return ctx.done(
       "被墙挡住：在 " + endText + "，目标 " + goalNowText + "，还差 " + Math.round(leftCurrent) +
-        " 格（连续 " + blocks + " 次真挡）" + note + detourNote + sprintNote + dropNote + entranceNote
+        " 格（连续 " + blocks + " 次真挡）" + note + detourNote + sprintNote + dropNote + skipNote +
+        entranceNote
     );
   }
 
@@ -1389,7 +1426,7 @@ export function* run(params, ctx) {
     return ctx.done(
       "时间预算用完，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
         Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + dropNote + entranceNote
+        detourNote + sprintNote + dropNote + skipNote + entranceNote
     );
   }
 
@@ -1397,14 +1434,14 @@ export function* run(params, ctx) {
     return ctx.done(
       "入口信号换了几轮都没走成一步，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
         Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-        detourNote + sprintNote + dropNote + entranceNote
+        detourNote + sprintNote + dropNote + skipNote + entranceNote
     );
   }
 
   return ctx.done(
     "段数到顶，还没到：在 " + endText + "，目标 " + goalNowText + "，还差 " +
       Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
-      detourNote + sprintNote + dropNote + entranceNote
+      detourNote + sprintNote + dropNote + skipNote + entranceNote
   );
 }
 
