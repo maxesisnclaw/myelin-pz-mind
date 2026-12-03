@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "本世实测推翻\"咬伤必死\"的旧结论（包扎后 bitten 转 false 且止血），并从源码确认 care_self 在 2.5m 内有僵尸就中止急救——这是下一世能活下来的关键量化条件。"
+      "summary": "本世形成完整对照实验：同样一次 first_aid 在 1.5~2.5m 内六次全失败，拉到 5.9m 后立刻成功；把这条量化门槛和\"撕布修敷料也受同一限制\"写清，供下一世直接照做。"
     }
   }
 }
