@@ -97,9 +97,9 @@
       "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "本世最后阶段的实测：血量 6% 时为了捡一个扳手停下，立刻被 12 只围住，血掉到 3%。把\"残血期只许逃跑、不许贪就近容器\"这条纪律写死，防止下一世重犯。"
+      "summary": "第 1 世黑盒轨迹暴露两个此前未记录的技术细节：①残血时在可通门窗旁边原地犹豫 5 秒，浪费了唯一活命窗口；②enter_building 的 nav_approach 失败后 door_toggle/climb_window 仍报 ok 但角色并未进屋，随后被护栏 peel 推进人堆咬死。另补充该街区 2030~2…"
     }
   }
 }
