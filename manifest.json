@@ -97,9 +97,9 @@
       "summary": "第 65 代实测：二楼卧室调用 travel 走 14 段净位移只有 5 格，因为技能无条件 yield nav_head，而上层窗 locked:true + climbable:false 翻不出去。新增 leaveBuilding 子流程（exitCandidates 排序 → nav_goto 到门口格让导航…"
     },
     "knowledge/engine_facts.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "上一轮约定要落地但未写：手枪压弹项只在弹匣独立躺在背包且枪上无弹匣时出现，顺序颠倒会死循环；同时记录弹匣 id 会变、菜单项在第 9 项之后、只读探测哨兵、以及近战武器装左手让战斗反射认得。"
+      "summary": "第 65 代 travel 在二楼卧室原地兜圈（14 段净位移 5 格）的根因是上层窗 locked:true + climbable:false，nav_head 无法下楼也无法翻窗。这条引擎事实跨世代都要用，记进 knowledge 而不是代码注释。"
     },
     "knowledge/survival_playbook.md": {
       "version": 2,
