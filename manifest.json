@@ -22,9 +22,9 @@
       "summary": "第 58 代最后 11 秒的活锁有两个来源：guard（第 59 代已堵）与 tactics 的规则 ①②③——它在被围 / 低血 / 有未包扎流血时完全不看距离就发 nav_head run:true，僵尸 0.5 米时那条命令净位移为零，唯一效果是 abort 掉 guard 刚续上的 combat_stance…"
     },
     "reflex/motion.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
+      "summary": "第57代最后30秒铁证：距离被 peel 拉到 7.39 米后（撒手是对的），整整 12 秒没有任何动作（遥测全是\"桥待命\"），僵尸从 7.4 米走回 0.46 米重新合围，空手被磨死。guard 只覆盖 5 米以内，5~9 米这条缝没人接手。motion 补上这条缝：无上层意图、人在室外、最近僵尸<=9 米且在逼近…"
     },
     "reflex/idle.js": {
       "version": 13,
