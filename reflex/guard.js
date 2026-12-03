@@ -1,139 +1,111 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 44 代重写：跑不动就换一条路）。
+ * reflex/guard.js —— 贴脸保命反射（第 45 代：加「退无可退就还手」）。
  *
- * ── 这一版要修的账 ─────────────────────────────────────────────
- * 第 41 代：僵尸 0.28–0.6 米连咬 5 秒，guard 每帧重发同一条 nav_head 并 abort 掉
- * 自己正在跑的移动，一步没挪，生命 90% → 0。
- * 第 43 代末段：tactics 给的是 run:false 步行 8 格（拉不开），随后 guard 切
- * clear_pocket，身体在 0.4~0.5 米原地站了 5 秒，伤口 1 → 7 处（含 Neck）。
- * 第 44 代末段（黑盒轨迹原文）：
- *   sectors: N{near 0.46} NE{near 0.81} E{zombies 0, low_fence@4}
- *            SE{near 0.64} S{near 0.11} SW{near 16.98} W{near 0.49} NW{near 9.52}
- *   [-10.0s] guard -> nav_head {"dir":"N","dist":12,"run":true}
- *   [-8.8s..-0.2s] 僵尸 0.5 → 0.24 米一路贴身，人一步没挪，
- *                  伤口 1 → 8 处，生命 100% → 47.3%。
- * 方向选错（挑了正对僵尸的 N）那一层已经在 lib/flee 第 44 代修好。
- * 这一层要修的是**撞墙之后不知变通**：输入没变，escapeDir 的输出就不会变，
- * 于是「方向 N 被挡 → 位置没动 → 再算还是 N」形成一个稳定不动点，
- * 整个 10 秒都在重发同一条跑不动的意图。
+ * ── 前几代修掉的账（保留，别回退）──────────────────────────────
+ * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
+ *          一步没挪，生命 90% → 0。→ 加 FLEE_COOLDOWN 限流，不重发、不顶掉自己。
+ * 第 43 代：still 用 run:false 步行 8 格拉不开，随后切 clear_pocket 原地站 5 秒，
+ *          伤口 1 → 7 处。→ 非贴身还手条件收窄（血量/伤口/只一只）。
+ * 第 44 代：方向选成正对僵尸的 N 扇区（nearestZombie 0.46），且「跑不动→重算还是 N」
+ *          形成稳定不动点。→ lib.flee 改按 near+open+crowd 打分（窄不再否决），
+ *          guard 加 stuck 账本按帧号拉黑跑不动的方位。
  *
- * ── 这一版加了一本「跑不动」的账（stuckDirs）───────────────
- * 一、每次发出撤离意图时，记下 { dir, x, y, frame }。
- * 二、下一次要发撤离时先对账：如果上一脚发出去已经过 STUCK_FRAMES 帧，
- *     而人几乎没挪（< STUCK_MOVE 格）—— 那这个方位就是跑不动的，
- *     记进 memo.guardStuckDirs（带帧号，STUCK_TTL 帧后过期）。
- * 三、撤离方向一律问 lib.flee.escapeRanked(raw, { banned })，按顺序取
- *     第一条没被拉黑的活路。全部拉黑时 lib.flee 会忽略黑名单重排 ——
- *     宁可试一条旧路，也绝不站在原地。
- * 四、账本按帧号过期：换了街区、或者 12 秒（约 48 帧）之后，
- *     不该还因为上一个拐角被挡而绕着某条路走。
- * 五、**重发不等于重新计时**（这一版自查补的漏洞）：撤离意图每 4 帧会被
- *     重发一次续租，如果每次都把记账的帧号刷成新的，elapsed 永远到不了
- *     STUCK_FRAMES，账本一辈子不会触发 —— 那等于这个补丁不存在。
- *     所以同一条方向、同一个出发点（位移仍 < STUCK_MOVE）时**保留最初的
- *     帧号**；只有真的换方向、或者确实挪动了，才重新起算。
+ * ── 第 45 代要修的账（本代真正的死因）──────────────────────────
+ * 黑盒末段（-13 s → 0 s）：
+ *   [-11.7s] guard -> nav_head {"dir":"NW","dist":8,"run":false} (zombie_near_retreat)
+ *   [-9.5s]  guard INTERRUPT zombie_at_arm_escape -> nav_head {"dir":"SW","dist":12,"run":true}
+ *   [-9.2s..-0.9s] 僵尸 0.32 → 0.30 → 0.31 → 0.33 → 0.44 米一路贴身，
+ *                   **guard 再无任何决策**，生命 91% → 44.9%，
+ *                   伤口 2 处 → 8 处（双手 / 双前臂 / 双上臂 / 上躯干 / 头），疼 100。
+ * 死因不是方向错了（第 44 代已修），是**「跑不掉」这个局面 guard 没有第三个选项**：
+ *   mayTradeBlows 规定「有未包扎的流血伤口 → 永远不许还手」。这条在 2~5 米时完全正确；
+ *   但两只僵尸已经贴到 0.55 / 0.69 米（meleeReachable:true）时，逃跑在物理上已不可能 ——
+ *   身体被顶住，nav_head 下去也挪不动。这时还在反复「跑」，等于把唯一能
+ *   打断接触的手段（近战）锁死，只能站着被吃。
+ *
+ * ── 这一版加的第三条规则：退无可退就还手（cornered）─────────────
+ * 判据只用可观测事实：
+ *   一、贴身圈 ≤ CONTACT_DIST(1.3 米) 内 ≥ 2 只真威胁 → 已经被夹住；
+ *   二、或贴身圈内 ≥ 1 只，且上一脚逃生被 reconcileStuck 记成「跑不动」→ 身体证明挪不动；
+ *   三、并且血量还撑得住（> CORNERED_MIN_HEALTH 10）—— 濒死时还手只是换个死法，仍优先跑。
+ * 满足就切 clear_pocket 打断接触，不受 woundedBadly 限制：被咬住不放时，
+ * 「不许换伤」是奢侈，先活下来才有伤口可谈。接触一解除立刻回到逃跑分支。
+ * 姿态仍带 STANCE_STICKY_FRAMES 粘滞，不会每帧重复下发。
+ *
+ * ── 性能（5ms 硬预算）─────────────────────────────────────────
+ * 第 45 代第一次提交就是因为超预算被门禁拒了。现在**整帧只扫一遍**
+ * nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 / 1.3 米内只数 /
+ * 最近那只是否倒地或近战可达，不再反复调 hostilesWithin。
+ * 对账（reconcileStuck）每帧只做一次，结果传给后面的分支复用。
  *
  * ── 保留的三条硬规则 ──────────────────────────────────────────
- * 一、能跑就跑（默认路径）：贴到 2.2 米以内冲刺 12 格；2.2~5 米步行 8 格。
- *     两条都按 FLEE_COOLDOWN 限流，不重发、不顶掉自己正在跑的位移。
- * 二、只有这一种情况才允许还手：血量 > 70、伤口干净（没被感染）、
- *     2.5 米内**只有一只**、且它已经倒地或正好在近战距离。
- *     这时才 clear_pocket；一旦它站起来 / 又来一只，立刻退回「跑」。
- * 三、姿态不再粘着：同一姿态在跑时只在 STANCE_STICKY 帧内不打扰。
- * 另外保留第七件事：附近干净（> 5 米）且在流血、身上有干净敷料时才蹲下包扎。
+ * 一、能跑就跑（默认）：<= 2.2 米冲刺 12 格；2.2~5 米步行 8 格。按 FLEE_COOLDOWN 限流；
+ *     方向一律问 lib.flee.escapeRanked(raw, {banned})，跳过账本里跑不动的方位。
+ * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、且已倒地或正好在近战距离。
+ * 三、姿态不粘着。
+ * 另外：附近干净（> 5 米）且在流血、有干净敷料时才蹲下包扎。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
  */
 
-/** 僵尸进到这个距离（米）= 已经贴脸。 */
-const ARM_REACH = 1.7;
-/** 这条线以内一律冲刺脱离（步行拉不开）。 */
-const SPRINT_LINE = 2.2;
-/** 这条线以内都算要撤离，超过就不动作。 */
-const FLEE_LINE = 5;
-/** 撤离动作的限流：4Hz → 4 帧 ≒ 1 秒，不重发、不顶掉自己。 */
+const ARM_REACH = 1.7;          // 米：已经贴脸
+const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被顶住走不动
+const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
+const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
+const FLEE_LINE = 5;            // 米：这条线以内都要撤离
 const FLEE_COOLDOWN_FRAMES = 4;
-/** 同一个战斗姿态在这帧数内不打扰，超过就重新评估。 */
 const STANCE_STICKY_FRAMES = 8;
-/** 允许还手的最低血量。低于它只有一个选项：跑。 */
 const FIGHT_MIN_HEALTH = 70;
-/** 包扎伤口的安静门槛（米）。 */
 const TREAT_CLEAR_DIST = 5;
+const STUCK_FRAMES = 8;         // 上一脚过了这么多帧才有资格判「跑不动」
+const STUCK_MOVE = 1.2;         // 位移少于这么多格 = 基本没挪
+const STUCK_TTL = 48;           // 拉黑的有效帧数
 
-/** 上一脚发出去过了这么多帧，才有资格判断「这一脚是不是跑不动」。 */
-const STUCK_FRAMES = 8;
-/** 位移少于这么多格 = 这一脚基本没挪（真挡）。 */
-const STUCK_MOVE = 1.2;
-/** 拉黑的方位在这帧数后过期，免得在别的街区还被旧账拖累。 */
-const STUCK_TTL = 48;
-
-function threatsOf(view) {
-  return (view && view.signals && view.signals.threats) || {};
-}
-
-/** 最近的真威胁（米）；口径唯一一份在 lib.threats / lib.flee。 */
-function nearestHostile(view, raw) {
-  const threats = threatsOf(view);
-  if (typeof threats.hostileNearest === "number" && Number.isFinite(threats.hostileNearest)) {
-    return threats.hostileNearest;
-  }
-  return lib.flee && typeof lib.flee.nearestOf === "function" ? lib.flee.nearestOf(raw) : Infinity;
-}
-
-/** 某个半径里挤着几只真威胁。 */
-function hostilesWithin(raw, radius) {
+/** 整帧唯一一次僵尸扫描：nearest / 2.5 米只数 / 1.3 米只数 / 最近那只的细节。 */
+function scan(raw, view) {
   const zombies = Array.isArray(raw && raw.state && raw.state.nearestZombies)
     ? raw.state.nearestZombies
     : [];
   const isHostile = lib.flee && typeof lib.flee.isHostile === "function"
     ? lib.flee.isHostile
-    : (zombie) => Boolean(zombie && (zombie.targetsPlayer === true || zombie.meleeReachable === true));
-  let count = 0;
-  for (const zombie of zombies) {
-    if (!isHostile(zombie)) continue;
-    const distance = Number(zombie.distance);
-    if (Number.isFinite(distance) && distance <= radius) count += 1;
-  }
-  return count;
-}
+    : (z) => Boolean(z && (z.targetsPlayer === true || z.meleeReachable === true));
 
-/** 最近那只是一只什么样的僵尸：返回 { distance, knockedDown, meleeReachable } 或 null。 */
-function nearestDetail(raw) {
-  const zombies = Array.isArray(raw && raw.state && raw.state.nearestZombies)
-    ? raw.state.nearestZombies
-    : [];
-  const isHostile = lib.flee && typeof lib.flee.isHostile === "function"
-    ? lib.flee.isHostile
-    : (zombie) => Boolean(zombie && (zombie.targetsPlayer === true || zombie.meleeReachable === true));
+  let nearest = Infinity;
+  let crowd = 0;
+  let contact = 0;
   let best = null;
-  for (const zombie of zombies) {
+
+  for (let i = 0; i < zombies.length; i += 1) {
+    const zombie = zombies[i];
     if (!isHostile(zombie)) continue;
     const distance = Number(zombie.distance);
     if (!Number.isFinite(distance)) continue;
+    if (distance < nearest) nearest = distance;
+    if (distance <= 2.5) crowd += 1;
+    if (distance <= CONTACT_DIST) contact += 1;
     if (best === null || distance < best.distance) {
       best = {
-        distance,
+        distance: distance,
         knockedDown: zombie.knockedDown === true,
         meleeReachable: zombie.meleeReachable === true,
       };
     }
   }
-  return best;
+
+  // view 里已经有更权威的口径就听它的（lib.threats 只认真威胁）。
+  const threats = (view && view.signals && view.signals.threats) || {};
+  if (typeof threats.hostileNearest === "number" && Number.isFinite(threats.hostileNearest)) {
+    nearest = threats.hostileNearest;
+  }
+
+  return { nearest: nearest, crowd: crowd, contact: contact, best: best };
 }
 
-/** 当前战斗姿态（cerebellum 写下的真实值）；取不到给空串。 */
-function runningStance(raw) {
-  const combat = raw && raw.control && raw.control.combat;
-  return combat && typeof combat.stance === "string" ? combat.stance : "";
-}
-
-/** 帧号：control.frame 优先，取不到就 NaN（粘滞逻辑会退回「不限流」）。 */
 function frameOf(raw) {
   const frame = Number(raw && raw.control && raw.control.frame);
   return Number.isFinite(frame) ? frame : NaN;
 }
 
-/** 人在哪一格；取不到返回 null（对账就没法做，宁可不动账本）。 */
 function posOf(raw) {
   const state = (raw || {}).state || {};
   const x = Number(state.x);
@@ -149,50 +121,46 @@ function healthOf(view, raw) {
   return Number.isFinite(v) ? v : 100;
 }
 
-/** 有没有被感染的伤口（咬伤 / 抓伤感染 / 未包扎的流血）—— 有就说明不能再换伤了。 */
+/** 有没有被感染的伤口 / 未包扎的流血 —— 只用来约束「非贴身」的还手。 */
 function woundedBadly(view, raw) {
   const injuries = Array.isArray(raw && raw.state && raw.state.injuries) ? raw.state.injuries : [];
-  if (injuries.length > 0) {
-    return injuries.some((injury) => {
-      if (!injury) return false;
-      if (injury.woundInfected === true || injury.infected === true) return true;
-      if (injury.bleeding === true && injury.bandaged !== true) return true;
-      if (injury.bitten === true) return true;
-      return false;
-    });
+  for (let i = 0; i < injuries.length; i += 1) {
+    const injury = injuries[i];
+    if (!injury) continue;
+    if (injury.woundInfected === true || injury.infected === true) return true;
+    if (injury.bleeding === true && injury.bandaged !== true) return true;
+    if (injury.bitten === true) return true;
   }
+  if (injuries.length > 0) return false;
   const wounds = (view && view.signals && view.signals.wounds) || [];
   return Array.isArray(wounds) && wounds.some((w) => w && (w.infected === true || (w.bleeding === true && w.bandaged !== true)));
 }
 
 function hasBleeding(view) {
   const wounds = (view && view.signals && view.signals.wounds) || [];
-  return Array.isArray(wounds) && wounds.some((wound) => wound && wound.bleeding === true && wound.bandaged !== true);
+  return Array.isArray(wounds) && wounds.some((w) => w && w.bleeding === true && w.bandaged !== true);
 }
 
 function hasCleanDressing(raw) {
   const items = Array.isArray(raw && raw.inventory && raw.inventory.items) ? raw.inventory.items : [];
-  return items.some((item) => {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     const text = String((item && (item.fullType || item.name)) || "");
-    return /Bandage|RippedSheets|Sterilized/i.test(text) && !/Dirty/i.test(text);
-  });
+    if (/Bandage|RippedSheets|Sterilized/i.test(text) && !/Dirty/i.test(text)) return true;
+  }
+  return false;
 }
 
-/** 允许还手的唯一情形（见文件头规则二）。 */
-function mayTradeBlows(view, raw, crowd) {
-  if (crowd > 1) return false;
+/** 非贴身还手：血量够、伤口干净、只一只、且已在近战距离。 */
+function mayTradeBlows(view, raw, info) {
+  if (info.crowd > 1) return false;
   if (healthOf(view, raw) <= FIGHT_MIN_HEALTH) return false;
   if (woundedBadly(view, raw)) return false;
-  const nearest = nearestDetail(raw);
-  if (nearest === null) return false;
-  return nearest.meleeReachable === true || nearest.knockedDown === true || nearest.distance <= 1.2;
+  const best = info.best;
+  if (best === null) return false;
+  return best.meleeReachable === true || best.knockedDown === true || best.distance <= 1.2;
 }
 
-/**
- * 「跑不动」账本的唯一读写口。
- * memo.guardStuckDirs = { N: frameBanned, ... }；memo.guardEscapeAttempt = { dir, x, y, frame }。
- * 账本按帧号过期：帧号取不到时不做任何过期（宁可保守地一直拉黑，也不许回到死循环）。
- */
 function stuckBook(memo, raw) {
   const frame = frameOf(raw);
   let book = memo.guardStuckDirs;
@@ -200,7 +168,6 @@ function stuckBook(memo, raw) {
     book = {};
     memo.guardStuckDirs = book;
   }
-  // 过期清理：帧号可用时，太老的条目不认。
   if (Number.isFinite(frame)) {
     for (const dir of Object.keys(book)) {
       const bannedAt = Number(book[dir]);
@@ -211,9 +178,9 @@ function stuckBook(memo, raw) {
 }
 
 /**
- * 对账：上一次撤离意图发出去之后，人到底挪没挪？
- * 挪了 → 清空它的嫌疑；几乎没挪且已过 STUCK_FRAMES 帧 → 把这个方位拉黑。
- * 返回被拉黑的方向（没有就是空串），调用方可据此打一行浮字。
+ * 对账：上一脚发出去之后人到底挪没挪。挪了清嫌疑；几乎没挪且已过 STUCK_FRAMES 帧，
+ * 就把那个方位拉黑，并留下一笔 guardEscapeBlocked（= 身体证明自己挪不动）。
+ * 返回被拉黑的方向，没有就是空串。
  */
 function reconcileStuck(memo, raw) {
   const attempt = memo.guardEscapeAttempt;
@@ -223,65 +190,60 @@ function reconcileStuck(memo, raw) {
     memo.guardEscapeAttempt = null;
     return "";
   }
-  const frame = frameOf(raw);
   const here = posOf(raw);
   if (here === null) return "";
 
   const dx = here.x - Number(attempt.x);
   const dy = here.y - Number(attempt.y);
   const moved = Math.sqrt(dx * dx + dy * dy);
-  const elapsed = Number.isFinite(frame) && Number.isFinite(Number(attempt.frame))
-    ? frame - Number(attempt.frame)
-    : NaN;
 
   if (moved >= STUCK_MOVE) {
-    // 这一脚是真的跑开了：清嫌疑。
-    const book = stuckBook(memo, raw);
-    delete book[dir];
+    delete stuckBook(memo, raw)[dir];
     memo.guardEscapeAttempt = null;
+    memo.guardEscapeBlocked = false;
     return "";
   }
+
+  const frame = frameOf(raw);
+  const since = Number(attempt.frame);
+  const elapsed = Number.isFinite(frame) && Number.isFinite(since) ? frame - since : NaN;
   if (!Number.isFinite(elapsed) || elapsed < STUCK_FRAMES) return "";
 
-  // 发了意图、过了够久、位置还是原地 —— 这个方位跑不动，拉黑换一条。
-  const book = stuckBook(memo, raw);
-  book[dir] = Number.isFinite(frame) ? frame : 0;
+  stuckBook(memo, raw)[dir] = Number.isFinite(frame) ? frame : 0;
   memo.guardEscapeAttempt = null;
+  memo.guardEscapeBlocked = true;
   return dir;
 }
 
 /**
  * 发出撤离意图并记账。
- * 关键：**同一条方向、仍然没挪动的重发不许刷新帧号** ——
- * 否则每次续租都把时钟归零，STUCK_FRAMES 永远到不了，账本形同废纸。
+ * 同一条方向、仍然没挪动的重发**不许刷新帧号** —— 否则每次续租都把时钟归零，
+ * STUCK_FRAMES 永远到不了，账本形同废纸（第 44 代的自查漏洞）。
  */
 function issueEscape(memo, raw, action) {
   const params = (action && action.params) || {};
-  const here = posOf(raw);
-  const frame = frameOf(raw);
   const book = stuckBook(memo, raw);
-
-  // 从排好序的活路里取第一条没被拉黑的。
   const ranked = lib.flee && typeof lib.flee.escapeRanked === "function"
     ? lib.flee.escapeRanked(raw, { banned: book })
     : [];
   let dir = String(params.dir || "");
-  for (const candidate of ranked) {
-    if (book[candidate] === true) continue;
-    dir = candidate;
+  for (let i = 0; i < ranked.length; i += 1) {
+    if (book[ranked[i]] === true) continue;
+    dir = ranked[i];
     break;
   }
 
-  // 记账：只有换方向、或者确实挪动了，才重新起算时钟。
+  const here = posOf(raw);
   if (here !== null) {
     const previous = memo.guardEscapeAttempt;
-    const sameDir = previous && typeof previous === "object" && String(previous.dir || "") === dir;
-    const stillParked = sameDir
-      ? Math.sqrt(
-          Math.pow(here.x - Number(previous.x), 2) + Math.pow(here.y - Number(previous.y), 2)
-        ) < STUCK_MOVE
-      : false;
-    if (!stillParked) {
+    let keep = false;
+    if (previous && typeof previous === "object" && String(previous.dir || "") === dir) {
+      const px = here.x - Number(previous.x);
+      const py = here.y - Number(previous.y);
+      keep = Math.sqrt(px * px + py * py) < STUCK_MOVE;
+    }
+    if (!keep) {
+      const frame = frameOf(raw);
       memo.guardEscapeAttempt = {
         dir: dir,
         x: here.x,
@@ -293,75 +255,86 @@ function issueEscape(memo, raw, action) {
   return { name: "nav_head", params: Object.assign({}, params, { dir: dir }) };
 }
 
-/**
- * 贴脸决策。返回 { reason, action }，action 为 null 表示「这一帧什么都不说」。
- */
-function atArmReach(view, raw, memo) {
+/** 切战斗姿态；同一姿态在粘滞窗口内不重复下发。 */
+function stanceAction(memo, raw, reason) {
   const frame = frameOf(raw);
-  const crowd = hostilesWithin(raw, 2.5);
-  const stance = runningStance(raw);
-
-  // 规则二：满足全部条件才允许还手，且姿态粘滞窗口内不重复下发。
-  if (mayTradeBlows(view, raw, crowd)) {
-    const lastFrame = Number(memo && memo.guardStanceFrame);
-    const fresh = !Number.isFinite(lastFrame) || !Number.isFinite(frame)
-      ? true
-      : frame - lastFrame >= STANCE_STICKY_FRAMES;
-    if (stance === "clear_pocket" && !fresh) return { reason: "", action: null };
-    if (memo) memo.guardStanceFrame = frame;
-    return {
-      reason: "one_zombie_trade_blows",
-      action: { name: "combat_stance", params: { stance: "clear_pocket" } },
-    };
-  }
-
-  // 规则一（默认路径）：能跑就跑。限流，绝不顶掉自己正在跑的位移。
-  const lastFlee = Number(memo && memo.guardFleeFrame);
-  if (Number.isFinite(frame) && Number.isFinite(lastFlee) && frame - lastFlee < FLEE_COOLDOWN_FRAMES) {
-    return { reason: "", action: null };
-  }
-  const move = lib.flee && typeof lib.flee.action === "function" ? lib.flee.action(raw) : null;
-  if (!move) return { reason: "", action: null };
-  if (memo) memo.guardFleeFrame = frame;
-  const stuck = reconcileStuck(memo, raw);
-  const action = issueEscape(memo, raw, move);
-  return { reason: stuck !== "" ? "zombie_stuck_switch_" + stuck : "zombie_at_arm_escape", action: action };
+  const lastFrame = Number(memo.guardStanceFrame);
+  const fresh = !Number.isFinite(lastFrame) || !Number.isFinite(frame)
+    ? true
+    : frame - lastFrame >= STANCE_STICKY_FRAMES;
+  const combat = raw && raw.control && raw.control.combat;
+  const stance = combat && typeof combat.stance === "string" ? combat.stance : "";
+  if (stance === "clear_pocket" && !fresh) return { interrupt: true, reason: "", action: null };
+  memo.guardStanceFrame = frame;
+  return {
+    interrupt: true,
+    reason: reason,
+    action: { name: "combat_stance", params: { stance: "clear_pocket" } },
+  };
 }
 
 export function step(view, raw, mem) {
   const memo = mem || {};
-  const nearest = nearestHostile(view, raw);
-  const busyActions = Array.isArray(raw && raw.state && raw.state.currentActions) && raw.state.currentActions.length > 0;
+  const info = scan(raw, view);
 
-  if (nearest < ARM_REACH) {
-    const decision = atArmReach(view, raw, memo);
-    if (decision.action !== null) {
-      return { interrupt: true, reason: decision.reason, action: decision.action };
+  if (info.nearest < ARM_REACH) {
+    // 每帧只对账一次，结果后面两个分支复用。
+    const stuckDir = reconcileStuck(memo, raw);
+
+    // ★ 第 45 代：退无可退就还手。放在非贴身还手之前 ——
+    // 被咬住不放时，woundedBadly 不该再是禁令，先打断接触才有伤口可谈。
+    const cornered = healthOf(view, raw) > CORNERED_MIN_HEALTH
+      && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && (stuckDir !== "" || memo.guardEscapeBlocked === true)));
+    if (cornered) {
+      const decision = stanceAction(memo, raw, "cornered_fight_to_break_contact");
+      if (decision.action !== null) memo.guardEscapeBlocked = false;
+      return decision;
     }
-    return { interrupt: false, reason: decision.reason, action: null };
+
+    // 接触解除：那条「跑不动」的证据过期，下一次重新赌。
+    if (info.contact === 0) memo.guardEscapeBlocked = false;
+
+    if (mayTradeBlows(view, raw, info)) {
+      return stanceAction(memo, raw, "one_zombie_trade_blows");
+    }
+
+    // 默认路径：能跑就跑。限流，绝不顶掉自己正在跑的位移。
+    const frame = frameOf(raw);
+    const lastFlee = Number(memo.guardFleeFrame);
+    if (Number.isFinite(frame) && Number.isFinite(lastFlee) && frame - lastFlee < FLEE_COOLDOWN_FRAMES) {
+      return { interrupt: false, reason: "", action: null };
+    }
+    const move = lib.flee && typeof lib.flee.action === "function" ? lib.flee.action(raw) : null;
+    if (!move) return { interrupt: false, reason: "", action: null };
+    memo.guardFleeFrame = frame;
+    return {
+      interrupt: true,
+      reason: stuckDir !== "" ? "zombie_stuck_switch_" + stuckDir : "zombie_at_arm_escape",
+      action: issueEscape(memo, raw, move),
+    };
   }
 
   // 2.2~5 米：慢退拉开（不奔跑，不引尸潮），同样限流 + 对账。
-  if (nearest <= FLEE_LINE) {
+  if (info.nearest <= FLEE_LINE) {
     const frame = frameOf(raw);
     const lastFlee = Number(memo.guardFleeFrame);
     const cooled = !Number.isFinite(frame) || !Number.isFinite(lastFlee) || frame - lastFlee >= FLEE_COOLDOWN_FRAMES;
     if (cooled) {
       const move = lib.flee && typeof lib.flee.action === "function" ? lib.flee.action(raw) : null;
       if (move) {
-        if (memo) memo.guardFleeFrame = frame;
+        memo.guardFleeFrame = frame;
         const stuck = reconcileStuck(memo, raw);
-        const action = issueEscape(memo, raw, move);
         return {
           interrupt: false,
           reason: stuck !== "" ? "zombie_stuck_switch_" + stuck : "zombie_near_retreat",
-          action: action,
+          action: issueEscape(memo, raw, move),
         };
       }
     }
   }
 
-  if (!busyActions && nearest > TREAT_CLEAR_DIST && hasBleeding(view) && hasCleanDressing(raw)) {
+  const busy = Array.isArray(raw && raw.state && raw.state.currentActions) && raw.state.currentActions.length > 0;
+  if (!busy && info.nearest > TREAT_CLEAR_DIST && hasBleeding(view) && hasCleanDressing(raw)) {
     return {
       interrupt: false,
       reason: "bleeding_safe_to_treat",

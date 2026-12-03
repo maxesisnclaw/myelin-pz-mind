@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 40,
+      "version": 41,
       "revertCount": 3,
-      "summary": "自查发现的漏洞：撤离意图每 4 帧续租一次，issueEscape 每次都把 guardEscapeAttempt 的 frame 刷成新值，elapsed 永远到不了 STUCK_FRAMES=8，拉黑逻辑永远不会触发；补上「同方向且位移仍 <1.2 格时保留最初帧号，只有换方向或真的挪动了才重新起算」。"
+      "summary": "第 45 代死因：最后 9 秒两只僵尸压在 0.55/0.69m，guard 发过一条 zombie_at_arm_escape 后 8 秒内再无决策，健康 91%→44.9%、伤口 2→8 处。根因是 mayTradeBlows 只要「有未包扎流血伤口」就永久禁止还手——距离稍远时正确，但两只贴身时把唯一能打断接触…"
     },
     "reflex/tactics.js": {
       "version": 13,
