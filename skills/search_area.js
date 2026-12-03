@@ -12,10 +12,12 @@ export const SKILL_META = {
     "next exterior opening, and when every one of them is crowded the skill refuses to step outside and reports " +
     "'外面尸群太密，留在屋里' from inside. With no exterior opening in the 5-tile snapshot it walks to " +
     "lib.interiorWaypoints beacons and re-reads the snapshot — interior doors are beacons, never exits. " +
-    "Doors only show up inside a 5-tile snapshot radius, so when there is no candidate it hops toward the nearest " +
-    "landmark that actually has containers (lib.nearestExplorableLandmark: junkyards with 0 containers are excluded), " +
-    "re-picking after every hop; if that direction is too hot or no explorable landmark is known it pushes toward " +
-    "the calmest sector (lib.pickCalmDir: fewest zombies, something to break line of sight). " +
+    "Doors only show up inside a 5-tile snapshot radius, so when there is no candidate the skill takes SHORT hops " +
+    "(5 tiles per hop, hard cap 6, lib.nearestExplorableLandmark as the aiming point: junkyards with 0 containers " +
+    "are excluded) and re-picks after EVERY hop, so the first house that enters the 5-tile radius is grabbed " +
+    "immediately; long legs are why the 69th generation walked past rows of houses without entering one. " +
+    "If the landmark direction is too hot the hop detours once through lib.pickTravelDir (still ≤6 tiles); " +
+    "with no explorable landmark it pushes toward the calmest sector (lib.pickCalmDir). " +
     "Stops on: backpack acquired, maxBuildings searched, or 3+ standing zombies within 6 tiles unless a dasheable " +
     "entrance is right there.",
   params: {
@@ -30,14 +32,22 @@ export const SKILL_META = {
 const ENTER_TRIES = 2;
 const LEAVE_ATTEMPTS = 3;
 
-// ── 探路额度 ────────────────────────────────────────────────────────────────
-// 原始 doors 快照是固定 5 格半径的（实测 doors.radius = 5）。人站在空地/街心时
+// ── 探路额度：小步走，多走几段 ────────────────────────────────────────────────
+// 硬事实：原始 doors 快照是固定 5 格半径（实测 doors.radius = 5）。人站在空地/街心时
 // doors.doors 直接是空数组，pickEntry 必然 null —— 这不是「这一片没楼」，只是「五格内没楼」。
-// 旧版 wandered >= 2 就 break，实测整趟 0 栋房子。现在给足 12 段路，每段 14 格，
-// 而且是朝最近的「有容器可搜」的地标（教堂/超市/警局都是建筑群）推，
-// 走到哪儿五格内自然会冒出新的门窗。
-const WANDER_LIMIT = 12;
-const WANDER_HOPS = 14;
+//
+// 第 69 代实测就是这么把整代走废的：
+//   从 (2152,6088) 起，每段 nav_head 走 14 格，于是那 14 格之内协程看不到任何新快照，
+//   路过好几排民居 doors 候选一次都没冒出来，人一路被推到 (2081,6053) 的空街，
+//   半小时一栋楼没进。步长长于快照半径 = 走过去的房子全都在盲区里。
+//
+// 现在的规则只有一条：每段的步长必须小于等于快照半径那一档 —— 走 5 格就回到循环顶部，
+// 重读 5 格门窗快照、重新 pickEntry，任何一栋房子只要进半径就立刻被抓住。
+// 步数不够就多给几段：WANDER_LIMIT 24 段 × 5 格 ≈ 120 格的有效行程，
+// 而且这 120 格是「边走边挑入口」的，不是闭着眼一口气冲出去。
+const WANDER_LIMIT = 24;
+const WANDER_HOPS = 5;     // 每段步长：≤ doors 快照半径（5）
+const WANDER_HOP_MAX = 6;  // 硬上限，任何一段都不许超过它
 
 // 一栋楼的稳定身份：优先 buildingId，其次 buildingDefId，最后退到门口格坐标。
 // 只拿坐标当 key 的同栋楼会有几扇门就几个 key，所以只在两个 id 都缺失时才用它。
@@ -106,7 +116,9 @@ function pickEntry(raw, visited, blocked) {
 //   2) 那个扇区是尸群扇区（第 72 代实测：sectors.SE zombies=10 / nearestZombie=6.76，
 //      人被 peel 甩来甩去，整代一栋楼都没进）；
 //   3) 根本没有合格地标（城区边缘整片废车场把民居挤出最近 12 个名字时就是这个场景）。
-// 第 3 种走 lib.pickCalmDir：僵尸最少、有墙/障碍可挡的那一侧。
+// 地标方向太凶时不放弃前进，而是先绕一次：lib.pickTravelDir 对僵尸扇区扣分极重，
+// 会给出一个「大方向还对、但躲开那片尸群」的相邻方位。绕完还是凶就走 pickCalmDir；
+// 全都凶就用绕路方向硬推一段（每段只有 5 格，下一帧立刻重判，代价可控）。
 function nearestLandmark(raw) {
   // 只用「有容器可搜」的地标（废车场 0 容器，空手勿去，见 knowledge/engine_facts.md 第 2 条）。
   return lib.nearestExplorableLandmark(raw, []);
@@ -136,9 +148,10 @@ function wanderDir(raw) {
 
   if (lmDir && !dirTooHot(raw, lmDir)) return lmDir;
 
-  // 直着对准地标太凶：沿同一大方向绕开（pickTravelDir 对僵尸扇区扣分很重）。
+  // 直着对准地标太凶：沿同一大方向绕一次（pickTravelDir 对僵尸扇区扣分很重）。
+  let refined = "";
   if (mark) {
-    const refined = lib.pickTravelDir(raw, lib.numOf(mark.x, 0), lib.numOf(mark.y, 0));
+    refined = lib.pickTravelDir(raw, lib.numOf(mark.x, 0), lib.numOf(mark.y, 0));
     if (refined && !dirTooHot(raw, refined)) return refined;
   }
 
@@ -150,7 +163,15 @@ function wanderDir(raw) {
   const shelter = lib.pickShelterDir(raw, {});
   if (shelter && !dirTooHot(raw, shelter)) return shelter;
 
-  return calm || shelter || lib.pickEscapeDir(raw, null) || "N";
+  // 全都凶：优先用那个「朝地标方向的绕路」，至少还在往目标挪；不行才交回逃生/兜底方向。
+  return refined || calm || shelter || lib.pickEscapeDir(raw, null) || "N";
+}
+
+// 一段探路的真实步长：永远 ≤ WANDER_HOP_MAX（≤ 快照半径那一档），不许出现「一步远过眼睛」。
+function hopDist(want) {
+  const raw = lib.numOf(want, WANDER_HOPS);
+  const clamped = Math.min(WANDER_HOP_MAX, raw);
+  return Math.max(1, Math.round(clamped));
 }
 
 function freshDoor(raw, objectKey) {
@@ -553,7 +574,7 @@ export function* run(params, ctx) {
   let lastReason = "";
 
   // 硬上限：每栋楼最多 3 步（找门/进屋 + 搜 + 出楼），再加满额探路额度兜底，
-  // 绝不允许无限循环。
+  // 绝不允许无限循环。探路段数多了（24），但每段只有 5 格，总行程和以前同量级。
   const stepLimit = maxBuildings * 3 + WANDER_LIMIT + 4;
 
   for (let step = 0; step < stepLimit; step += 1) {
@@ -612,23 +633,27 @@ export function* run(params, ctx) {
 
     if (pick === null) {
       // 没候选 ≠ 没楼：doors 快照只有 5 格半径，站在空地/街心时它永远是空的。
-      // 所以朝最近的「有容器可搜」地标一路走，每走一段都回到循环顶部重读快照、重新 pickEntry。
+      // 所以只走「小于快照半径」的一小步（WANDER_HOPS=5），然后立刻回到循环顶部重读快照、
+      // 重新 pickEntry —— 任何一栋房子只要进了 5 格半径就会被当场抓住。
+      // 走 14 格的时代（第 69 代）等于蒙着眼睛穿过好几排民居，整代一栋楼都没进。
       if (wandered >= WANDER_LIMIT) {
         lastReason = lastReason ||
-          "朝可搜地标走了 " + wandered + " 段（每段 " + WANDER_HOPS + " 格）仍没有没搜过的建筑门窗";
+          "朝可搜地标走了 " + wandered + " 段（每段 ≤ " + WANDER_HOP_MAX + " 格）仍没有没搜过的建筑门窗";
         break;
       }
       wandered += 1;
       const dir = wanderDir(raw);
       const mark = nearestLandmark(raw);
       const where = mark && mark.name ? "（对准 " + mark.name + " " + Math.round(lib.numOf(mark.distance, 0)) + " 格）" : "";
+      const dist = hopDist(WANDER_HOPS);
       yield ctx.emit(
-        "5 格内没有没搜过的门窗，第 " + wandered + "/" + WANDER_LIMIT + " 段朝 " + dir + " 走 " + where + "找新楼",
+        "5 格内没有没搜过的门窗，第 " + wandered + "/" + WANDER_LIMIT + " 段朝 " + dir + " 走 " +
+          dist + " 格" + where + "，走完立刻重看门窗",
         "act"
       );
       const walked = yield ctx.call("nav_head", {
         dir,
-        dist: WANDER_HOPS,
+        dist,
         run: false,
         allowHop: true,
         allowWindow: false,
@@ -637,11 +662,12 @@ export function* run(params, ctx) {
       });
       if (!walked || walked.ok !== true) {
         // 这个方向推不动（墙/栅栏/路堵），换一条能挣开的路，别在原地白耗一段额度。
+        // 同样只走一小步：绕路也要保持「走几步就重看门窗」的节奏。
         const alt = lib.pickEscapeDir(raw, null);
         if (alt && alt !== dir) {
           yield ctx.call("nav_head", {
             dir: alt,
-            dist: WANDER_HOPS,
+            dist: hopDist(WANDER_HOPS),
             run: false,
             allowHop: true,
             allowWindow: false,
