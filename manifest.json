@@ -265,6 +265,11 @@
       "version": 3,
       "revertCount": 0,
       "summary": "第 53 代把 building 18（livingroom + kitchen + laundry）13 个容器全部搜完，四件「武器」的 minDamage 原始值是 螺丝刀 0.3 / 平底煮锅 0.2 / 面包刀 0.1 / 勺子 0.1，一栋翻空的民居最高只有 0.3，离 lib/weapon 的 COMBA…"
+    },
+    "knowledge/first_weapon.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 53 代只翻了 kitchen/laundry 就写下「民居武器上限 0.3」的结论并已进知识库；第 54 代在同一栋出生屋（building 18）客厅货架 obj:2149,6092,0:2:0 上实测到杠铃 minDamage 1.8 并成功握上（Base.BarBell 15/15）。新增本文件把这条反驳…"
     }
   }
 }
