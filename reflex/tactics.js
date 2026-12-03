@@ -43,6 +43,22 @@
  * 另外第 54 代把本地脱离也接上同一份耐力闸门（lib.flee.escapePace）：
  * guard 松手后由 tactics 接管的那一段，同样不该在耐力见底时烧 run:true。
  *
+ * ── 第 56 代（本次改的一笔）：「能不能打死」不许再各写一份 ────────────
+ * 规则 ③ 的准入原来在本文件里另有一份 canKillNow，与 reflex/guard.js 逐字相同：
+ *     if (!lib.weapon || typeof lib.weapon.usableForCombat !== "function") return true;
+ * 而 **lib 是扁平命名空间**（每个 lib/*.js 的导出直接挂在 lib 上，
+ * 实测 lib.usableForCombat / lib.killPowerOf / lib.COMBAT_RULE 都在，
+ * 没有 lib.weapon 这个子对象 —— 同一条教训见 perception/view.js 的 sharedDoorHint、
+ * lib/flee.js 的 staminaApi）。于是这个 typeof 判定**恒为失败** → 任何手持武器
+ * 都被判成致命武器：厨房刀 0.465、煎锅 0.45、螺丝刀 0.3 全过线，
+ * 规则 ③ 的姿态准入被一起放开（同一回合 guard 的 grabFightWhenArmed 也被放开，
+ * 两扇本该互斥的门同时开了）。
+ *
+ * 现在：判据只有一处，即 lib/weapon.js 的 **canKillHeld(raw)**，本文件只借不抄。
+ * 判据取不到时它是 **false**（保守）—— 弱武器 / 未知武器一律不许进 combat_stance，
+ * 而是走「cant_engage_step_away / weak_weapon_step_away」那条被实测证明有效的拉开分支。
+ * 阈值 0.9 只住在 lib/weapon 的 COMBAT_RULE 里，本文件一个数字都不重写。
+ *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能，这里一行不写。
  */
 
@@ -161,16 +177,31 @@ function openWound(raw) {
 }
 
 /**
- * 手里那把到底能不能把僵尸打死 —— 与 guard 的 canKillNow 同一条口径（lib.weapon）。
- * 空手、煎锅 0.45、厨房刀 0.465 全都是 false。
- * lib.weapon 取不到时返回 true（退回旧行为），绝不让加载顺序把这条分支整个关掉。
+ * 手里那把到底能不能把僵尸打死 —— **与 reflex/guard.js 逐字同一口径**。
+ *
+ * 判据不在这里，也不许在这里另写一份：唯一入口是 lib/weapon.js 的 canKillHeld(raw)。
+ * 它按「先命名空间、再扁平」的短路链取用并给出保守结论：
+ *   空手 false；lib.weapon.usableForCombat → lib.usableForCombat →
+ *   killPowerOf 与 COMBAT_RULE.minDamage（0.9）比较 → 都取不到就是 false。
+ * 本地数字一个都不重写：阈值只住在 lib/weapon 的 COMBAT_RULE 里。
+ *
+ * ── 第 56 代修掉的雷（与 guard 同一笔账）────────────────────────
+ * 这里原来是：
+ *     if (!lib.weapon || typeof lib.weapon.usableForCombat !== "function") return true;
+ * lib 是扁平命名空间（lib.usableForCombat 在，lib.weapon 子对象不存在），
+ * 于是 typeof 恒为失败 → 任何手持武器都 return true → 规则 ③ 的姿态准入
+ * 被煎锅 0.45 / 厨房刀 0.465 / 螺丝刀 0.3 一起放开。
+ * 现在判据取不到时返回 **false**：打不了就走「拉开」那条分支，
+ * 对拼这张牌只在真的握着一把能打死东西的家伙时打出去。
+ *
+ * 空手在这里直接 false，不做任何 lib 探测 —— 这是最常见的调用。
  */
 function canKillNow(raw) {
   const held = ((raw || {}).state || {}).equippedWeapon;
   if (!held) return false;
-  if (typeof lib === "undefined" || !lib || !lib.weapon
-    || typeof lib.weapon.usableForCombat !== "function") return true;
-  return lib.weapon.usableForCombat(held) === true;
+  const shared = typeof lib !== "undefined" && lib ? lib.canKillHeld : undefined;
+  if (typeof shared !== "function") return false;
+  return shared(raw) === true;
 }
 
 /**
@@ -259,7 +290,7 @@ function clampDist(value) {
 /**
  * 第 54 代：tactics 接管之后的这一脚，该冲还是该走。
  *
- * 唯一口径在 lib.flee.escapePace（背后是 lib.stamina 的耐力闸门）。
+ * 唯一口径在 lib.flee.escapePace（背后是 lib/stamina 的耐力闸门）。
  * guard 已经统一问过它了，这里不该另留一套：耐力见底还烧 run:true 是第 52 代的死因。
  * 取不到 lib.flee 时按 run:true 处理（缺数据不许把人降成慢走）。
  */
@@ -417,6 +448,8 @@ export function step(view, raw, mem) {
   }
 
   // 规则 ③：近战可达 / 1.6 米内、站着的恰好 1 只、血 > 70、伤口干净、武器真能打死东西。
+  //   lethal 只来自 lib.canKillHeld（第 56 代：判据取不到时为 false，
+  //   煎锅 / 菜刀 / 螺丝刀一律不进来，改走下面的拉开分支）。
   const inReach = info.nearestMelee === true || info.nearest <= ARM_REACH;
   const mayStance = inReach && info.standingNear === 1 && fitToFight && !bleeding && lethal;
 

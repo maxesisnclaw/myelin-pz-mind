@@ -17,9 +17,9 @@
       "summary": "canKillNow 里「取不到 lib.weapon.usableForCombat 就 return true」在扁平 lib 下恒为失败，导致 grabFightWhenArmed（贴脸就打）被煎锅 0.45 / 厨房刀 0.465 这类弱武器错误触发，同时把 mayTradeBlows 与角斗分支一起放开。改…"
     },
     "reflex/tactics.js": {
-      "version": 16,
+      "version": 17,
       "revertCount": 0,
-      "summary": "第 53 代加的 guard 让路闸 guardEscapeRecently 存在单位错配：guard 写入 memo.guardFleeFrame 的是 control.frame（帧计数），而 tactics 用 raw.tick（毫秒时间戳）去减它，差值恒为十亿量级，永远大于 2000，所以让路判据恒为 fal…"
+      "summary": "规则③的准入里另有一份与 guard 逐字相同的 canKillNow，同样带「取不到 lib.weapon 就 return true」的兜底；扁平 lib 下该 typeof 恒为失败，于是煎锅 0.45 / 厨房刀 0.465 / 螺丝刀 0.3 都能通过姿态准入，与 guard 的 grabFightWhen…"
     },
     "reflex/motion.js": {
       "version": 13,
