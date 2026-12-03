@@ -37,9 +37,9 @@
       "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
     },
     "reflex/guard.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "第 70 代实测：窗口 window:2087,6106 距 2.05 格可攀爬，guard 只看「2.2m 内有 fightable」就下发 peel_retreat(interrupt:true)，把角色从 (2089,6111) 甩到 (2075,6098) 14 格，翻窗作废，整代进不了任何建筑。现在在下发 …"
+      "summary": "第 69 代实测：最后 5 秒位置钉在 (2074,6017) 没有任何位移，3.5 格内僵尸从 2 只涨到 8 只、咬伤 1→9、health 93→52→死。原因是第 7 段 `peelHoldingBody` 分支无条件 return interrupt:false（本意是不许自己翻转撤退方向），但它没有检查「…"
     },
     "reflex/idle.js": {
       "version": 4,

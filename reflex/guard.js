@@ -82,9 +82,33 @@
 // 一点方向盘都不碰，让翻窗/进屋走完；只有真贴到 1.2 米（伸手就能被咬）才仍然强制 peel。
 // 这一条只影响 peel：canFight、包扎闸门、幻觉口袋三处一字未改，8 格内站立僵尸 > 3 不许开打的
 // 拥挤判据照旧生效 —— 「别打断导航」绝不能被读成「允许在尸群里站着不动」。
+//
+// ── 第 69 代最终死因：撤退握着身体却一步没挪，「无条件让位」把人锁死在尸群中央 ──────
+// 黑盒轨迹（最后 10 秒，位置与伤情逐帧）：
+//   -10.7s (2075,6017) 3.5 格内 2 只，最近 1.5m
+//   -8.8s  nav_goto 去 (2079,6021) 的窗（4.7 格外）—— 已经太晚，僵尸贴到 0.1m
+//   -4.7s  nav_goto FAIL(nav_failed) → tactics 下发 peel_retreat{NE,6}
+//   -4.7s ~ 0.0s  位置 **始终** 是 (2074,6017)，一个格子都没挪：
+//          3.5 格内站立 5 → 6 → 7 → 8，未包伤口 1 → 3 → 5 → 7 → 9，咬伤 1 → 9，health 93 → 52 → 死
+// 也就是说 peel_retreat 这次根本没跑起来（被四面围住、方向又被挡住），但本文件第 7 段
+// `if (peelHoldingBody(safeRaw)) return { interrupt: false }` 是**无条件**让位：
+// 它只知道「撤退 stance 还握着身体」，不知道「握着却挪不动」，于是每个快照都让位，
+// 把「换个方向撤 / 举起武器打出去」全部锁死，人就在原地被啃到死。
+// 第 66 代「卡在 (2004,5893) 18 秒」是同一条 bug 的另一次发作。
+// 修法（第 7 段）：给这道闸加位移判据 —— 握着撤退、但自下发起已过 PEEL_STUCK_FRAMES（约 1.5s）
+// 仍没挪动 PEEL_STUCK_MOVE（1 格），就判定「这次撤退是假的」：
+//   · 有可用武器（lib.isViableWeapon）→ 转 clear_pocket 硬打出去。原地不动是确定死，
+//     硬打至少有一线生机（与第 9 段「宁可打，不要抖」同一条逻辑）；
+//   · 空手 → 朝与上次垂直的方向重下一次 peel（同方向重试等于再卡一次），并重置记账。
+// 边界：只有「卡死」才换向，正常撤退仍然一步接一步、绝不被自己的下一次下发翻转（第 66 代铁律 b）。
 const PEEL_DIST = 6;              // 撤退只走一步；与 tactics.js 的 6 保持一致
 const PEEL_EFFECTIVE_MOVE = 2.0;  // 上次 peel 之后挪了不到 2 格，就当它没跑起来
 const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
+
+// 第 69 代最终死因防线：握着撤退却挪不动。4Hz 快照下 6 帧 ≈ 1.5s，够 cerebellum 起步；
+// 超过这么久还是原地不动，就不是「正在撤」，而是「撤不了」。
+const PEEL_STUCK_FRAMES = 6;
+const PEEL_STUCK_MOVE = 1.0;
 
 // 第 69 代：成群阈值。半径 8 格是「它几步就能挤进我的打击范围」的量级，
 // 上限 3 只是知识库那条「3 只以上成组绝不硬拼」的数字化。
@@ -96,7 +120,17 @@ const CROWD_MAX = 3;
 const NAV_PEEL_FLOOR = 1.2;
 
 // 上一次下发的 peel 出发位置与连续无效次数。模块级：guard 是常驻反射，跨快照要记住。
-const peelMemo = { x: null, y: null, ineffective: 0 };
+const peelMemo = { x: null, y: null, ineffective: 0, frame: null, dir: null };
+
+const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+// 撤退方向被挡住时，与其同向重试（原地再卡一次），不如转到垂直方向找一条新路。
+// 只做「左右各转一格」这种最小改动：转 180° 等于往尸群里冲。
+function perpendicularDir(dir) {
+  const idx = DIRS.indexOf(String(dir || ""));
+  if (idx < 0) return "S";
+  return DIRS[(idx + 2) % DIRS.length];
+}
 
 function peelHoldingBody(raw) {
   const combat = (raw && raw.control && raw.control.combat) || {};
@@ -120,6 +154,13 @@ function countStandingWithin(threats, radius) {
     if (Number.isFinite(dist) && dist <= radius) count += 1;
   }
   return count;
+}
+
+// control.frame 是引擎给的单调帧号（4Hz 快照下每帧 +1），拿它当秒表用，
+// 比任何 tick 换算都稳，也不依赖 Date（沙盒禁用）。
+function frameOf(raw) {
+  const value = Number(raw && raw.control && raw.control.frame);
+  return Number.isFinite(value) ? value : null;
 }
 
 export function step(view, raw, mem) {
@@ -227,12 +268,57 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 7. 第 66 代死因防线（a）：一次撤退必须能一步接一步地跑出去，不许被自己的下一次下发翻转。
-  //    peel_retreat 还在握着身体时，无论 stanceGate 说什么，都直接让位、绝不重算方向。
-  //    stanceGate 的 2.5s 只保证「切换间隔」，不保证「上一次跑完了」——方向一翻，位移互相抵消，
-  //    人就在原地抖，而尸群只会越围越密。这是本代被咬死的直接机制。
+  // 7. 第 66 代死因防线（a）+ 第 69 代最终死因防线：撤退握着身体时默认让位，
+  //    但**必须先确认这次撤退真的在挪动**。
+  //    第 69 代实测：最后 5 秒位置钉在 (2074,6017)，3.5 格内僵尸 5→8 只、咬伤 1→9，
+  //    而 peel_retreat 全程握着身体 —— 旧代码在这里无条件 return interrupt:false，
+  //    等于把「换方向撤」「举武器打出去」全部锁死，人在原地被啃到死。
+  //    现在的判据：PEEL_STUCK_FRAMES（≈1.5s）内位移 < PEEL_STUCK_MOVE（1 格）= 撤退是假的。
+  //       · 有可用武器 → 转 clear_pocket 硬打出去（原地不动是确定死，与第 9 段同一逻辑）；
+  //       · 空手 → 朝垂直方向重下一次 peel（同向重试只会再卡一次），并重置记账。
+  //    只在卡死时才换向：正常撤退仍然一步接一步，绝不被自己的下一次下发翻转（第 66 代铁律 b）。
   if (peelHoldingBody(safeRaw)) {
-    return { interrupt: false };
+    const pos = lib.playerPos(safeRaw);
+    const frame = frameOf(safeRaw);
+    const moved = peelMemo.x === null ? Infinity : lib.dist2d(pos.x, pos.y, peelMemo.x, peelMemo.y);
+    const frames = frame !== null && peelMemo.frame !== null ? frame - peelMemo.frame : 0;
+    const stuck = moved < PEEL_STUCK_MOVE && frames >= PEEL_STUCK_FRAMES;
+    if (!stuck) return { interrupt: false };
+
+    if (lib.isViableWeapon(weapon)) {
+      const corneredGate = lib.stanceGate(safeRaw, "clear_pocket");
+      if (corneredGate.same || !corneredGate.ready) return { interrupt: false };
+      lib.markStanceSent(safeRaw, "clear_pocket");
+      peelMemo.x = null;
+      peelMemo.y = null;
+      peelMemo.frame = null;
+      peelMemo.ineffective = 0;
+      return {
+        interrupt: true,
+        reason: "guard_peel_stuck_fight",
+        action: {
+          name: "combat_stance",
+          params: { stance: "clear_pocket", params: { maxEngaged: 2, staminaFloor: 0.1 } },
+        },
+      };
+    }
+
+    // 空手：换个垂直方向再撤一次。方向翻转的害处（互相抵消）只在「正常撤退途中」成立，
+    // 而这里已经测到这次撤退连一步都没走成，换向是唯一剩下的选择。
+    const nextDir = perpendicularDir(peelMemo.dir || lib.pickEscapeDir(safeRaw, null));
+    lib.markStanceSent(safeRaw, "peel_retreat");
+    peelMemo.x = pos.x;
+    peelMemo.y = pos.y;
+    peelMemo.frame = frame;
+    peelMemo.dir = nextDir;
+    return {
+      interrupt: true,
+      reason: "guard_peel_redirect",
+      action: {
+        name: "combat_stance",
+        params: { stance: "peel_retreat", params: { dir: nextDir, distance: PEEL_DIST } },
+      },
+    };
   }
 
   // A peel_retreat already holding the body: hands off, let the cerebellum run it out.
@@ -277,11 +363,13 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
-  // 10. 真撤退：幅度是一步（PEEL_DIST），并记下出发点，下一次用它量这次撤退有没有效果。
+  // 10. 真撤退：幅度是一步（PEEL_DIST），并记下出发点与帧号，下一次用它量这次撤退有没有效果。
   const escapeDir = lib.pickEscapeDir(safeRaw, null);
   lib.markStanceSent(safeRaw, "peel_retreat");
   peelMemo.x = pos.x;
   peelMemo.y = pos.y;
+  peelMemo.frame = frameOf(safeRaw);
+  peelMemo.dir = escapeDir;
   return {
     interrupt: true,
     reason: "guard_peel",
