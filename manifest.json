@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 74 代实测出四项新机制事实：peel 与自家 syscall 互相 abort 造成 12.4 秒零位移、peel 撞墙只挪 1~2 格、无钥匙 unlock 返回假成功、上锁窗三条路径全堵死（需右键菜单砸窗），以及 containers.includeFloor:false 的权威边界。"
+      "summary": "第 75 代黑盒与遥测证实：单一动作队列 + 抢占是四代零战利品的共同机制根因（搬运被取消、peel 抢占把身体甩向城外）。同时补入第 75 代实测阈值：单次贴身 -7~13% 血、health 归零全程 bleeding:false、摘要感知半径远大于原语 4 格、nav_failed 实为被甩位移、care_se…"
     },
     "knowledge/survival_playbook.md": {
       "version": 15,
