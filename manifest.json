@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "现场：一趟搜了 2 栋楼、看过 185 件、拿了 8 件（3 武器 3 食物 2 饮料），背包一件没拿，因为 gradeOf 里没有任何一条命中「category=Container 且 item.bag 存在」；而负重上限 12、已 6.18，没包是最大瓶颈。新增 bag 档（GRADE_RANK 排在 weapo…"
+      "summary": "上一版有两处错：武器分支的候选参数误传成了物品 id（会让武器永远升不了级），换包时又拿 state.backBag 的裸对象去比容量（那上面没有 bag 字段，永远读不到）。这一版两条都收正：武器分支原样传候选物品，判据与之前逐字等价；「身上那只包」优先取背包栏里 equipped 且过得了 isBackpack …"
     },
     "skills/enter_and_loot.js": {
       "version": 3,
