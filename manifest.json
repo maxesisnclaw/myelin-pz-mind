@@ -37,9 +37,9 @@
       "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
     },
     "reflex/guard.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "第 68 代死因：guard 用 activeThreats 的「隔墙过滤后站立数」判断能否包扎，房间显示 0 只（全在隔壁），于是开始 6 秒缠绷带动画，4 只僵尸贴到 0.5m 连咬 4 口，health 97→36。改为包扎窗口用 lib.bandageThreat（不做室内过滤的原始距离，室内 >3.0 / …"
+      "summary": "canFight 只要求 3 格内 fightable 恰好 1 只，在 15~17 只站立僵尸的开阔地里这是常态，于是 guard 每轮下发 clear_pocket，cerebellum 一进场就 fuse too_many:2 撤退，形成 intent combat/clear_pocket -> fuse t…"
     },
     "reflex/idle.js": {
       "version": 3,

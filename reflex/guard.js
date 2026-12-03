@@ -51,9 +51,27 @@
 // 结论：判断「能不能停下来做长动画」必须用 lib.bandageThreat（lib.threats），它不做室内过滤，
 // 室内要求「同房间/够得着/同栋楼/贴到 2 格内」的危险最近距离 > 3.0，室外要求 > 4.0。
 // 流血是分钟级的账，被咬是秒级的死 —— 永远先跑，再包。
+//
+// ── 第 69 代新增：「3 格内恰好 1 只」在尸群中间是常态，不是战机 ──────────────
+// 现场：zombieCount 58，一个批次里 standing 从 9 涨到 17，3.5 格内 0~2 只，最近的 7.3 格。
+// 开阔地里 3 格内「恰好 1 只」几乎是每个快照都成立的，于是 guard 每轮都认定「能打单只」：
+//   control.events 实测序列 → intent combat/clear_pocket → fuse too_many:2 -> disengaging
+//   → fuse_cleared → navigate/head → release preempted → intent combat/clear_pocket → ……
+// cerebellum 一进场就发现身边其实是两只以上（它数的是自己交战范围内的全体），立刻撤；
+// guard 下一帧又把它推回去开打。每秒级振荡，导航永远走不完，人却一直站在尸群正中间。
+// 所以 canFight 增加一条硬前提：8 格内站立僵尸总数（threats.standingWithin）超过 3 只，
+// 一律不许开打，直接走下面的 peel_retreat 分支。
+// 判据写死成一句：单只可清，成群必走。3 格内恰好 1 只不代表打得赢，它身后还有十几只。
+// 这与 knowledge/survival_playbook.md 的「遇到 3 只以上成组绝不硬拼，先 peel_retreat 拉开」
+// 是同一条铁律，代码和手册必须一致，不许一边说打一边说走。
 const PEEL_DIST = 6;              // 撤退只走一步；与 tactics.js 的 6 保持一致
 const PEEL_EFFECTIVE_MOVE = 2.0;  // 上次 peel 之后挪了不到 2 格，就当它没跑起来
 const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
+
+// 第 69 代：成群阈值。半径 8 格是「它几步就能挤进我的打击范围」的量级，
+// 上限 3 只是知识库那条「3 只以上成组绝不硬拼」的数字化。
+const CROWD_RADIUS = 8.0;
+const CROWD_MAX = 3;
 
 // 上一次下发的 peel 出发位置与连续无效次数。模块级：guard 是常驻反射，跨快照要记住。
 const peelMemo = { x: null, y: null, ineffective: 0 };
@@ -61,6 +79,25 @@ const peelMemo = { x: null, y: null, ineffective: 0 };
 function peelHoldingBody(raw) {
   const combat = (raw && raw.control && raw.control.combat) || {};
   return String(combat.stance || "") === "peel_retreat";
+}
+
+// 半径内站立僵尸总数。优先用 lib.activeThreats 提供的 standingWithin（同一套室内过滤，
+// 隔墙的影子不算）；万一它不在，就自己数 standing 里的 dist —— 但绝不允许因为拿不到数
+// 就默认「很空旷」，那种缺省正是振荡的来源。
+function countStandingWithin(threats, radius) {
+  if (!threats || typeof threats !== "object") return Infinity;
+  if (typeof threats.standingWithin === "function") {
+    const value = Number(threats.standingWithin(radius));
+    return Number.isFinite(value) ? value : Infinity;
+  }
+  const standing = Array.isArray(threats.standing) ? threats.standing : [];
+  let count = 0;
+  for (let i = 0; i < standing.length; i += 1) {
+    const entry = standing[i];
+    const dist = Number(entry && entry.dist);
+    if (Number.isFinite(dist) && dist <= radius) count += 1;
+  }
+  return count;
 }
 
 export function step(view, raw, mem) {
@@ -137,13 +174,18 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
-  // 只打「单只 + 状态良好 + 武器够用」。三项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
-  // packNear 是 fightable 的计数：1 只 = 这一轮真能打到/会自己上来的单只，2 只以上立刻撤。
+  // 只打「单只 + 身边不挤 + 状态良好 + 武器够用」。四项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
+  //   packNear  —— fightable 的计数：1 只 = 这一轮真能打到/会自己上来的单只，2 只以上立刻撤。
+  //   crowdNear —— 8 格内站立僵尸总数，> CROWD_MAX(3) 就一律不许开打（第 69 代振荡的根因，见文件头）。
+  //                3 格内恰好 1 只只说明「这一秒只有它挤进来了」，它身后还排着十几只；
+  //                cerebellum 的 too_many:2 一进场就会要求撤退，这时开打只是把方向盘抢来抢去。
   // 带伤流血（bleedingStuck）时绝不开打：换血换死是这一代的实际死法之一。
   const weapon = lib.equippedMeleeWeapon(safeRaw);
+  const crowdNear = countStandingWithin(threats, CROWD_RADIUS);
   const canFight =
     lib.isViableWeapon(weapon) &&
     packNear === 1 &&
+    crowdNear <= CROWD_MAX &&
     hp >= 80 &&
     endurance >= 55 &&
     wounds.bleeding === 0;
