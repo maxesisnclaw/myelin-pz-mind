@@ -2,139 +2,104 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 7,
+      "version": 1,
       "revertCount": 0,
-      "summary": "新增纯函数 exitSafetyPlan(raw, exit)：只统计 state.nearestZombies 里 sameBuilding !== true（本楼外面）的僵尸，看 8 格内站立数、4 格内站立数与最近距离，返回 safe/crowded 与中文理由。这是「离楼硬安全闸」的唯一判据来源，供 trav…"
+      "summary": "Route A verified L1: lib/doors.js"
     },
     "lib/geo.js": {
-      "version": 3,
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 72 代实测：从 (2159,6113) 出发，最近的 5 个地标全是 kind=junkyard（废车场/汽修，引擎事实：默认 0 容器、桥不扫车厢、空手勿去），lib.nearestLandmarkDir 把它们当成建筑方向，search_area 的 wanderDir 一路指向东南 sectors.SE（…"
+      "summary": "Route A verified L1: lib/geo.js"
     },
     "lib/items.js": {
-      "version": 5,
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 69 代实测：民居 dresser 里躺着 M1911(maxDamage 1.2, 10/10) + 盒装 .45 子弹，旁边货架有急救箱、衣柜有两卷窗帘布(RipSheets)，而 loot_building 跑了 17 个容器只捡到豌豆。根因是 lootGrade 只会给近战武器打分：weaponScore…"
+      "summary": "Route A verified L1: lib/items.js"
     },
     "lib/menu.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "静默等待帧与右键菜单只读探针调用"
+      "summary": "Route A verified L1: lib/menu.js"
     },
     "lib/threats.js": {
-      "version": 5,
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 70 代死因：室外 bandageThreat 只要求「同层最近原始距离 > 4.0」就判 safe，角色在开阔地被 6 只 targetsPlayer 僵尸追着（最近 6.0m）时 guard 连下两次 bandage，6 秒动画期间被追上咬穿（bitten+infected，health 100→92）。室外…"
+      "summary": "Route A verified L1: lib/threats.js"
     },
     "lib/ui.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "通用 UI 阻塞弹窗与暂停检测（保护常驻 HUD）"
+      "summary": "Route A verified L1: lib/ui.js"
     },
     "perception/view.js": {
-      "version": 2,
+      "version": 1,
       "revertCount": 0,
-      "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
+      "summary": "Route A verified L1: perception/view.js"
     },
     "reflex/guard.js": {
-      "version": 14,
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 70 代实测：canFight 分支在 7b 让位闸之前就 return interrupt:true，导航正在带路去门口/窗口时 guard 仍下发 clear_pocket，cerebellum 立刻 too_many:2 撤退，search_area 恢复后 guard 又判 canFight，一秒级振荡，…"
+      "summary": "Route A verified L1: reflex/guard.js"
     },
     "reflex/idle.js": {
-      "version": 4,
+      "version": 1,
       "revertCount": 0,
-      "summary": "lib.geo 已经把 junkyard 从探路目标里剔除，但 idle 的方向链里仍把 junkyard 列进 LANDMARK_KINDS，且当 pickShelterDir 返回 \"\" 时只退到 nearestLandmarkDir —— 一旦附近只有废车场，nearestLandmarkDir 现在会返回 \"…"
+      "summary": "Route A verified L1: reflex/idle.js"
     },
     "reflex/motion.js": {
-      "version": 2,
+      "version": 1,
       "revertCount": 0,
-      "summary": "旧逻辑在有导航意图时仍反复下发 nav_head{dist:12}，导致整代 nav_goto/nav_head 全部 nav_failed、位移方向与目标相反、永远进不了建筑。改为：存在活着的 intent/导航器移动/未完成 activeMove 时无条件 return null 并记录 anchor；只有身体真…"
+      "summary": "Route A verified L1: reflex/motion.js"
     },
     "reflex/tactics.js": {
-      "version": 7,
+      "version": 1,
       "revertCount": 0,
-      "summary": "收回 tactics.js 里那份本地 refreshNavDriving（活导航租约 + ~4s 宽限），改调第 70 代抽出的 lib.navDriving，两个反射共用一份判断，不再有阈值漂移的隐患（第 66 代 peel 幅度 6 vs 25 就是这类重复写坏的）。peel 计数/静音仍用本文件自己的 250…"
+      "summary": "Route A verified L1: reflex/tactics.js"
+    },
+    "skills/care_self.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Route A verified L1: skills/care_self.js"
     },
     "skills/combat_engage.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "combat_engage.js 三处直接 yield combat_stance（peel 模式、条件不利撤退、clear_pocket）绕过 lib.requestStance，会顶掉正在跑的租约。改为统一走 lib.requestStance；false 时不当失败：已有人握着身体就静等数帧再看战果，身体空着就…"
-    },
-    "skills/eat_drink.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "探针校验安全饮食，过滤腐烂/生肉/毒物"
+      "summary": "Route A verified L1: skills/combat_engage.js"
     },
-    "skills/enter_and_clear.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "旧判据一律要求 isCombatWeapon（minDamage>=0.5），手里锉刀(min 0.4/max 0.8)明明能打却被判不可战，室内仅 1 只僵尸也直接 peel_retreat 放弃整栋楼。改为按数量分级：<=1 只用 isViableWeapon(score>=0.33)，>=2 只才要求 isCo…"
-    },
-    "skills/fill_water.js": {
+    "skills/enter_building.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "室内扫描水源灌满随身水容器"
+      "summary": "Route A verified L1: skills/enter_building.js"
     },
-    "skills/first_aid.js": {
+    "skills/exit_building.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "全量伤口护理与自动脱/撕干净衣物备布条"
+      "summary": "Route A verified L1: skills/exit_building.js"
     },
     "skills/loot_building.js": {
-      "version": 4,
+      "version": 1,
       "revertCount": 0,
-      "summary": "sweepRooms 里 nav_room 的返回值此前被丢弃：房间名不存在或导航放弃时，技能会一次次重试同一个房间，把整趟搜楼的时间耗在不可达的门上。改为读返回值，失败（ok!==true 或 error 含 no_room/nav_failed）就把该房间名记入本地 deadRooms 永久拉黑并累加 roomF…"
+      "summary": "Route A verified L1: skills/loot_building.js"
     },
     "skills/rest_night.js": {
-      "version": 2,
+      "version": 1,
       "revertCount": 0,
-      "summary": "实测证明 sleep 的 objectKey 格式是 \"bed:<x>,<y>,<z>:<index>\"，直接对玩家当前格/周边格试键即可命中（\"bed:2152,6092,1:1\" 直接 accepted:true, bedType goodBed）。原实现把 probeWorldPath 当唯一前提，探不到就退化…"
+      "summary": "Route A verified L1: skills/rest_night.js"
     },
     "skills/travel.js": {
-      "version": 8,
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 73 代死因：离楼时一步踏到室外 (2099,6004)，15 只僵尸在 0.2 格内被咬死。travel 的 tryExteriorExit 现在在三个时点（走过去之前、走到门口开门之前、迈出门槛之前）都调用 lib.exitSafetyPlan；crowded 的开口连走过去都不去，改用下一个通外开口，一轮全…"
+      "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 7,
+      "version": 1,
       "revertCount": 0,
-      "summary": "写入第 70 代实测的引擎事实：nav_goto/nav_head 的 threatGuard 在「前方 4.5 格内 ≥2 只站立或逼近僵尸」时立刻 nav_interrupted_threat 中止步行并转 nav_detour_begin mode=evade，与反射侧 peel_retreat 是两套独立机制…"
+      "summary": "Route A verified L1: knowledge/engine_facts.md"
     },
     "knowledge/survival_playbook.md": {
-      "version": 7,
-      "revertCount": 0,
-      "summary": "第 68 代死因链（09:53–13:04 空手在 12~15 只僵尸的开阔街区被 peel 甩来甩去，一栋楼没进，被咬 7 口感染死；随后躲进 hall 时墙外 15 只被墙隔开，却因找不到通外门反复开内部门转了 60 秒，一步踏出室外在 0.2 格内瞬间被咬死）必须成为跨世代铁律：补「空手 = 不能打只能躲」「墙…"
-    },
-    "lib/bandage.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "两个反射各自下发 bandage 且各自计数，导致 ISApplyBandage 永远被重启（progress 卡 0.1、health 100→69）。把「检测 currentActions 里已有 Bandage 动作」与「下发后至少 30 tick 冷却」合并成一个共享闸门，供 guard 与 tactics …"
-    },
-    "lib/stance.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "实测 control.events 显示 peel_retreat 租约 494ms 就被 preempted，8ms 后又有 clear_pocket 下发，导致姿态来回抽搐、赶路原地打转。根因是技能层直接 yield combat_stance 绕过了 lib/stanceGate。新增 lib.requestS…"
-    },
-    "lib/metrics.js": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "state.health 是 0..1 比例、state.bodyHealth 是 0..100 百分比，两者并存；此前 numOf(state.health, 100) 得到 1 再与 60 比较导致满血被误判濒死。新增 lib/metrics.js 统一出口（0..100 百分比），并把这个坑写进文件头注释，供后…"
-    },
-    "skills/search_area.js": {
-      "version": 8,
-      "revertCount": 0,
-      "summary": "离楼候选沿用「5 格内才算可用」的旧假设：诊所 buildingId 95、人站在 hall/office 时，快照里 door:2084,5913,0:2（exterior:true，locked:false，距离 5.4 格）被丢掉，技能直接收工报「5 格内没有通外门窗」，整轮 search_area 白跑。改为…"
-    },
-    "lib/navdrive.js": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "第 70 代死因链：guard 只看 2.2m 内有可打僵尸就下发 peel_retreat，完全不看有没有活着的导航/翻窗意图，进门最后几格必然被打断（实测翻窗被打断甩出 14 格，整代没进过楼）。把 tactics.js 里已验证有效的「活导航租约 + NAV_GRACE_TICKS(~4s) 宽限」抽成 lib…"
-    },
-    "lib/closing.js": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "第 71 代死因：nav_goto 赶路期间最近僵尸在 2.3 秒内从 4.4m 掉到 0.3m（约 4m/s 冲锋），而 guard 的第 5 段/7b 让位闸与 tactics 的 chasingWithin(4.8) 三大闸门都基于过滤后的 fightable/chasing 集合，对「没被标 targetsP…"
+      "summary": "Route A verified L1: knowledge/survival_playbook.md"
     }
   }
 }
