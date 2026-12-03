@@ -97,9 +97,9 @@
       "summary": "第一版的距离保护被外层 legsDone>=skipLegs 直接吃掉成了死代码。改为独立统计真实挪动过的段数 movedLegs：距目标 > stopDist*3 时必须 movedLegs>=skipLegs 才允许 stopNearBuilding 生效，近目标处只按 legsDone 门槛，两档都有实际约束力。"
     },
     "knowledge/engine_facts.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "源码核实的 Bridge/Cerebellum 机制与演进纪律"
+      "summary": "上一轮约定要落地但未写：手枪压弹项只在弹匣独立躺在背包且枪上无弹匣时出现，顺序颠倒会死循环；同时记录弹匣 id 会变、菜单项在第 9 项之后、只读探测哨兵、以及近战武器装左手让战斗反射认得。"
     },
     "knowledge/survival_playbook.md": {
       "version": 2,
