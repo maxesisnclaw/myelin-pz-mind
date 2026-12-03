@@ -51,6 +51,29 @@ function pickNextContainer(raw, visited) {
   return best;
 }
 
+// 武器换装只看武器分，不看 lootGrade 给的 tier：
+// lootGrade 的 tier 是「值不值得捡」的排序，不是「能不能打」的判据，两者混用会导致
+// 拿到比手上更好的刀却因为 tier 不是 weapon 而一直别在腰上。未报废 + 武器分更高就换。
+function* maybeEquipBetterWeapon(ctx, carried) {
+  if (!carried || typeof carried !== "object") return;
+  if (!carried.weapon || carried.weapon.ranged === true) return;
+  if (carried.equipped === true) return;
+  if (lib.isWornOutWeapon(carried)) return;
+
+  const carriedScore = lib.weaponScore(carried);
+  if (carriedScore <= 0) return;
+
+  const freshRaw = ctx.raw() || {};
+  const curWep = lib.equippedMeleeWeapon(freshRaw);
+  if (curWep && Number(curWep.id) === Number(carried.id)) return;
+  const curScore = curWep ? lib.weaponScore(curWep) : 0;
+  if (carriedScore <= curScore * 1.05) return;
+
+  yield ctx.call("equip_weapon", { itemId: carried.id });
+  yield* lib.waitQuiet(ctx, 2);
+  yield ctx.emit("换上武器 " + (carried.name || carried.fullType), "gain");
+}
+
 export function* run(params, ctx) {
   const opts = params || {};
   const maxContainers = Math.max(1, Math.min(40, Math.round(lib.numOf(opts.maxContainers, 20))));
@@ -131,15 +154,12 @@ export function* run(params, ctx) {
             yield ctx.emit("背上 " + carried.name, "gain");
             yield* packIntoBag(ctx);
           }
-        } else if (entry.grade.tier === "weapon") {
-          const curWep = lib.equippedMeleeWeapon(verifyRaw);
-          if (!curWep || lib.weaponScore(carried) > lib.weaponScore(curWep) * 1.05) {
-            yield ctx.call("equip_weapon", { itemId: carried.id });
-            yield ctx.emit("换上武器 " + carried.name, "gain");
-          }
         } else if (entry.grade.tier === "shoes") {
           yield ctx.call("wear_item", { itemId: carried.id });
         }
+
+        // 无论 lootGrade 判的是哪一档，只要是更好的近战武器就换上。
+        yield* maybeEquipBetterWeapon(ctx, carried);
       }
 
       if (pickedNames.length >= maxItems) break;

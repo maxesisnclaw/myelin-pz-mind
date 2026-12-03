@@ -82,9 +82,9 @@
       "summary": "全量伤口护理与自动脱/撕干净衣物备布条"
     },
     "skills/loot_building.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "跨房间增量搜楼：背包优先减重、武器严格不降级、水食医疗"
+      "summary": "换装分支原来只在 lootGrade 判为 tier===\"weapon\" 时才走，而 tier 是「值不值得捡」的排序而非战力判据，导致拾到更高 weaponScore 的近战武器也不装备。抽出 maybeEquipBetterWeapon：未报废且 weaponScore 明显更高（>1.05x）就 equip，…"
     },
     "skills/rest_night.js": {
       "version": 1,
