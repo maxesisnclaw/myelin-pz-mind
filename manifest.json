@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "本地 bridgeDown 把 control.armed===false 当硬停、LOST_WORDS 里的 /armed/ 又会把普通错误洗成桥拒绝，于是身体明明能走却被判「桥没接管」整趟白烧。改为统一走 lib.bridge（bridgeDown 只认 paused、isBridgeRefusal 只认 int…"
+      "summary": "现场：出生屋 laundry（10 个容器、负重 8.91/12）跑 scavenge_run 很快被 '#next: execution exceeded 5 ms' 打断。根因是 lootPhase 每回合调 pickBest，在一次 resume 里把全部容器 × 全部物品重新扫完、每件都重跑 gradeOf …"
     },
     "skills/enter_and_loot.js": {
       "version": 3,

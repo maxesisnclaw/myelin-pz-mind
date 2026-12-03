@@ -16,6 +16,35 @@
  *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）；
  *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
  *
+ * ── 这一版修的账：一次 next() 里干了太多活，被 5 毫秒预算打断 ──────
+ * 现场：人在出生屋 laundry（第 0 层，10 个容器、负重 8.91/12），
+ * 跑 scavenge_run(maxBuildings:2, maxLegs:4, lootRadius:6, maxTakes:10, maxWeightRatio:0.85)，
+ * 没多久就被 '#next: execution exceeded 5 ms' 打断 —— 技能被自己的重活干掉了。
+ * 根因：**pickBest 是「一口气算完整间屋子」的写法**。
+ *   · 每个 loot 回合都把「全部容器 × 全部物品」重新扫一遍；
+ *   · 每件东西都重跑一遍 gradeOf：meleeScore、isMedical（正则）、MEDICAL_WORDS（正则）、
+ *     isDrinkItem、holdsFluid（正则）、isTearable、subScore → densityOf → scoreOf / energyOf；
+ *   · 这个双重循环里**一次 yield 都没有**，于是整段工作量全压在同一个 resume 里。
+ * 沙盒对每个 resume 有 5ms 硬预算，装不下就中断 —— 这跟「路被堵」无关，纯粹是一次干太多。
+ *
+ * 现在的规矩（以后新增扫描逻辑照这个办）：
+ *   一、**扫描本身是协程**：scanBest 逐容器、逐物品往前推，游标就活在生成器里，
+ *       每看 SCAN_ITEMS_PER_RESUME 件就让出一次 emit（只打浮字、不碰身体，见 lib/wait.js），
+ *       所以同一个 resume 里的工作量有硬上界，跟屋子里摆了多少东西无关；
+ *   二、**判过的东西不重判**：gradeOf 的结果按 item id 记在 grade memo 里（整趟共用，带硬上限），
+ *       同一件牛奶不会被第 8 个回合再跑一遍正则；
+ *   三、**扫描有硬上界**：一次扫描最多看 SCAN_ITEM_CAP 件，memo 最多存 GRADE_MEMO_CAP 条；
+ *   四、**参数也有硬上界**：maxLegs / maxBuildings / maxTakes / lootRadius 超界的传参一律夹住，
+ *       谁传个 999 进来都不许把循环拖成无底洞。
+ * 判据一个都没改：拿什么、什么算饮料、门窗能不能过，全跟上一版逐字一致。
+ * 改的只是「什么时候干活、干多少就停一下」。
+ *
+ * ── 另一条同类账：循环里的「continue」也要算工作量 ────────────────
+ * leaveBuilding 的窗 / 门候选表里，判词不过的分支是 mergeVerdict + continue，中间没有 yield。
+ * 它是有界的（EXIT_CANDIDATES / EXIT_DOOR_LIMIT / EXIT_PASSES 三道闸），一次最多几十条，
+ * 所以留着不动 —— 但**任何新增的「逐候选重算」都必须像 scanBest 一样先算清上界**，
+ * 没上界的循环一律不许写进这个文件。
+ *
  * ── 这一版修的账：进出两段用了两把尺子 ───────────────────────────
  * 判据早就搬到 lib/doors.js（全仓唯一一份）：锁着又没对得上钥匙的门直接跳过、
  * 能翻的窗优先于锁门、失败要分清是哪一种。
@@ -151,15 +180,18 @@ export const SKILL_META = {
     "and the run stops early only when the game is paused (control.paused = true) or the error text " +
     "itself says intent_lost / 'intent rejected'. control.armed = false is NOT a stop condition — " +
     "intents were accepted and items landed while it was false — it only prints one hint line. " +
+    "Container scanning is incremental (a few items per resume, grading memoised by item id) so a " +
+    "single resume stays far below the 5 ms sandbox budget no matter how much furniture stands around, " +
+    "and maxLegs / maxBuildings / maxTakes / lootRadius are all clamped to hard caps. " +
     "Aborts at once if any zombie targets the player or is within melee reach. Poisonous or tainted " +
     "fluids (bleach, hair dye) are never taken as drink, while milk (fluid only, no food field) is a " +
     "proper drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
-    maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5)",
-    maxBuildings: "hard cap on how many buildings may be entered in one run (default 3), so the enter → empty → leave → scout loop cannot circle forever",
-    lootRadius: "only take from containers within this many tiles inside (default 6, floor 4)",
-    maxTakes: "stop after this many pick-ups across the whole run (default 8)",
+    maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5, hard cap 12)",
+    maxBuildings: "hard cap on how many buildings may be entered in one run (default 3, hard cap 6), so the enter → empty → leave → scout loop cannot circle forever",
+    lootRadius: "only take from containers within this many tiles inside (default 6, floor 4, hard cap 12)",
+    maxTakes: "stop after this many pick-ups across the whole run (default 8, hard cap 60)",
     maxWeightRatio: "stop looting at this fraction of carrying capacity (default 0.85)",
     abortOnThreat: "abort as soon as a zombie targets the player or is in melee reach (default true)"
   }
@@ -185,6 +217,23 @@ const DEFAULT_LOOT_RADIUS = 6;
 const MAX_CANDIDATES = 4;
 /** 一趟最多进几栋楼（防止「进屋 → 翻空 → 出屋 → 再找楼」无限绕圈）。 */
 const DEFAULT_MAX_BUILDINGS = 3;
+
+/**
+ * 一次 resume 里最多给几件东西打分（含空容器的登记），到这个数就让出一次 emit。
+ * 5ms 的预算装得下的量级：一件东西的 gradeOf 是好几次小正则匹配，6 件是几十微秒。
+ */
+const SCAN_ITEMS_PER_RESUME = 6;
+/** 一次扫描最多看这么多件：容器列表万一异常膨胀，扫描也必须自己停下来。 */
+const SCAN_ITEM_CAP = 400;
+/** grade 记忆表最多存多少条，超过就整表清空重来（硬上界，别让记忆表自己长成负担）。 */
+const GRADE_MEMO_CAP = 300;
+/** 参数硬上界：谁传个超大数进来，都不许把循环拖成无底洞。 */
+const MAX_LEGS_CAP = 12;
+const MAX_BUILDINGS_CAP = 6;
+const MAX_TAKES_CAP = 60;
+const MAX_LOOT_RADIUS_CAP = 12;
+/** 一栋楼里翻柜子的回合上限（硬上界，和解法里的 maxTakes 一起夹）。 */
+const MAX_LOOT_ROUNDS = 140;
 
 /** 找楼时每一段走多少格：8 格是导航还敢接的尺度，10 格是一段能换来的最大便宜。 */
 const LEG_MIN = 8;
@@ -563,6 +612,9 @@ function isTearable(item) {
  * 这一件属于哪一档；null 表示不值得专门搬一次。
  * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物），
  * 所以没有直接用 lib.loot 的默认表（那份是 医疗 > 布料 > 水 > 工具 > 食物）。
+ *
+ * 注意：这个函数是全仓最贵的几个小函数之一（好几组正则），
+ * 所以它只在 memoGrade 里被调用，同一件东西一趟只算一次。
  */
 function gradeOf(item) {
   if (!item) return null;
@@ -589,6 +641,32 @@ function gradeOf(item) {
 
   if (isTearable(item)) return "medical";
   return null;
+}
+
+/**
+ * 打过分的记忆表：{ map: {itemId → 档位或 ""}, size: n }。
+ * 空串代表「判过、不值得拿」—— 和「没算过」必须分得开，否则同一件垃圾会被反复算。
+ * 整趟共用一份，所以第二栋楼里的同一件货不用再跑一遍正则。
+ */
+function newGradeMemo() {
+  return { map: {}, size: 0 };
+}
+
+/** 取这一件的档位（null = 不值得拿）；没算过就算一次并记下来。 */
+function memoGrade(memo, item) {
+  const store = memo && typeof memo === "object" && memo.map ? memo : newGradeMemo();
+  const key = String(item && item.id);
+  const hit = store.map[key];
+  if (hit !== undefined) return hit === "" ? null : hit;
+  const grade = gradeOf(item);
+  // 记忆表自己也有硬上界：存满了就整表清空，绝不让它无限长大。
+  if (store.size >= GRADE_MEMO_CAP) {
+    store.map = {};
+    store.size = 0;
+  }
+  store.map[key] = grade === null ? "" : grade;
+  store.size += 1;
+  return grade;
 }
 
 /** 同一档内部的排序分：永远小于 1e6，保证跨档时优先级说了算。 */
@@ -966,7 +1044,7 @@ function* walkLeg(ctx, dir, fallbackRaw) {
 function* huntEntrance(ctx, options) {
   const abortOnThreat = options.abortOnThreat;
   const maxDist = options.maxDist;
-  const maxLegs = options.maxLegs;
+  const maxLegs = Math.max(1, Math.min(MAX_LEGS_CAP, Math.round(num(options.maxLegs, DEFAULT_MAX_LEGS))));
   const takes = options.takes;
   const lost = options.lost || { count: 0, code: "" };
   const visited = {};
@@ -982,7 +1060,7 @@ function* huntEntrance(ctx, options) {
     return { bridgeOut: true, text: lostText(lost, ctx.raw() || {}), legs: legs, walked: walked, verdicts: verdicts };
   };
 
-  for (let attempt = 0; attempt <= maxLegs; attempt += 1) {
+  for (let attempt = 0; attempt <= maxLegs && attempt <= MAX_LEGS_CAP; attempt += 1) {
     const raw = ctx.raw() || {};
     if (abortOnThreat) {
       const threat = threatOf(raw);
@@ -1168,6 +1246,10 @@ function outsideSpots(row, from, count) {
  * 返回 { ok, how, notes, verdicts }。ok === false 表示门窗全试过、人还在屋里，
  * 这时 verdicts 里存着每一处入口是被判成「门锁着没钥匙」还是「门窗全被钉死」。
  * how === "bridge" 表示中途被「桥根本不接指令」挡下了：这不是「被堵在屋里」，身体根本没动过。
+ *
+ * 每一轮 pass 只做「重新取一次候选 + 试一个出口」，候选表本身有硬上界
+ * （EXIT_CANDIDATES / EXIT_CLIMB_LIMIT / EXIT_DOOR_LIMIT / EXIT_PASSES），
+ * 所以这里不会出现「一次 resume 里重算几十遍」的情况。
  */
 function* leaveBuilding(ctx, options) {
   const opts = options || {};
@@ -1353,52 +1435,86 @@ function* leaveBuilding(ctx, options) {
 }
 
 /**
- * 当前这一帧里最值得拿的一件。容器按「空 / 够不到 / 跨楼层」逐个筛掉。
- * stats 顺带记下空容器数、看到多少件、多少件装不下，收尾时如实报告。
+ * 当前这一帧里最值得拿的一件 —— **增量版**，是一个协程。
+ *
+ * 为什么不能像以前那样写成普通函数：以前是「一次 resume 里把全部容器 × 全部物品扫完」，
+ * 每件都要跑一遍 gradeOf 的几组正则，在 laundry（10 个容器）这种正常场面里
+ * 就足以撞上沙盒的 5ms 上限，技能直接被 '#next: execution exceeded 5 ms' 打断。
+ *
+ * 现在的推进方式：
+ *   · 容器游标 index、物品游标 pick 都活在生成器里，所以跨 resume 不会重扫；
+ *   · 每处理 SCAN_ITEMS_PER_RESUME 件（含空容器登记）就让出一次 emit
+ *     —— 只打浮字、不碰身体（见 lib/wait.js），既不打断搬运也不打断移动；
+ *   · 一次扫描最多看 SCAN_ITEM_CAP 件：容器列表异常膨胀时扫描自己停下来；
+ *   · 档位走 memoGrade，同一件东西一趟只算一次正则。
+ * 语义和旧 pickBest 逐字一致：空容器登记进 badBoxes / stats.empty，
+ * 打完分但不合负重算 stats.unfit，取分数最高的一件（null = 这间屋子没有候选）。
  */
-function pickBest(raw, options) {
-  const radius = options.radius;
-  const carried = options.carried;
-  const budget = options.budget;
-  const maxWeight = options.maxWeight;
-  const bad = options.badBoxes;
-  const floor = options.floor;
-  const stats = options.stats;
+function* scanBest(ctx, cfg) {
+  const raw = ctx.raw() || {};
+  const boxes = lib.asList(((raw || {}).containers || {}).containers);
+  const radius = num(cfg.radius, 0);
+  const carried = num(cfg.carried, 0);
+  const budget = Number.isFinite(Number(cfg.budget)) ? Number(cfg.budget) : carried;
+  const maxWeight = Number.isFinite(Number(cfg.maxWeight)) ? Number(cfg.maxWeight) : carried;
+  const bad = cfg.badBoxes || {};
+  const floor = Number.isFinite(Number(cfg.floor)) ? Number(cfg.floor) : null;
+  const stats = cfg.stats || { seen: 0, unfit: 0, empty: 0 };
+  const memo = cfg.grades && typeof cfg.grades === "object" ? cfg.grades : newGradeMemo();
 
   let best = null;
-  for (const box of lib.asList(((raw || {}).containers || {}).containers)) {
+  let seenItems = 0;
+  let work = 0;
+
+  for (let index = 0; index < boxes.length; index += 1) {
+    if (seenItems >= SCAN_ITEM_CAP) break;
+    const box = boxes[index];
+    if (!box) continue;
     const key = String(box.containerKey);
     if (bad[key] === true) continue;
     const distance = Number(box.distance);
     if (Number.isFinite(distance) && distance > radius) continue;
     if (box.explored === false) continue;
-    if (Number.isFinite(Number(box.z)) && Number.isFinite(floor) && Number(box.z) !== floor) continue;
+    if (floor !== null && Number.isFinite(Number(box.z)) && Number(box.z) !== floor) continue;
 
     const items = lib.asList(box.items);
     // 空容器：已经翻干净了，记下就不再试。
     if (items.length === 0) {
       bad[key] = true;
       stats.empty += 1;
+      work += 1;
+      if (work >= SCAN_ITEMS_PER_RESUME) {
+        work = 0;
+        yield ctx.emit("", "act");
+      }
       continue;
     }
 
-    for (const item of items) {
-      const grade = gradeOf(item);
-      if (grade === null) continue;
-      stats.seen += 1;
-      const entry = {
-        box: box,
-        item: item,
-        grade: grade,
-        weight: lib.weightOf(item),
-        distance: Number.isFinite(distance) ? distance : 0
-      };
-      if (!fits(entry, carried, budget, maxWeight)) {
-        stats.unfit += 1;
-        continue;
+    for (let pick = 0; pick < items.length && seenItems < SCAN_ITEM_CAP; pick += 1) {
+      const item = items[pick];
+      seenItems += 1;
+      const grade = memoGrade(memo, item);
+      if (grade !== null) {
+        stats.seen += 1;
+        const entry = {
+          box: box,
+          item: item,
+          grade: grade,
+          weight: lib.weightOf(item),
+          distance: Number.isFinite(distance) ? distance : 0
+        };
+        if (!fits(entry, carried, budget, maxWeight)) {
+          stats.unfit += 1;
+        } else {
+          entry.score = num(GRADE_RANK[grade], 0) * 1e6 + subScore(grade, item);
+          if (best === null || entry.score > best.score) best = entry;
+        }
       }
-      entry.score = num(GRADE_RANK[grade], 0) * 1e6 + subScore(grade, item);
-      if (best === null || entry.score > best.score) best = entry;
+      work += 1;
+      if (work >= SCAN_ITEMS_PER_RESUME) {
+        work = 0;
+        yield ctx.emit("", "act");
+      }
     }
   }
   return best;
@@ -1428,15 +1544,19 @@ function* equipNow(ctx, itemId, name) {
  * nav_approach 被拒 ≠ 这个容器是空的 / 够不到：只有「桥根本不接指令」才单独计数，
  * 容器一个都不拉黑；累计到 LOST_LIMIT 就带着 bridgeOut 交回调用方，
  * 由它说「身体动不了」。真的够不到才进 badBoxes。
+ *
+ * 每一回合的活是「扫一遍到最好的一件 → 走过去 → 搬一件」，扫描本身是 scanBest 协程，
+ * 所以单次 resume 的工作量有上界；回合数另有 maxRounds 硬上界。
  */
 function* lootPhase(ctx, cfg) {
   const abortOnThreat = cfg.abortOnThreat;
-  const maxTakes = cfg.maxTakes;
-  const maxWeight = cfg.maxWeight;
-  const budget = cfg.budget;
+  const maxTakes = Math.max(1, Math.min(MAX_TAKES_CAP, Math.round(num(cfg.maxTakes, 8))));
+  const maxWeight = num(cfg.maxWeight, 8);
+  const budget = Number.isFinite(Number(cfg.budget)) ? Number(cfg.budget) : maxWeight;
   const takes = cfg.takes;
   const badBoxes = cfg.badBoxes || {};
   const lost = cfg.lost && typeof cfg.lost === "object" ? cfg.lost : { count: 0, code: "" };
+  const grades = cfg.grades && typeof cfg.grades === "object" ? cfg.grades : newGradeMemo();
   const already = Math.max(0, Math.round(num(cfg.taken, 0)));
   const stats = { seen: 0, unfit: 0, empty: 0 };
 
@@ -1450,7 +1570,7 @@ function* lootPhase(ctx, cfg) {
   let threat = null;
   let bridgeOut = false;
   let lostHere = 0;
-  const maxRounds = Math.max(4, (maxTakes - already) * 2 + 4);
+  const maxRounds = Math.min(MAX_LOOT_ROUNDS, Math.max(4, (maxTakes - already) * 2 + 4));
 
   /** 记一次意图被拒；返回 true 表示该收工了（桥不会自己好起来）。 */
   const refused = (result) => {
@@ -1487,14 +1607,16 @@ function* lootPhase(ctx, cfg) {
       break; // 顶到硬线，装不下了
     }
 
-    const pick = pickBest(raw, {
+    // 扫描是多段推进的协程：本回合只推进若干件，随时可以被护栏打断。
+    const pick = yield* scanBest(ctx, {
       radius: cfg.lootRadius,
       carried: carried,
       budget: budget,
       maxWeight: maxWeight,
       badBoxes: badBoxes,
       floor: num(state.z, 0),
-      stats: stats
+      stats: stats,
+      grades: grades
     });
     if (pick === null) break; // 屋内已无候选：交给调用方去离屋，不是收工
 
@@ -1601,11 +1723,12 @@ function* lootPhase(ctx, cfg) {
 
 export function* run(params, ctx) {
   const options = params || {};
-  const maxDist = num(options.maxDist, DEFAULT_MAX_DIST);
-  const maxLegs = Math.max(1, Math.round(num(options.maxLegs, DEFAULT_MAX_LEGS)));
-  const maxBuildings = Math.max(1, Math.round(num(options.maxBuildings, DEFAULT_MAX_BUILDINGS)));
-  const lootRadius = Math.max(4, num(options.lootRadius, DEFAULT_LOOT_RADIUS));
-  const maxTakes = Math.max(1, Math.round(num(options.maxTakes, 8)));
+  // 参数一律夹在硬上界里：谁传个 999 进来，都不许把循环拖成无底洞。
+  const maxDist = Math.max(4, num(options.maxDist, DEFAULT_MAX_DIST));
+  const maxLegs = Math.max(1, Math.min(MAX_LEGS_CAP, Math.round(num(options.maxLegs, DEFAULT_MAX_LEGS))));
+  const maxBuildings = Math.max(1, Math.min(MAX_BUILDINGS_CAP, Math.round(num(options.maxBuildings, DEFAULT_MAX_BUILDINGS))));
+  const lootRadius = Math.max(4, Math.min(MAX_LOOT_RADIUS_CAP, num(options.lootRadius, DEFAULT_LOOT_RADIUS)));
+  const maxTakes = Math.max(1, Math.min(MAX_TAKES_CAP, Math.round(num(options.maxTakes, 8))));
   const ratio = lib.clamp(num(options.maxWeightRatio, 0.85), 0.1, 1);
   const abortOnThreat = options.abortOnThreat !== false;
 
@@ -1617,6 +1740,8 @@ export function* run(params, ctx) {
 
   const takes = { weapon: 0, food: 0, water: 0, medical: 0 };
   const badBoxes = {};
+  /** 全趟共用的档位记忆表：同一件东西一趟只跑一遍 gradeOf 的正则。 */
+  const grades = newGradeMemo();
   /** 整个技能共用一份「意图被拒」的账：丢了第几次、最后一次的原文。 */
   const lost = { count: 0, code: "" };
   let taken = 0;
@@ -1697,7 +1822,8 @@ export function* run(params, ctx) {
       taken: taken,
       takes: takes,
       badBoxes: badBoxes,
-      lost: lost
+      lost: lost,
+      grades: grades
     });
 
     taken += loot.taken;
