@@ -220,6 +220,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "上一版收队话里的耐久是靠 describe() 再去掉前缀后缀拼出来的，脆弱；同时留了一个从未使用的辅助函数。改为独立的 wearText() 直接读 statsOf 的 condition/conditionMax，删除死代码，并把扫描函数的无用参数去掉。逻辑与判据不变。"
+    },
+    "lib/ui.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "新暴露的 raw.ui 平面需要一个统一的判定口径：暂停只认 paused/gameSpeed===0，阻塞弹窗必须同时满足 closable、不在常驻 HUD 白名单、尺寸够大、按钮里没有退出/存档类危险项、且带 dismissKey 或对话框名字特征；任一层取不到数据一律降级为不动作，避免误关背包/快捷栏/水印。"
     }
   }
 }
