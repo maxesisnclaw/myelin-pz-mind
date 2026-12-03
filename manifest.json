@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "出屋那一段（leaveBuilding）和进屋那一段判据不一致：exitWindows/exitDoors 自己筛门窗，不看 locked、也不走 lib/doors 的分类，于是锁着没钥匙的门照样被 nav_approach + door_toggle(open) 硬试，收尾只能说「被堵在屋里出不去」，分不清是门锁…"
+      "summary": "本地 bridgeDown 把 control.armed===false 当硬停、LOST_WORDS 里的 /armed/ 又会把普通错误洗成桥拒绝，于是身体明明能走却被判「桥没接管」整趟白烧。改为统一走 lib.bridge（bridgeDown 只认 paused、isBridgeRefusal 只认 int…"
     },
     "skills/enter_and_loot.js": {
       "version": 3,
