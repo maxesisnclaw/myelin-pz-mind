@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 52,
+      "version": 53,
       "revertCount": 3,
-      "summary": "第 54 代手里是杠铃（minDamage 1.8，远超 lib/weapon 的 0.9 致死门槛），是本世界第一次真正持有致命武器，却一刀没挥出去就被咬死。最后 30 秒轨迹：[-9.5s] 下发 nav_head N8 run:false，[-7.7s] 改成 nav_head W12 run:true，此后 …"
+      "summary": "第 55 代被咬死（86.2%→1.3%，伤口 1→7，最近距离全程锁在 0.23~1.06 米）却整整 10 秒没有一条 reflex 决策。根因是 holdPeelWhenGrabbed / grabFightWhenArmed 开头那句「stanceOf(raw) === clear_pocket 就 retu…"
     },
     "reflex/tactics.js": {
       "version": 16,
