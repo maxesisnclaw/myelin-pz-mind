@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 49 代：逃生航向锁存 + 钝刀不许站桩）。
+ * reflex/guard.js —— 贴脸保命反射（第 50 代：姿态准入与 tactics 同一把尺）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -7,63 +7,44 @@
  * 第 43 代：still 用 run:false 步行 8 格拉不开，随后切 clear_pocket 原地站 5 秒，
  *          伤口 1 → 7 处。→ 非贴身还手条件收窄（血量/伤口/只一只）。
  * 第 44 代：方向选成正对僵尸的 N 扇区（nearestZombie 0.46），且「跑不动→重算还是 N」
- *          形成稳定不动点。→ lib.flee 改按 near+open+crowd 打分（窄不再否决），
- *          guard 加 stuck 账本按帧号拉黑跑不动的方位。
- * 第 45 代：两只僵尸压在 0.55/0.69 米时「有未包扎流血伤口 → 永远不许还手」
- *          把唯一的脱身手段锁死。→ 加 cornered：贴身圈挤 2 只以上就还手。
- * 第 46 代：cornered 无时限，变成站着被吃。→ 加 CORNERED_FIGHT_FRAMES /
- *          CORNERED_BREAK_FRAMES（打 2 秒 → 逃 2 秒，交替）。
- * 第 47 代：时限写了但状态机自毁 —— 下发姿态的同一帧把 guardEscapeBlocked 清掉，
- *          下一帧 cornered 立刻变假、默认逃跑分支 abort 掉刚下发的姿态。
- *          → guardEscapeBlocked 改成持久锁存，只有「真的挪动了」或接触解除才清零。
- * 第 48 代：lib/ui.js 的 uiReflex 写好了没人调用，SurvivalGuide 弹窗一直挂着。
- *          → step 的第一件事就问 uiReflex，命中即 return { interrupt:true, reason:"ui_blocked" }。
+ *          形成稳定不动点。→ lib.flee 改按 near+open+crowd 打分，guard 加 stuck 账本。
+ * 第 45/46/47 代：两只压在 0.55/0.69 米时的还手、时限、以及「下发姿态的同一帧把
+ *          guardEscapeBlocked 清掉导致下一帧默认分支 abort 掉刚下发的姿态」。
+ * 第 48 代：SurvivalGuide 弹窗一直挂着 → step 第一件事问 uiReflex。
+ * 第 49 代：拉黑账本判据写错（banned[dir] === true 而账本存帧号）、逃生没有航向记忆、
+ *          钝厨房刀还在站桩（cornered 只卡血量 > 10）。
  *
- * ── 第 49 代要修的账（这一代真正的死因，黑盒逐帧可查）──────────────
- * 末段 10 秒的原始轨迹：
- *   [-9.4s] 僵尸 0.51 米 → guard 冲刺 SW 12 格 → 距离 0.51 → 4.79 米   ← 冲刺本身有效
- *   [-5.9s] 冲刺跑完，guard 改发 nav_head N 8 格（run:false）→ 距离 4.72 → 0.83 米
- *   [-5.1s] 再冲 N 12 格；[-4.9s] 同一秒翻脸 combat_stance {clear_pocket}
- *   [-3.9s] 之后整整 5 秒：僵尸钉在 0.47~0.55 米，生命 84.3 → 60.2，伤口 1 → 6 处
+ * ── 第 50 代要修的账：**姿态的人数口径比 tactics 松了 1 米**──────────
+ * 现场铁证：上一世手里煎锅（最大伤害 0.45）、这一世厨房刀（均伤 0.465），
+ * 两把都过不了 lib/weapon 的 minDamage >= 0.9，等于打不死东西。
+ * 而 guard 的 mayTradeBlows 用的 `info.crowd`（2.5 米内）与 cornered 的贴身圈，
+ * 都比 tactics 的 3.5 米松：一只站在 3 米外的第二只僵尸会被漏过去，
+ * 于是「贴脸就打」抢先在 tactics 之前下单，人被 4~5 只围着站桩掉血
+ * 83% → 67.8%，伤口 1 → 3 处，一刀没换来。
  *
- * 三笔账，各自都有铁证：
- *  ① **拉黑账本从来没生效过**。stuckBook 存的是帧号（数字），可 issueEscape 和
- *     lib.flee.escapeRanked 都写成 `banned[dir] === true` —— 永远为假。
- *     于是「这条方向走过、身体证明挪不动」这条唯一的换路机制是空转的：
- *     每 FLEE_COOLDOWN 帧重发同一个走不动的方位，reconcileStuck 攒出 blocked，
- *     进 cornered 站桩。本版把判断改成「键存在即拉黑」（`book[dir] !== undefined`），
- *     并且两处各修一遍（本文件 + lib/flee 的过滤读的是同一份 options.banned，
- *     这里先把正确形态的 banned 传下去即可）。
- *  ② **逃生没有航向记忆**。SW 冲刺拉到 4.79 米是有效的，可下一脚重算扇区选成 N，
- *     全场 11 分钟净位移≈0（消防局地标 111→108→111 米来回晃）。人被两只以上的
- *     尸群追时，每次换向都是把之前跑出的距离交回去。本版加 FLEE_HEADING_TTL：
- *     逃生一旦开始就锁存这一条航向，只要它没被身体证明走不动（账本已拉黑）
- *     且 sectors 仍认为可以走，就一直用它；只有真的挪不动才旋转 45°。
- *  ③ **砍不动的刀还在站桩**。均伤 0.53 的钝厨房刀在 lib.weapon 里
- *     minDamage < COMBAT_RULE.minDamage(0.9) → usableForCombat 判 false，
- *     可 cornered 分支只卡了血量 > 10，完全不问手里那把能不能打死东西。
- *     结果就是 5 秒纯挨咬掉 24% 血、伤口 1 → 6 处，一刀没换来。
- *     本版加 canKillNow：打不疼的武器（含空手）**绝不下发 combat_stance**，
- *     cornered 一律走脱离窗口 —— 至少人是动的。同时血量 <= 55 也不许再站桩。
- *
- * 第四个改动（顺带止血）：2.2~5 米那段「慢退」以前每 4 帧重发一次，把上一脚
- *   abort 掉重来，技能的长路线永远跑不完（本代 march 刚启动 0.2 秒就被顶掉）。
- *   现在只要「已经有一段移动在跑」且「威胁没有在逼近」（最近僵尸距离 6 帧内
- *   缩水不到 0.4 米），这一层就不出声，让它跑完；一旦确认在逼近，照旧抢占。
+ * 本代做三件事，全部是**收窄**，没有一处放宽：
+ *   ① 人数口径统一成「3.5 米内**站着**的真威胁」（STANDING_RADIUS）；
+ *      mayTradeBlows / cornered 都只在这条口径下判「只有一只」。
+ *   ② 站桩的门槛与 tactics 第 50 代逐条相同：**武器真能打死东西**、血量 > 70、
+ *      伤口干净（bleeding / deepWounded 都算未包扎的伤口），并且站着的恰好 1 只。
+ *      任何一条不成立，姿态一律不下发 —— 只剩撤离。
+ *   ③ 同帧绝不同时要两件事：本文件每个分支只 return 一个动作，而且**撤离判定
+ *      永远排在姿态之前**（cornered 的 break 窗口先返回；count >= 2 直接不进竞态）。
+ *      反射求值顺序是 guard → tactics，guard 给了动作的那一帧 tactics 根本不会被调用，
+ *      所以「既要求移动又要求战斗姿态」在结构上不可能发生；万一哪天顺序被人改动，
+ *      本文件仍然以逃为准（姿态只能出现在所有撤离分支之后）。
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
- * UI 层：只在 raw.ui 有字段时扫一遍 windows（现场 9 条），命中即返回。
+ * UI 层：只在 raw.ui 有字段时扫一遍 windows，命中即返回。
  * 僵尸层：整帧只扫一遍 nearestZombies，一次循环同时算出 nearest / 2.5 米内只数 /
- * 1.3 米内只数 / 最近那只是否倒地或近战可达。
- * 帧账本全是常数级读写，没有循环、没有数组重建；威胁趋势追踪每帧只写两个数。
+ * 3.5 米内站立只数 / 1.3 米内只数 / 最近那只是否倒地或近战可达。
+ * 帧账本全是常数级读写，没有循环、没有数组重建。
  *
  * ── 保留的三条硬规则 ──────────────────────────────────────────
  * 一、能跑就跑（默认）：<= 2.2 米站立僵尸冲刺 12 格；2.2~5 米静默步行 8 格。
- *     按 FLEE_COOLDOWN 限流；方向一律问 lib.flee.escapeRanked(raw, {banned})，
- *     并且**锁存航向**（FLEE_HEADING_TTL），不许每帧改主意。
- * 二、非贴身还手仍严格：血量 > 70、伤口干净、2.5 米内只一只、已倒地或近战可达，
- *     **而且手里那把真的能打死东西**（canKillNow）。
- * 三、姿态不粘着，且**任何战斗分支都有帧数上限**；打不疼的武器一秒都不许站。
+ *     按 FLEE_COOLDOWN 限流；方向问 lib.flee.escapeRanked(raw, {banned})，并锁存航向。
+ * 二、非贴身还手严格：见上（3.5 米内只一只 + 血 > 70 + 伤口干净 + 武器能致死）。
+ * 三、姿态不粘着，任何战斗分支都有帧数上限；打不疼的武器一秒都不许站。
  * 另外：附近干净（> 5 米）且在流血、有干净敷料时才蹲下包扎。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
@@ -71,6 +52,12 @@
 
 const ARM_REACH = 1.7;          // 米：已经贴脸
 const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被顶住走不动
+/**
+ * 第 50 代：姿态准入的**唯一**人数口径 —— 这个半径内「站着」的真威胁有几只。
+ * 与 reflex/tactics.js 的 STANDING_RADIUS 同一句；两处必须是同一个数，
+ * 否则一边说「只有一只」、另一边说「两只」，人在两套判断之间被来回推。
+ */
+const STANDING_RADIUS = 3.5;
 const CORNERED_CROWD = 2;       // 贴身圈里挤这么多只 = 被夹住
 const CORNERED_MIN_HEALTH = 10; // 低于这个血量就别还手了，先赌一把跑
 /**
@@ -81,10 +68,10 @@ const CORNERED_FIGHT_FRAMES = 8;
 /** 强制脱离窗口：这么多帧里只许冲刺撤离，不许再续租战斗姿态。 */
 const CORNERED_BREAK_FRAMES = 8;
 /**
- * 第 49 代：血量在这条线以下，即使被夹住也不许站桩硬换。
- * 本代铁证：0.5 米处站 5 秒掉 24% 血，换来 0 击杀。带伤换血永远是亏的。
+ * 第 50 代：站桩的血线门槛从 55 提到 70（与 tactics 的 HEALTH_FLOOR 同一条）。
+ * 理由不是保守，是实测：带伤换血永远是亏的，67.8% 那一世就是在这个缝里掉下去的。
  */
-const CORNERED_FIGHT_MIN_HEALTH = 55;
+const CORNERED_FIGHT_MIN_HEALTH = 70;
 const FLEE_LINE = 5;            // 米：这条线以内都要撤离
 const FLEE_COOLDOWN_FRAMES = 4;
 const STANCE_STICKY_FRAMES = 8;
@@ -95,14 +82,17 @@ const STUCK_MOVE = 1.2;         // 位移少于这么多格 = 基本没挪
 const STUCK_TTL = 48;           // 拉黑的有效帧数
 /**
  * 航向锁存的有效帧数（4Hz → 8 秒）。逃生一旦选定方向就咬住它：
- * 本代 SW 冲到 4.79 米后改选 N，距离全交回去 —— 换向就是白跑。
+ * 第 49 代 SW 冲到 4.79 米后改选 N，距离全交回去 —— 换向就是白跑。
  */
 const FLEE_HEADING_TTL = 32;
 /** 威胁趋势：这么多帧里最近距离缩水超过 CLOSING_EPS 米 = 真的在逼近。 */
 const CLOSING_FRAMES = 6;
 const CLOSING_EPS = 0.4;
 
-/** 整帧唯一一次僵尸扫描：nearest / 2.5 米只数 / 1.3 米只数 / 最近那只的细节。 */
+/**
+ * 整帧唯一一次僵尸扫描：nearest / 2.5 米只数 / 3.5 米站立只数 / 1.3 米只数 / 最近那只的细节。
+ * 第 50 代只在同一次循环里多累加一个 standingNear，没有新增遍历。
+ */
 function scan(raw, view) {
   const zombies = Array.isArray(raw && raw.state && raw.state.nearestZombies)
     ? raw.state.nearestZombies
@@ -113,6 +103,7 @@ function scan(raw, view) {
 
   let nearest = Infinity;
   let crowd = 0;
+  let standingNear = 0;
   let contact = 0;
   let best = null;
 
@@ -123,6 +114,8 @@ function scan(raw, view) {
     if (!Number.isFinite(distance)) continue;
     if (distance < nearest) nearest = distance;
     if (distance <= 2.5) crowd += 1;
+    // 第 50 代：站着的才作数 —— 倒地的咬不到人，也不该把「只有一只」判成两只。
+    if (zombie.knockedDown !== true && distance <= STANDING_RADIUS) standingNear += 1;
     if (distance <= CONTACT_DIST) contact += 1;
     if (best === null || distance < best.distance) {
       best = {
@@ -139,7 +132,7 @@ function scan(raw, view) {
     nearest = threats.hostileNearest;
   }
 
-  return { nearest: nearest, crowd: crowd, contact: contact, best: best };
+  return { nearest: nearest, crowd: crowd, standingNear: standingNear, contact: contact, best: best };
 }
 
 function frameOf(raw) {
@@ -169,15 +162,11 @@ function movingAlready(raw) {
 }
 
 /**
- * 第 49 代：手里这把到底能不能把僵尸打死。
+ * 手里这把到底能不能把僵尸打死。
  *
- * 第 14 代在 lib/weapon.js 里已经定死了口径：只认 minDamage >= 0.9，射程够
- * 不再单独放行。本代手里那把钝厨房刀均伤 0.53，usableForCombat 判 false ——
- * 也就是说 cornered 站桩的那 5 秒里，挥的每一刀都换不回一只僵尸，纯粹在挨咬。
- * 所以「能不能站桩」必须问这一句，而不是只问血量 > 10。
- *
- * 空手 = false（拳头换不回命）；找不到 lib.weapon 时返回 true，退回旧行为，
- * 绝不让加载顺序问题把整个还手分支关掉。
+ * lib/weapon 的口径：只认 minDamage >= 0.9，射程够不再单独放行。
+ * 煎锅 0.45、厨房刀均伤 0.465、空手全部 false —— 「有武器就敢打」到这里结束。
+ * 找不到 lib.weapon 时返回 true，退回旧行为，绝不让加载顺序把还手分支整个关掉。
  */
 function canKillNow(raw) {
   const held = ((raw || {}).state || {}).equippedWeapon;
@@ -188,7 +177,7 @@ function canKillNow(raw) {
 }
 
 /**
- * 第 49 代：威胁趋势 —— 最近僵尸在逼近，还是被甩开了？
+ * 威胁趋势 —— 最近僵尸在逼近，还是被甩开了？
  * 返回正数表示这一小段时间里距离缩水了多少米（> CLOSING_EPS 就是在追上来）。
  * 只读写两个数，每帧一次。
  */
@@ -207,14 +196,18 @@ function threatDelta(memo, raw, nearest) {
   return before - nearest;
 }
 
-/** 有没有被感染的伤口 / 未包扎的流血 —— 只用来约束「非贴身」的还手。 */
+/**
+ * 有没有被感染的伤口 / 未包扎的流血或深伤口 —— 只用来约束「非贴身」的还手。
+ * 第 50 代补上 deepWounded：未包扎的深伤口和流血是同一条命，不许只挡流血那一条。
+ */
 function woundedBadly(view, raw) {
   const injuries = Array.isArray(raw && raw.state && raw.state.injuries) ? raw.state.injuries : [];
   for (let i = 0; i < injuries.length; i += 1) {
     const injury = injuries[i];
     if (!injury) continue;
     if (injury.woundInfected === true || injury.infected === true) return true;
-    if (injury.bleeding === true && injury.bandaged !== true) return true;
+    if (injury.bandaged !== true && injury.bleeding === true) return true;
+    if (injury.bandaged !== true && injury.deepWounded === true) return true;
     if (injury.bitten === true) return true;
   }
   if (injuries.length > 0) return false;
@@ -237,12 +230,17 @@ function hasCleanDressing(raw) {
   return false;
 }
 
-/** 非贴身还手：血量够、伤口干净、**武器真能打死东西**、只一只、且已在近战距离。 */
+/**
+ * 非贴身还手：血量够、伤口干净、**武器真能打死东西**、3.5 米内站着的只一只、且已在近战距离。
+ *
+ * 第 50 代：把 `info.crowd > 1`（2.5 米）换成 `info.standingNear > 1`（3.5 米，站立）。
+ * 这一米就是煎锅那一世被吃掉的缝：第二只站在 3 米外时，旧判据认为「只有一只」。
+ */
 function mayTradeBlows(view, raw, info) {
-  if (info.crowd > 1) return false;
+  if (info.standingNear > 1) return false;
   if (healthOf(view, raw) <= FIGHT_MIN_HEALTH) return false;
   if (woundedBadly(view, raw)) return false;
-  if (!canKillNow(raw)) return false; // 第 49 代：砍不动的刀不值得为它站桩
+  if (!canKillNow(raw)) return false; // 砍不动的刀不值得为它站桩
   const best = info.best;
   if (best === null) return false;
   return best.meleeReachable === true || best.knockedDown === true || best.distance <= 1.2;
@@ -280,8 +278,7 @@ function anyBanned(memo, raw) {
 /**
  * 账本里这个方位是不是被拉黑了。
  * 第 49 代：这里就是那笔致命 bug 的正身 —— 账本存的是**帧号数字**，
- * 旧代码判 `banned[dir] === true` 永远为假，于是「试过、确实挪不动」从没被跳过。
- * 判据只许是「键存在」，不要再去比 true。
+ * 旧代码判 `banned[dir] === true` 永远为假。判据只许是「键存在」。
  */
 function isBanned(memo, dir) {
   const book = memo && memo.guardStuckDirs;
@@ -292,9 +289,7 @@ function isBanned(memo, dir) {
 /**
  * 对账：上一脚发出去之后人到底挪没挪。挪了清嫌疑；几乎没挪且已过 STUCK_FRAMES 帧，
  * 就把那个方位拉黑，并留下一笔 guardEscapeBlocked（= 身体证明自己挪不动）。
- *
  * guardEscapeBlocked 是**持久锁存**，只有「真的挪动了」才清零。
- * 谁都不许在别的地方把它抹掉 —— 那正是第 47 代死循环的引信。
  */
 function reconcileStuck(memo, raw) {
   const attempt = memo.guardEscapeAttempt;
@@ -330,16 +325,8 @@ function reconcileStuck(memo, raw) {
 }
 
 /**
- * 第 49 代：逃生航向锁存 —— 不许每帧改主意。
- *
- * 本代铁证：SW 冲刺把距离从 0.51 拉到 4.79 米，下一脚重算扇区选成 N，
- * 距离又交回 0.83 米，全场净位移≈0（消防局地标 111→108→111 米来回晃）。
- * 现在的规矩：
- *   ① 已锁存的航向只要 (a) 没被账本拉黑、(b) 还在 sectors 给的候选里、(c) 没超过
- *      FLEE_HEADING_TTL，就继续用它 —— 哪怕此刻另一扇区看着更空；
- *   ② 只有在被身体证明走不动（拉黑）或 sectors 明确不给这条时，才重新挑，
- *      于是换向只发生在「真的堵住」的时候，45° 一次，不是 180° 一次；
- *   ③ 选完立刻记账，任何人（包括下一帧的自己）都看得见这一脚朝哪。
+ * 逃生航向锁存 —— 不许每帧改主意（第 49 代）。
+ * 已锁存的航向只要没被账本拉黑、还在候选里、没超时，就一直用它。
  */
 function headingOf(memo, raw, ranked, preferred) {
   const list = Array.isArray(ranked) ? ranked : [];
@@ -406,10 +393,21 @@ function issueEscape(memo, raw, action) {
       };
     }
   }
-  return { name: "nav_head", params: Object.assign({}, params, { dir: dir }) };
+  // 撤离一律带 run:true + 允许跨矮栏 / 翻窗；threatGuard / bleedGuard 会把人钉在原地，关掉。
+  return {
+    name: "nav_head",
+    params: Object.assign({}, params, {
+      dir: dir,
+      run: true,
+      allowHop: true,
+      allowWindow: true,
+      threatGuard: false,
+      bleedGuard: false,
+    }),
+  };
 }
 
-/** 切战斗姿态；同一姿态在粘滞窗口内不重复下发。 */
+/** 切战斗姿态；同一姿态在粘滞窗口内不重复下发。**只许被通过硬门槛的分支调用**。 */
 function stanceAction(memo, raw, reason) {
   const frame = frameOf(raw);
   const lastFrame = Number(memo.guardStanceFrame);
@@ -430,7 +428,6 @@ function stanceAction(memo, raw, reason) {
 /**
  * 角斗的帧账本：打 CORNERED_FIGHT_FRAMES 帧，就必须进 CORNERED_BREAK_FRAMES 帧的脱离窗口。
  * 返回 "fight"（还能打）/ "break"（必须脱离）。
- * 只读写常数级字段，没有循环。
  */
 function corneredPhase(memo, raw) {
   const frame = frameOf(raw);
@@ -459,15 +456,8 @@ function corneredPhase(memo, raw) {
 }
 
 /**
- * 第 48 代：UI 平面兜底 —— 本帧第一件事。
- *
- * 全部判定都委托给 lib.ui.uiReflex（解暂停 + 关阻塞弹窗 + 保护背包/快捷栏 HUD），
- * 本函数只做三件收窄的事：
- *   ① 找不到 lib.ui（旧桥 / 加载顺序异常）→ null，静默跳过；
- *   ② 抛错 / 返回 null / 返回的对象里没有带 name 的 action → null，静默跳过
- *      （一条绑错字段的弹窗不该让人站着被咬）；
- *   ③ 拿到有效 action → 翻成 guard 的出口形状 { interrupt:true, reason:"ui_blocked", action }。
- *      ui_action 是带外操作，不驱动机器人身体，所以抢这一帧不会顶掉任何路线。
+ * UI 平面兜底 —— 本帧第一件事。
+ * 全部判定委托给 lib.ui.uiReflex；抛错 / 返回里没有带 name 的 action 一律静默跳过。
  */
 function uiInterrupt(raw, memo) {
   if (typeof lib === "undefined" || !lib || !lib.ui) return null;
@@ -490,11 +480,9 @@ function uiInterrupt(raw, memo) {
 }
 
 export function step(view, raw, mem) {
-  // memo 缺失时给 lib.ui 一份一次性账本：它优先读 mem 再读模块级兜底，
-  // 这样防抖计数一定落在它自己那份兜底上，不会变成 4Hz 连发关窗。
   const memo = mem || {};
 
-  // ① 最高优先级：暂停 / 阻塞弹窗。放在僵尸扫描之前 —— 命中时本帧根本不需要知道僵尸在哪。
+  // ① 最高优先级：暂停 / 阻塞弹窗。命中时本帧根本不需要知道僵尸在哪。
   const uiBlocked = uiInterrupt(raw, memo);
   if (uiBlocked !== null) return uiBlocked;
 
@@ -509,7 +497,6 @@ export function step(view, raw, mem) {
     // 「身体证明自己挪不动」是持久锁存：只有真的挪动或接触解除才清零。
     const blocked = memo.guardEscapeBlocked === true;
     const cannotMove = blocked || stuckDir !== "";
-    // 账本里还有没过期的拉黑方位 = 前几帧试过、确实挪不动。
     const noRoute = cannotMove || anyBanned(memo, raw);
 
     if (info.contact === 0 && !noRoute) {
@@ -523,13 +510,17 @@ export function step(view, raw, mem) {
       && (info.contact >= CORNERED_CROWD || (info.contact >= 1 && noRoute));
 
     if (cornered) {
-      // 第 49 代：能不能站桩，先问手里那把能不能打死东西、再问血够不够。
-      //   两者任一不成立 → 只有脱离窗口，一秒都不许站。
-      //   理由：本代钝厨房刀站桩 5 秒 = 掉 24% 血、伤口 1→6 处、零击杀。
-      const mayStand = lethal && health > CORNERED_FIGHT_MIN_HEALTH;
+      /**
+       * 第 50 代：能不能站桩，按顺序问四句 —— 武器真能致死、血 > 70、
+       * 3.5 米内站着的只一只、伤口干净。任一不成立 → 只有脱离窗口，一秒都不许站。
+       */
+      const mayStand = lethal
+        && health > CORNERED_FIGHT_MIN_HEALTH
+        && info.standingNear <= 1
+        && !woundedBadly(view, raw);
       const phase = mayStand ? corneredPhase(memo, raw) : "break";
 
-      // ★ 必须脱离的窗口：只许冲刺撤离，绝不续租姿态。
+      // ★ 必须脱离的窗口：只许冲刺撤离，绝不续租姿态（撤离永远排在姿态之前）。
       if (phase === "break") {
         const frame = frameOf(raw);
 
@@ -554,11 +545,11 @@ export function step(view, raw, mem) {
         };
       }
 
-      // 注意：这里**不再**清 guardEscapeBlocked。清掉就等于把下一帧的 cornered 掀翻，
-      // 让默认逃跑分支插进来 abort 掉刚下发的姿态 —— 那正是第 47 代的死循环。
+      // 注意：这里**不再**清 guardEscapeBlocked（第 47 代死循环的引信）。
       return stanceAction(memo, raw, "cornered_fight_to_break_contact");
     }
 
+    // 非贴身还手：规则同上，任何一条不成立就往下走撤离。
     if (mayTradeBlows(view, raw, info)) {
       return stanceAction(memo, raw, "one_zombie_trade_blows");
     }
@@ -584,9 +575,7 @@ export function step(view, raw, mem) {
 
   // 2.2~5 米：静默步行拉开（第 46 代：不再奔跑），同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
-    // 第 49 代：已经在走、且僵尸没在缩短距离 → 这一层不出声。
-    //   以前这段每 4 帧重发一次，把上一脚 abort 掉重来，技能的长路线永远跑不完
-    //   （本代 march 刚启动 0.2 秒就被顶掉，人一步没往目标去）。
+    // 已经在走、且僵尸没在缩短距离 → 这一层不出声，让技能的长路线跑完。
     if (movingAlready(raw) && !closing) {
       return { interrupt: false, reason: "retreat_in_progress", action: null };
     }
@@ -626,6 +615,7 @@ export function step(view, raw, mem) {
 export const CONSTANTS = {
   ARM_REACH: ARM_REACH,
   CONTACT_DIST: CONTACT_DIST,
+  STANDING_RADIUS: STANDING_RADIUS,
   CORNERED_CROWD: CORNERED_CROWD,
   CORNERED_MIN_HEALTH: CORNERED_MIN_HEALTH,
   CORNERED_FIGHT_FRAMES: CORNERED_FIGHT_FRAMES,

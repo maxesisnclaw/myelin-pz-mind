@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 45,
+      "version": 46,
       "revertCount": 3,
-      "summary": "第49代修三笔账：(1) 拉黑判断写成 banned[dir]===true 而账本存的是帧号，永远不会命中，导致每 4 帧重发同一个走不动的方向、人被钉在 0.5m；(2) 逃生没有航向记忆，冲刺 SW 到 4.79m 后下一脚改选 N，净位移为零；(3) cornered 只看血量>10、不看手里武器能否打死僵尸…"
+      "summary": "guard 的 mayTradeBlows 用 2.5 米口径、cornered 站桩只卡血量>55，都比 tactics 的 3.5 米松，导致「贴脸就打」抢先下单、人被 4~5 只围住站桩掉血到 67.8%。本代统一人数口径为「3.5 米内站立的真威胁」，站桩门槛与 tactics 第 50 代逐条相同（武器能致…"
     },
     "reflex/tactics.js": {
       "version": 14,
