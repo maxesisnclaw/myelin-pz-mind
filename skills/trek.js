@@ -117,18 +117,43 @@
  *   收尾报告里会写明「整趟没听入口信号」，免得前台以为它忘了找门。
  *   其余一切照旧：僵尸避让、小跑、贴墙滑行、真挡上限、赤脚自检、段数与时间预算。
  *
+ * ── 第 28 代（软层第 61 代）：贴身圈里不发位移，让 guard 的 peel 跑完 ──────
+ * 现场铁证（本代，逐帧）：僵尸 0.62 米、什么都不发的时候，guard 的 clear_pocket
+ * peel 相把距离从 0.62 米一路拉到 7.31 米（生命 100%、damageEvents 0、newBleedEvents 0）；
+ * 而只要**本技能**发一条 nav_head，事件流里立刻出现「打断了一个正在进行的长动作
+ * grabbed_hold_peel」，相序从头再来，距离当场回到 0.43 米，control.lastRelease.reason
+ * 反复是 \"nav_failed\"。也就是说：贴身圈里这一腿的净位移是**负的**，
+ * 换来的只有「把正在起作用的姿态 abort 掉」。
+ *
+ * 病根与 guard 第 59 代那笔账一模一样：技能层的位移命令和反射层的战斗姿态
+ * 共用同一个身体方向盘，谁在贴身圈里发位移，谁就把对方 abort 掉。
+ * → 从这一代起，**每一处位移之前**（主腿的 nav_head 与贴墙滑行的每一脚，两处都要）
+ *   先过一次贴身闸，判据与让路协程一个字都不在本文件里：
+ *   · 判据 lib.armBandThreat(raw)：同层 + 站着（knockedDown !== true）+ 真威胁
+ *     （lib.threats 的口径）+ distance <= lib.ARM_REACH；或者 cerebellum 正停在
+ *     peel / retreat 这类撤离相（control.combat.phaseName）。两条取或；
+ *   · 让路 lib.holdForGuard(ctx, {budget})：**只 emit 空浮字推进回合，绝不碰身体**，
+ *     最长 6 拍（4Hz ≈ 1.5 秒），贴身圈一空就立刻返回。
+ *   命中时这一腿**不发**；6 拍后仍在圈里就如实 ctx.done（stopBy = \"armBand\"），
+ *   把方向盘整块交回 guard —— 再发一次位移只是把 peel 的相序再 abort 一次。
+ *   本文件里**不许**出现 1.7 这个数字，也不许自写第二份判据（那就是「同一帧两处相反结论」的老病）。
+ *   其余规矩一个字没动：段数 / 时间预算 / 真挡上限 / 赤脚自检 / 僵尸避让 / 小跑三道门。
+ *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
  *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
  *   ② 先问 avoidBearing：正对着的那条道有 12 米内真威胁、落点会擦身而过 → 换成偏转方位；
  *      否则照旧用 chooseTurn（含 avoidRepeatDir 的「被挡两次降权」与被僵尸咬断的降权）；
  *   ③ 决定这一脚是慢走还是小跑（第 25 代那三条 + 两道上限）；
- *   ④ nav_head{dir, dist: 本段格数, run: 慢走/小跑, allowHop:true, allowWindow:true,
+ *   ④ **贴身闸**（第 28 代）：lib.armBandThreat 命中 → 不发位移，让位最多 6 拍；
+ *      6 拍后仍在圈里 → 如实收队，方向盘交回 guard；
+ *   ⑤ nav_head{dir, dist: 本段格数, run: 慢走/小跑, allowHop:true, allowWindow:true,
  *      threatGuard:false, bleedGuard:false}；步长 = min(legTiles, 离目标还剩多少)；
- *   ⑤ 回读坐标量真实位移，按上面 ② 分档；被僵尸咬断的一脚单独记账，不算「被墙挡」；
- *   ⑥ 真挡 → 贴墙滑行（上面 ③，慢走），再重新朝目标走；偏离僵尸的那一脚不滑行；
- *   ⑦ 连续 8 次真挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
- *   ⑧ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
- *   ⑨ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
+ *   ⑥ 回读坐标量真实位移，按上面 ② 分档；被僵尸咬断的一脚单独记账，不算「被墙挡」；
+ *   ⑦ 真挡 → 贴墙滑行（上面 ③，慢走，滑行的每一脚同样先过贴身闸），再重新朝目标走；
+ *      偏离僵尸的那一脚不滑行；
+ *   ⑧ 连续 8 次真挡 → 如实 ctx.done「被墙挡住：在 (x,y)，目标 (tx,ty)，还差 N 格」；
+ *   ⑨ 每 10 段打一次浮字「离目标还差 N 格（方向 X）」；
+ *   ⑩ 真实直线距离 ≤ 4 格 = 到了，报「到了 (x,y)，全程走了 N 格、M 段」。
  *
  * ── 三条硬规矩 ────────────────────────────────────────────────
  * 一、**z 只取 state.z 的真实值**，绝不写死 0。
@@ -137,6 +162,7 @@
  *    第 24 代额外夹了一道：连着 3 段被僵尸咬断也收手 —— 同样是「有上界的收手」，不是死循环。
  *    第 26 代的入口丢弃 / 拉黑也有上界（丢 3 次就不再听入口信号，另有 IDLE_SPIN_LIMIT）。
  *    第 27 代的 skipEntrances 只是把整条入口分支关掉，收手条件一条都没减少。
+ *    第 28 代的贴身闸等满 6 拍就收队，本身就是一个上界（不会无限等）。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。
  */
@@ -146,8 +172,15 @@ export const SKILL_META = {
   description:
     "Long-haul walk to a far tile, one bearing leg at a time. Every leg is nav_head{dir, dist: legTiles(=20 max), " +
     "allowHop:true, allowWindow:true, threatGuard:false, bleedGuard:false} towards the 8-way compass bearing " +
-    "of the current goal, so low fences and openable windows stop counting as walls. **skipEntrances=true keeps " +
-    "the goal fixed (latest)**: with that flag the whole run ignores every sectors door / window / " +
+    "of the current goal, so low fences and openable windows stop counting as walls. **Arm-band gate (the reflex " +
+    "keeps the wheel while it is peeling)**: before every single nav_head — the main leg and each wall-slide leg " +
+    "alike — lib.armBandThreat(raw) is asked first, and whenever a standing same-floor real threat is inside " +
+    "lib.ARM_REACH or cerebellum is still in a peel / retreat phase, that leg is not issued at all: the skill " +
+    "lets the guard work by waiting up to 6 silent rounds (about 1.5 s, lib.holdForGuard, emit only, body never " +
+    "touched), and if the pocket is still not clear it ends the run honestly and hands the wheel back to the " +
+    "reflex. Issuing a displacement order inside that circle only aborts the running peel and pulls the zombie " +
+    "back to arm's length, which is exactly how a retreat from 7.3 m collapsed to 0.43 m. **skipEntrances=true " +
+    "keeps the goal fixed (latest)**: with that flag the whole run ignores every sectors door / window / " +
     "indoorOutdoorToggle hint — nothing is scanned, nothing is verified, the goal is never swapped for a doorway " +
     "and no entrance recheck runs — because walking a long way and entering a building are two different jobs " +
     "(the field case: a 158-tile grocery trip was cut into dozens of 7-tile runs that each 'arrived at an " +
@@ -367,7 +400,7 @@ function dirText(dir) {
   return DIR_TEXT[String(dir === undefined || dir === null ? "" : dir).toUpperCase()] || "前";
 }
 
-/** 距离写成人话：4.37 → "4.4"；量不到就写「很远处」。 */
+/** 距离写成人话：4.37 → \"4.4\"；量不到就写「很远处」。 */
 function metres(distance) {
   const number = Number(distance);
   if (!Number.isFinite(number)) return "很远处";
@@ -661,7 +694,7 @@ function recheckEntrance(raw, entrance, floor) {
  *
  * options: { here, goal, floor, banned }
  *   · goal   —— 原终点：候选必须朝它**推进**（比现在离终点更近）才值得换目标；
- *   · banned —— 本趟已被否掉 / 已丢掉的那些候选（键是 objectKey 或 "tile:x,y"）。
+ *   · banned —— 本趟已被否掉 / 已丢掉的那些候选（键是 objectKey 或 \"tile:x,y\"）。
  * 返回 { signal: null | 候选, rejected: [{ key, label, why, distance }] }。
  */
 function entranceSignal(raw, options) {
@@ -757,6 +790,50 @@ function headParams(dir, dist, run) {
     bleedGuard: false,
     threatGuard: false
   };
+}
+
+/* ── 第 28 代（软层第 61 代）：贴身让路闸 —— 只接线，判据与协程都在 lib/reach ── */
+
+/**
+ * 每一处位移（主腿的 nav_head、贴墙滑行的每一脚）之前都必须先过这道闸。
+ *
+ * 现场铁证：僵尸 0.62 米、什么都不发的时候，guard 的 clear_pocket peel 相把距离
+ * 从 0.62 米拉到 7.31 米（生命 100%、零新增流血）；只要本技能发一条 nav_head，
+ * 事件流里立刻出现「打断了一个正在进行的长动作 grabbed_hold_peel」，
+ * 相序从头再来，距离回到 0.43 米。贴身圈里发位移的净收益是负的 —— 换来的只有姿态被 abort。
+ *
+ * 判据与让路一个字都不在这里：lib.armBandThreat（同层 + 站着 + 真威胁 +
+ * distance <= lib.ARM_REACH，或 cerebellum 停在 peel / retreat 撤离相）与
+ * lib.holdForGuard（**只 emit 空浮字推进回合、绝不碰身体**，最长 lib.ARM_BAND_WAIT_ROUNDS = 6 拍）。
+ * 本文件里**不许**出现 1.7 这个数字，也不许自写第二份判据 —— 那正是「同一帧两处相反结论」的老病。
+ *
+ * 返回 { ok, cleared, waited, why }：
+ *   · ok === true  → 贴身圈是空的（或刚好被 guard 清掉了），这一腿可以发；
+ *   · ok === false → 等满 6 拍仍在圈里，调用方**必须**如实收队（stopBy = \"armBand\"），
+ *                    把方向盘整块交回 guard。
+ */
+function* armBandGate(ctx, budget, note) {
+  const judge = typeof lib.armBandThreat === "function" ? lib.armBandThreat : null;
+  const hold = typeof lib.holdForGuard === "function" ? lib.holdForGuard : null;
+  if (judge === null || hold === null) {
+    // 判据取不到（加载顺序的最后一道兜底）：缺数据不许凭空把人钉在原地，按原样走。
+    return { ok: true, cleared: true, waited: 0, why: "" };
+  }
+
+  const first = judge(ctx.raw() || {});
+  if (first.busy !== true) return { ok: true, cleared: true, waited: 0, why: first.why };
+
+  const why = first.why === "" ? "贴身圈里有东西" : first.why;
+  // 同一个局面只喊一次，免得 4Hz 上反复刷同一句浮字。
+  if (!note || note.text !== why) {
+    if (note) note.text = why;
+    yield ctx.emit("贴身圈没清空（" + why + "），这一腿先不发，让 guard 把姿态跑完", "warn");
+  }
+
+  const released = yield* hold(ctx, { budget: budget });
+  const cleared = released.cleared === true;
+  const finalWhy = released.why !== "" ? released.why : why;
+  return { ok: cleared, cleared: cleared, waited: released.waited, why: finalWhy };
 }
 
 /** 「同一方向连续被挡几次」的账本：普通对象，键是 COMPASS 字母。 */
@@ -897,9 +974,13 @@ function* settleLeg(ctx, before, want, budget) {
 /**
  * 贴墙滑行：与目标方位垂直的两侧各试一次，谁回读到真位移就往那边滑。
  * 滑行一律慢走（headParams 不传 run）：这是「前面是墙」时横着挪，跑起来只会撞得更狠。
- * 返回 { moved, attempts, dir, readError, aborted }。
+ *
+ * 第 28 代：滑行也是位移，**每一脚之前一样先过贴身闸**（armBandGate）。
+ * 闸没过就带着 held = true 返回，由主循环如实收队 —— 绝不在贴身圈里发第二类位移命令。
+ *
+ * 返回 { moved, attempts, dir, readError, aborted, held, why }。
  */
-function* slideAlong(ctx, base, span, budget, mem, streaks, avoidRepeat) {
+function* slideAlong(ctx, base, span, budget, mem, streaks, avoidRepeat, armNote) {
   const plus = lib.compassTurn(base, 2);
   const minus = lib.compassTurn(base, -2);
   const sides = [];
@@ -922,13 +1003,35 @@ function* slideAlong(ctx, base, span, budget, mem, streaks, avoidRepeat) {
   for (const dir of sides) {
     if (budget.exceeded()) break;
 
+    // 第 28 代：滑行这一脚也一样，先问贴身闸（判据与让路都在 lib/reach）。
+    const gate = yield* armBandGate(ctx, budget, armNote);
+    if (gate.ok !== true) {
+      return {
+        moved: moved,
+        attempts: attempts,
+        dir: used,
+        readError: readError,
+        aborted: false,
+        held: true,
+        why: gate.why
+      };
+    }
+
     const before = posOf(ctx.raw() || {});
     const resp = yield ctx.call("nav_head", headParams(dir, span, false));
     const settled = yield* settleLeg(ctx, before, span, budget);
     attempts += 1;
 
     if (settled.aborted) {
-      return { moved: moved, attempts: attempts, dir: used, readError: readError, aborted: true };
+      return {
+        moved: moved,
+        attempts: attempts,
+        dir: used,
+        readError: readError,
+        aborted: true,
+        held: false,
+        why: ""
+      };
     }
 
     if (settled.moved >= need) {
@@ -941,7 +1044,15 @@ function* slideAlong(ctx, base, span, budget, mem, streaks, avoidRepeat) {
     if (resp && resp.error) readError = String(resp.error);
   }
 
-  return { moved: moved, attempts: attempts, dir: used, readError: readError, aborted: false };
+  return {
+    moved: moved,
+    attempts: attempts,
+    dir: used,
+    readError: readError,
+    aborted: false,
+    held: false,
+    why: ""
+  };
 }
 
 export function* run(params, ctx) {
@@ -1033,6 +1144,10 @@ export function* run(params, ctx) {
   let stopBy = "legs";
   const mem = { plusBlocked: false, minusBlocked: false };
   const streaks = {};
+
+  // 第 28 代：贴身闸的账。armNote 只用来去重浮字；armWhy 是收尾报告里要如实说出的那句。
+  const armNote = { text: "" };
+  let armWhy = "";
 
   // 第 24 代：绕僵尸的账。
   // bittenStreak = 连着几段被僵尸咬断（干净走完一段就清零）；
@@ -1228,6 +1343,15 @@ export function* run(params, ctx) {
       sprintLegs = 0;
     }
 
+    // 第 28 代：抬脚之前先过贴身闸。圈里有东西 → 这一腿不发，让 guard 把 peel 跑完；
+    // 等满 6 拍还在圈里就如实收队，方向盘整块交回反射。
+    const gate = yield* armBandGate(ctx, budget, armNote);
+    if (gate.ok !== true) {
+      armWhy = gate.why;
+      stopBy = "armBand";
+      break;
+    }
+
     const before = { x: here.x, y: here.y };
     const half = Math.max(0.5, span * 0.5);
 
@@ -1338,10 +1462,17 @@ export function* run(params, ctx) {
       "往" + dirText(dir) + "这一脚被挡（连续第 " + blocks + " 次），贴着墙横着滑一段",
       "warn"
     );
-    const slide = yield* slideAlong(ctx, base, slideSpan, budget, mem, streaks, avoidRepeat);
+    const slide = yield* slideAlong(ctx, base, slideSpan, budget, mem, streaks, avoidRepeat, armNote);
     legs += slide.attempts;
     walked += slide.moved;
     if (slide.moved >= PARTIAL_GAIN) idleSpins = 0;
+
+    // 第 28 代：滑行那一脚也被贴身闸拦下了 —— 同样如实收队，把方向盘交回 guard。
+    if (slide.held === true) {
+      armWhy = slide.why !== "" ? slide.why : armWhy;
+      stopBy = "armBand";
+      break;
+    }
 
     if (slide.aborted) {
       stopBy = "zombie";
@@ -1394,6 +1525,17 @@ export function* run(params, ctx) {
     ? "；路上看见" + entrance.label + "在 (" + entrance.x + "," + entrance.y + ")，离那儿还差 " +
       Math.round(leftCurrent) + " 格"
     : "";
+
+  // 第 28 代：贴身圈没清空 —— 这一趟的收尾必须让前台一眼看出「方向盘已经交回反射」。
+  if (stopBy === "armBand") {
+    const whyNow = armWhy !== "" ? armWhy : "贴身圈里有东西";
+    return ctx.done(
+      "贴身圈没清空（" + whyNow + "），让给反射处理：这一腿没发，等满了让路拍数还在圈里，" +
+        "再发位移只会把 guard 的 peel 顶掉。在 " + endText + "，目标 " + goalNowText +
+        "，还差 " + Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
+        detourNote + sprintNote + dropNote + skipNote + bittenNote + entranceNote
+    );
+  }
 
   if (stopBy === "zombie") {
     const nearNow = nearestZombie(endRaw);

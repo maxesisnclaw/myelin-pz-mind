@@ -182,9 +182,9 @@
       "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
     },
     "skills/trek.js": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "长距离赶路被入口信号切碎：从 (2099,6032) 去超市 (2073,5959) 的 158 格，两趟分别走 86 格和 7 格就停在窗/门上。新增 skipEntrances 参数（默认 false 保持旧行为），为 true 时整趟不扫、不核、不换 goal，只朝 targetX/targetY 一段一段走。"
+      "summary": "本代逐帧铁证：trek 的 nav_head 把 guard 正在生效的 grabbed_hold_peel 打断，僵尸从拉开状态回到 0.43 米。lib/reach 已有判据与只空等的让路协程，本轮只接线：trek 的两处 nav_head（主腿 + slideAlong 滑行）之前各加一次贴身闸，命中则不发位移…"
     },
     "skills/wall_follow.js": {
       "version": 2,
