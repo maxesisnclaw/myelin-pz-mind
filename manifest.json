@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "第 44 代黑盒铁证：sectors 里 E 扇区 zombies=0（还有 4 格外的矮栅栏，nav_head 带 allowHop 可跨），但净空只有 3 格 < MIN_USABLE_CLEAR=6 被否决，escapeDir 退回「背离僵尸」向量和并算出 N —— 而 N 扇区 nearestZombie=0…"
+      "summary": "同一现场第二层根因：10 秒里 guard 每几帧重发同一脚，输入没变所以输出永远是 N，撞墙成了稳定不动点。新增 escapeRanked(raw, {banned}) 交出完整优先顺序，escapeDir / escape / retreat / action 全部接受 banned；被拉黑的方位跳过，全部被拉黑…"
     },
     "lib/weapon.js": {
       "version": 2,
