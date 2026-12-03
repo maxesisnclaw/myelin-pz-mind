@@ -212,9 +212,9 @@
       "summary": "零布死链的最后一环：lib/dressing 早把 curtain / blanket / 床单列进棉布白名单，却没有任何技能真的去取窗帘，guard 因此判「现场无布」全程不派活。本技能从 doors 快照筛 hasCurtain=true 的窗（同层、按距离、最多 4 扇），run:false 靠近（站不到就从同…"
     },
     "skills/fridge_grab.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "默认 maxTakes=6 会把现场冰箱 7 件里的第 7 件（612 卡肉饼）直接截掉，与本次目标冲突。改为默认 8，条数上限只防大箱子一趟搬空，真正的安全线仍是 fits() 的 maxWeight 硬线。"
+      "summary": "与 find_weapon 同一笔账：本地抄的 bridgeDown 把 control.armed===false 当硬停，LOST_WORDS 里的 /armed/ 还会把普通错误洗成桥拒绝。改为统一走 lib.bridge（bridgeDown / isBridgeRefusal / refusalText /…"
     },
     "skills/find_weapon.js": {
       "version": 3,

@@ -8,22 +8,38 @@
  * （scavenge_run 一条链要走门、进屋、翻柜子、离屋、再找楼，任何一环被拒整趟就废），
  * 而是一条只有两步的直线：走过去 → 搬东西 → 报数。
  *
- * ── 唯一的硬规矩：意图被拒 ≠ 箱子是空的 ───────────────────────
+ * ── 唯一的硬规矩：桥真的不接指令 ≠ 箱子是空的 ─────────────────
  * 现场铁证：冰箱 obj:2156,6089,0:2:0 距离 4 格、explored = true、7 件货，
  * 而 control.armed = false、paused = true、frame = 0，nav_approach 连回 intent_lost。
  * 旧逻辑把「走不过去」写进 badBoxes，整栋楼立刻变成「空楼」——
  * 可桥根本没接管，身体一步都没动过，这个结论是凭空捏出来的。
  *
- * 所以这里的判据只有一条，且不许留任何重试余地：
- *   · nav_approach / transfer_item 回错误，且错误里出现 intent_lost / intent rejected /
- *     armed 这类字样（或者 control 明摆着 armed = false / paused = true），
- *     立刻 ctx.done 说「桥没接管，身体动不了」——**不重试、不换箱子、不记成空的**。
- *   · 桥真的在动，但这一趟确实走不到 / 搬不动，才算一次普通失败，说清楚是哪件。
+ * ── 这一版修的账：armed = false 被当成「桥没接管」 ──────────────
+ * 同一帧的现场铁证：control.armed = false、intent = null、paused = false、
+ * lastRelease.reason = "dead"，而 transfer_item 回 ok:true accepted:true ——
+ * 牛奶 / 干酪 / 烤肠 / 塔克饼四件**真的**落进了背包。
+ * 旧判据里那句「control.armed === false → 桥没接管」于是让本技能在搬运
+ * 全部成功的情况下提前收队，观众看到的是「吃的就在眼前，人却站着不动」。
  *
- * 为什么不许重试：桥没接管时，重试一百次也还是同一个 intent_lost，
+ * armed 只说明「cerebellum 此刻有没有抓着方向盘」，不是「桥不接指令」的证据：
+ * 手动接管、意图刚被释放（nav_arrived / dead）、反射层短暂放权，都会让 armed 变 false，
+ * 而 nav_approach / transfer_item 这类一次性原子操作照样被接受、照样落地。
+ *
+ * 所以判据**一个字都不自己抄**，全部走 lib.bridge 的唯一出口：
+ *   · lib.bridge.bridgeDown(raw)          —— 只认 control.paused === true；
+ *   · lib.bridge.isBridgeRefusal(r, raw) —— 只认 error 原文有 intent_lost /
+ *                                            intent rejected，或游戏暂停；
+ *   · lib.bridge.refusalText(raw, r)     —— 收队那句话（含实况与 armed 提示）；
+ *   · lib.bridge.armedHint(raw)          —— armed=false 时的一句人话提示。
+ * 命中「桥真的不接指令」才立刻 ctx.done，**不重试、不换箱子、不记成空的**；
+ * 其余一切（够不到、搬不动、armed=false）都是普通失败，说清楚是哪件。
+ * 旧的 LOST_WORDS 里那个 /armed/ 关键字也一起删了：普通错误的原文里出现 armed
+ * 字样就会被误判成桥拒绝，把「手被占住」这种失败洗成桥没接管。
+ *
+ * 为什么不许重试桥拒绝：桥没接管时，重试一百次也还是同一个 intent_lost，
  * 只会把量子耗在等待里，还容易让前台以为「这箱子真没东西」。
  *
- * ── 这一版修的账：选箱只按距离，走到了装满杂志的书架 ──────────
+ * ── 上一版修的账：选箱只按距离，走到了装满杂志的书架 ──────────
  * 现场铁证：livingroom 里 5 个容器 ——
  *   书架 obj:2154,6086,0:2:0 距离 3.61（4 件：杂志、漫画、胶卷、录像带），
  *   冰箱 obj:2156,6089,0:2:0 距离 4（7 件：培根、肉饼、桃子、橘子酱、火腿、牛奶、巧克力奶），
@@ -73,6 +89,7 @@
  *     漂白剂 / 染发剂这种 poisonous 液体永远不算；
  *   · 是不是「生但能煮」：lib/value 的 isRawCookableFood（只此一份判据）；
  *   · 重量：lib/value 的 weightOf + lib/loot 的 fitsNow；
+ *   · 桥接不接指令：lib/bridge 的 bridgeDown / isBridgeRefusal / refusalText / armedHint；
  *   · 搬运落地：lib/loot 的 carriedItem（transfer_item 是异步落地的，
  *     立刻回读永远是 false，这条账 loot_matching / sweep_area / scavenge_run 都记过）。
  */
@@ -98,10 +115,12 @@ export const SKILL_META = {
     "not 'empty'. At most 8 items (by default), and it stops when the hard carry limit is reached. " +
     "Nothing else is touched: no changing clothes, no ripping, no fighting, no doors, no windows — only " +
     "nav_approach and transfer_item are ever issued. Every pick-up emits '拿到 X', and the run ends with " +
-    "'拿到 N 件食物/水' plus a separate count of raw-but-cookable items. If nav_approach or " +
-    "transfer_item comes back with a rejected intent (intent_lost, 'intent rejected', armed, or " +
-    "control.armed = false / paused = true) it stops at once saying the bridge is not driving the body — " +
-    "no retry, no other container, and the box is never recorded as empty.",
+    "'拿到 N 件食物/水' plus a separate count of raw-but-cookable items. Whether the bridge still takes " +
+    "orders is decided only by lib/bridge: it stops at once only when the game is paused " +
+    "(control.paused = true) or the error text itself says intent_lost / 'intent rejected' — no retry, " +
+    "no other container, and the box is never recorded as empty. control.armed = false is explicitly " +
+    "NOT a stop condition (intents were accepted and items landed while it was false), it only prints " +
+    "one hint line.",
   params: {
     maxTakes: "hard cap on how many items are moved in one run (default 8)"
   }
@@ -117,11 +136,8 @@ const DEFAULT_MAX_TAKES = 8;
 /** 等搬运落地最多几回合（只打浮字，不碰身体）。 */
 const CONFIRM_ROUNDS = 6;
 
-/**
- * 「桥没接管」才会出现的字样：意图丢失、意图被拒、没武装、桥自己暂停。
- * 这是本技能唯一的中止判据 —— 命中就收工，一个动作都不许再发。
- */
-const LOST_WORDS = /intent[ _-]?lost|intent[ _-]?reject|armed|没接管|桥没|bridge[_ ]?(paused|down|off)/i;
+/** armed = false 时唯一的那行提示：说清它只是提示，然后照常搬。 */
+const ARMED_ONLY_HINT = "armed=false 只作提示，一次性操作照样会被接受，先照常搬";
 
 /** 候选的档位：0 = 已确认有愿意搬且装得下的货，1 = 清单没下放（保守当候选，排在后面）。 */
 const RANK_CONFIRMED = 0;
@@ -180,31 +196,12 @@ function lootOf() {
 }
 
 /**
- * 把一次 syscall 的失败压成一句能放进报告 / 能拿去匹配的原文。
- * error 可能是字符串，也可能是 { reason, code, message }，只挖一层已知字段。
+ * lib.bridge 的唯一入口。「桥到底还接不接指令」的判据只此一份，
+ * 本文件只借不抄 —— 抄一份就会出现「这边说能动、那边说动不了」。
  */
-function resultText(result) {
-  if (!result) return "";
-  const parts = [];
-  const push = (value, depth) => {
-    if (value === undefined || value === null) return;
-    if (typeof value === "string") {
-      if (value !== "") parts.push(value);
-      return;
-    }
-    if (typeof value === "number" || typeof value === "boolean") {
-      parts.push(String(value));
-      return;
-    }
-    if (typeof value === "object" && depth < 2) {
-      for (const key of ["reason", "code", "message", "text", "kind", "error"]) push(value[key], depth + 1);
-    }
-  };
-  push(result.error, 0);
-  push(result.reason, 0);
-  push(result.message, 0);
-  const text = parts.join(" ");
-  return text.length > 80 ? text.slice(0, 80) : text;
+function bridgeOf() {
+  const shared = lib.bridge;
+  return shared && typeof shared === "object" ? shared : null;
 }
 
 function controlOf(raw) {
@@ -213,37 +210,45 @@ function controlOf(raw) {
 }
 
 /**
- * 桥现在开着身体吗。拿不到 control 段就不猜（返回 false），
- * 别把「未知」当成「桥坏了」。
+ * 桥断了没有（别再发任何意图）。判据在 lib.bridge.bridgeDown：只认 control.paused === true。
+ * armed === false 明确不算 —— 现场它和「四件食物真的搬进背包」同时存在过。
+ * 取不到 lib.bridge 时按同一口径保守判（只认 paused），绝不退回 armed 硬停。
  */
 function bridgeDown(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.bridgeDown === "function") return shared.bridgeDown(raw) === true;
   const control = controlOf(raw);
-  if (!control) return false;
-  if (control.armed === false) return true;
-  if (control.paused === true) return true;
-  return false;
+  return control !== null && control.paused === true;
 }
 
-/**
- * 这一次失败是「意图被拒（桥没接管）」吗？两条任一命中即是：
- *   一、错误原文里有 intent_lost / intent rejected / armed / 没接管；
- *   二、control 段明摆着 armed = false 或 paused = true。
- * 命中就不许重试，也不许把箱子记成空的。
- */
+/** 这一次失败是不是「桥根本不接指令」（只认 intent_lost / intent rejected / 游戏暂停）。 */
 function isBridgeRefusal(result, raw) {
   if (!result || result.ok === true) return false;
-  if (LOST_WORDS.test(resultText(result))) return true;
+  const shared = bridgeOf();
+  if (shared && typeof shared.isBridgeRefusal === "function") return shared.isBridgeRefusal(result, raw) === true;
   return bridgeDown(raw);
 }
 
-/** 收队那句话：说清身体不归桥开，并带上 control 的实况。 */
-function lostText(raw, result) {
-  const control = controlOf(raw) || {};
-  const armed = control.armed === true ? "true" : control.armed === false ? "false" : "未知";
-  const flags = ["armed=" + armed];
-  if (control.paused === true) flags.push("paused=true");
-  const why = resultText(result);
-  return "桥没接管，身体动不了（" + flags.join("、") + (why !== "" ? "，" + why : "") + "）";
+/** 收队那句话（含 control 实况与 armed 提示）。 */
+function refusalText(raw, result) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.refusalText === "function") return String(shared.refusalText(raw, result) || "");
+  return "桥没接管，身体动不了";
+}
+
+/** armed=false 的人话提示；armed 为真时返回空串。 */
+function armedHint(raw) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.armedHint === "function") return String(shared.armedHint(raw) || "");
+  return "";
+}
+
+/** 把一次 syscall 的失败压成一句能放进报告的原文（唯一实现也在 lib.bridge）。 */
+function resultText(result) {
+  const shared = bridgeOf();
+  if (shared && typeof shared.resultText === "function") return String(shared.resultText(result) || "");
+  if (!result || !result.error) return "";
+  return String(result.error);
 }
 
 /** 第一档：熟食或饮料（生肉 / 腐烂 / 发焦 / 有毒都不算，空瓶子也不算）。 */
@@ -258,7 +263,7 @@ function cookedOrDrink(item) {
     return typeof lib.isSafeFood === "function" ? lib.isSafeFood(item) : false;
   }
   if (value && typeof value.isDrinkItem === "function") return value.isDrinkItem(item);
-  // 后备：lib/value 还没就绪时，退到 lib.loot 同名判据，最后才用 lib/fluidOf 自己拼。
+  // 后备：lib/value 还没就绪时，退到 lib/loot 同名判据，最后才用 lib/fluidOf 自己拼。
   const loot = lootOf();
   if (loot && typeof loot.isDrinkableFluid === "function" && item && !item.food) {
     return loot.isDrinkableFluid(item);
@@ -436,11 +441,14 @@ export function* run(params, ctx) {
   const maxWeight = num(startState.maxWeight, 8);
   let carried = num(startState.inventoryWeight, 0);
 
-  // 出发前先看桥：身体不归桥开的话，一个意图都不必发，直接如实说。
+  // 出发前先看桥。判据是 lib.bridge.bridgeDown：只有游戏暂停（control.paused）才算硬停。
+  // armed = false 只说明 cerebellum 没抓着方向盘 —— 现场它在 armed = false 的情况下
+  // 照样把四件食物搬进了背包，所以这里只打一行提示，绝不收队。
   if (bridgeDown(first)) {
-    yield ctx.emit("桥没接管，身体动不了", "warn");
-    return ctx.done(lostText(first, null));
+    yield ctx.emit("身体动不了，先如实收队", "warn");
+    return ctx.done(refusalText(first, null));
   }
+  if (armedHint(first) !== "") yield ctx.emit(ARMED_ONLY_HINT, "warn");
 
   // 选箱：先看「里面到底有没有愿意搬的」，再比距离。
   const target = nearestBox(first, carried, maxWeight);
@@ -449,14 +457,14 @@ export function* run(params, ctx) {
     return ctx.done(
       "拿到 0 件食物/水（视野里没有装着能吃能喝或生但能煮的容器" +
         (census !== "" ? "：" + census : "") +
-        "）"
+        "）" + armedHint(first)
     );
   }
 
   const key = String(target.containerKey);
   const label = boxLabel(target);
 
-  // 第一步：走过去。走不过去分两种 —— 桥没接管（立刻收队）／ 真的够不到（说清楚）。
+  // 第一步：走过去。走不过去分两种 —— 桥根本不接指令（立刻收队）／ 真的够不到（说清楚）。
   if (num(target.distance, 0) > REACH) {
     const boxZ = Number.isFinite(Number(target.z)) ? Number(target.z) : num(startState.z, 0);
     const approach = yield ctx.call("nav_approach", {
@@ -465,12 +473,13 @@ export function* run(params, ctx) {
       z: boxZ
     });
     if (!approach || approach.ok !== true) {
-      if (isBridgeRefusal(approach, ctx.raw() || {})) {
-        yield ctx.emit("桥没接管，身体动不了", "warn");
-        return ctx.done(lostText(ctx.raw() || {}, approach));
+      const now = ctx.raw() || {};
+      if (isBridgeRefusal(approach, now)) {
+        yield ctx.emit("指令被拒，身体动不了", "warn");
+        return ctx.done(refusalText(now, approach));
       }
       const why = resultText(approach);
-      return ctx.done("拿到 0 件食物/水（走不到" + label + (why !== "" ? "：" + why : "") + "）");
+      return ctx.done("拿到 0 件食物/水（走不到" + label + (why !== "" ? "：" + why : "") + "）" + armedHint(now));
     }
   }
 
@@ -514,10 +523,11 @@ export function* run(params, ctx) {
 
     const result = yield ctx.call("transfer_item", { itemId: itemId, from: live.containerKey, to: "inventory" });
     if (!result || result.ok !== true) {
-      // 桥没接管：不重试、不换箱子、更不许把这箱子记成空的，立刻收队。
-      if (isBridgeRefusal(result, ctx.raw() || {})) {
-        yield ctx.emit("桥没接管，身体动不了", "warn");
-        return ctx.done(lostText(ctx.raw() || {}, result));
+      // 桥根本不接指令：不重试、不换箱子、更不许把这箱子记成空的，立刻收队。
+      const failureRaw = ctx.raw() || {};
+      if (isBridgeRefusal(result, failureRaw)) {
+        yield ctx.emit("指令被拒，身体动不了", "warn");
+        return ctx.done(refusalText(failureRaw, result));
       }
       // 真的搬不动这一件（手被占住、东西没了）：跳过它，不算这箱子是空的。
       skipped.push(name);
@@ -528,9 +538,10 @@ export function* run(params, ctx) {
     const landed = yield* waitFor(ctx, () => carriedItem(ctx.raw() || {}, itemId), CONFIRM_ROUNDS);
     const after = ctx.raw() || {};
     if (!landed || !carriedItem(after, itemId)) {
+      // 只有游戏暂停才算被桥耽误；armed 与否不影响一次性搬运是否落地。
       if (bridgeDown(after)) {
-        yield ctx.emit("桥没接管，身体动不了", "warn");
-        return ctx.done(lostText(after, result));
+        yield ctx.emit("身体动不了，先如实收队", "warn");
+        return ctx.done(refusalText(after, result));
       }
       skipped.push(name);
       continue;
@@ -565,5 +576,7 @@ export function* run(params, ctx) {
   if (rawNames.length > 0) parts.push("其中生食 " + rawNames.length + " 件（需煮熟）");
   if (skipped.length > 0) parts.push(skipped.length + " 件没搬动：" + skipped.join("、"));
   parts.push("负重 " + carried.toFixed(1) + "/" + maxWeight);
+  const tail = armedHint(ctx.raw() || {});
+  if (tail !== "") parts.push(tail);
   return ctx.done(parts.join("，"));
 }
