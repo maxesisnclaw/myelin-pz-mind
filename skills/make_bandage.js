@@ -11,7 +11,7 @@
  * 而且索引每次都不同；拿皮带 / 袜带 / 防汗带 / 皮革金属去撞菜单，
  * 撞一百次也只会得到「放置物品」「穿戴」「手工窗口」这些无关项。
  *
- * → 本代四条硬规矩：
+ * → 那四条硬规矩（保留）：
  *   一、候选先说材质：lib.tearableClothCandidates(raw) 给出按棉布白名单
  *      （Boxers / Tshirt / Shirt / Dress / Skirt / Socks / Sheet / Towel …）筛过的清单，
  *      皮带 / 袜带 / 防汗带 / 皮革 / 金属 / 伤口贴图一律不进池。只有白名单为空时
@@ -25,28 +25,27 @@
  *      找到才脱、脱完回读 equipped === false；找不到就跳过这件换下一件。
  *   四、撕成功必须回读 inventory.items，看见多出 RippedSheets / Rag / Bandage 才算数；
  *      包伤口必须回读 state.injuries，看见该部位 bandaged === true 才算包上。
- *   五、全部候选试完还是一条布都没拿到，就照实数报账：
- *      「共试了 N 件衣物（X 件无撕开项），一条布也没得到，脚上两处伤口仍未包扎」。
  *
  * ── 第 23 代（本次）：5 ms 爆掉的账 —— 死循环里既不 yield，也不推进账本 ─────
  * 症状：沙盒报 execution exceeded 5 ms，报错点落在生成器的 next 步骤。
  * 现场：头上割伤在流血且已感染，包里只有一件抹布（bandage 回
  *      untreatedForLackOfBandages: [Head]），必须撕衣服做布条 ——
  *      这一步不能停，更不许卡死在原地一步没动。
- * 病因（逐行审出来的两条）：
- *   一、triedIds 只在 pickId > 0 时才记。候选 id 是 0 / NaN 时（引擎漏字段、
+ * 病因（逐行审出不 yield 循环里的两条）：
+ *   一、去重表只在 pickId > 0 时才记。候选 id 是 0 / NaN 时（引擎漏字段、
  *      lib 行里的 id 没转成数字、行被包了一层），去重表永远记不上，
  *      于是同一件候选在每一圈都被重新挑中；
  *   二、挑中之后的 `if (!item) { notes.push(...); continue; }` 既不下发任何东西
- *      （不 yield），也不消耗 budget（不 take），triedIds 又记不上 ——
+ *      （不 yield），也不消耗 budget（不 take），去重表又记不上 ——
  *      while 的条件只看 openNow() 与 budget，两者都不动，
  *      同一帧里 while 就转了几千圈，5 ms 预算当场烧穿。
  *      「脱不下 / 已经不在了」这几条 continue 是同一类错误：
- *      它们里面有探针（有 yield，所以不至于爆预算），但去重表记住的是 0 号，
- *      下一圈照样挑回同一件，撕不出布、包不上伤口，绕到步数用完。
+ *      它们里面有探针（有 yield，所以不至于爆预算），但去重表记的是 0 号，
+ *      下一圈照样挑回同一件，撕不出布也包不上伤口，一路绕到步数用完。
  * 三条硬规矩（这一版起不许破）：
  *   1. 候选去重只认 candidateKeyOf()：id > 0 用 "id:n"，否则用 "ft:全名"，
- *      全空退 "anon"（认不出来的东西整轮只试一次）。绝不写成 `if (id > 0)` 才记账。
+ *      全空退 "anon"（认不出来的东西整轮只试一次）。**永远返回非空串**，
+ *      所以不可能再出现「记不上」这条缝。
  *   2. 主循环与翻箱循环的**每一圈开头先 yield 一次静默帧**。这一行是保险丝：
  *      不管后面走哪条分支、账本记没记上，同一帧都不可能转第二圈。
  *   3. 两个循环都有轮数上限（MAX_ROUNDS / MAX_BOX_ROUNDS）。候选池只有 8 件，
@@ -161,7 +160,7 @@ function textOf(item) {
  *   · id 是有限正数 → "id:123"；
  *   · 否则用全名 + 名字 → "ft:Base.Tshirt_Default|T恤"；
  *   · 连名字都没有（认不出来的行）→ "anon"，整轮只试一次，绝不反复挑它。
- * **永远返回非空串**：调用方不需要再判「key 是否有效」，也就没有「记不上」这条缝。
+ * **永远返回非空串**：调用方不需要再判「键是否有效」，也就没有「记不上」这条缝。
  */
 function candidateKeyOf(row) {
   if (!row) return "anon";
@@ -947,7 +946,7 @@ export function* run(params, ctx) {
   // 1) 遍历候选：只挑真正可撕的棉布类；先脱、再撕、撕完回读、立刻包、再回读。
   let rounds = 0;
   while (openNow().length > 0 && budget.left() > 0) {
-    // ── 保险丝一（第 23 代）：每圈开头先让出一 entire 帧 ──
+    // ── 保险丝一（第 23 代）：每圈开头先让出一帧 ──
     // 只要走到这里就一定 yield 过，后面无论走哪条分支、账本记没记上，
     // 同一帧里都不可能再转第二圈 —— 这就是 5 ms 不再被烧穿的那道闸。
     yield ctx.emit("", "act");
@@ -982,7 +981,7 @@ export function* run(params, ctx) {
       notes.push("背包里可撕的棉布衣物已经全部试过");
       break;
     }
-    // 一挑中就立刻记账 —— 在任何可能中途返回的分支之前，绝不留下「挑中但没记」的缝。
+    // 一挑中就立刻记账 —— 在任何可能中途返回的分支之前，绝不留「挑中但没记」的缝。
     triedKeys.add(candidateKeyOf(pick));
     triedCount += 1;
     yield* tryPick(pick);
