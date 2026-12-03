@@ -102,9 +102,9 @@
       "summary": "源码核实的 Bridge/Cerebellum 机制与演进纪律"
     },
     "knowledge/survival_playbook.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "长期生存节奏与昼夜过夜铁律"
+      "summary": "实测教训：反射层对同一种长动作（bandage / first_aid）重复下发意图会让动画反复从头上开始，progress 卡在 0.1，health 从 100 掉到 69，角色一直流血。把「下发长动作前先查 state.currentActions 有无同类动作 + 加冷却」写成手册核心铁律，防止跨世代重犯。"
     },
     "lib/bandage.js": {
       "version": 1,
