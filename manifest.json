@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 60,
+      "version": 61,
       "revertCount": 3,
-      "summary": "旧代码有两处基于「咬伤不可逆」这一错误前提：(1) 止血支只数 bleeding，只有咬伤、没流血的伤口没有任何分支去包它，白放掉一个可逆窗口；(2) hasCleanDressing 的本地兜底词表虽已排掉抹布与 *Dirty，但仍会把穿在身上的 base:bandage 贴图与用光的布算成敷料。新增 biteTr…"
+      "summary": "第 59 代实测：木锤报废（condition 0/8）后仍被当武器，guard 在 1.7 米内无条件续租 clear_pocket，15 次挥砍/24 次命中/零伤害，人被推着漂了 100 多米、耐力 1.0→0.3。本版把空手贴身的 peel 换成有预算记账的「保命推搡」（仍然下发 combat_stance，…"
     },
     "reflex/tactics.js": {
       "version": 18,
