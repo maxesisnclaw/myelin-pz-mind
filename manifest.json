@@ -22,9 +22,9 @@
       "summary": "静默等待帧与右键菜单只读探针调用"
     },
     "lib/threats.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第65代实测：小学门厅搜柜时僵尸3987停在1.72m、targetsPlayer:false，管钳reach只有1.1，cerebellum够不到也不去打不主动上前的目标（clear_pocket phase idle/targetId -1/swings 0空转），而guard每个快照都下发clear_pocke…"
+      "summary": "activeThreats 的室内过滤旧判据只要 sameBuilding 就放行，导致同栋楼隔壁房间隔墙、看不见也够不着的僵尸进入 standing，把 nearestStandingDist 压到 2m 内，guard 的 2.2m/3.0m 线永不松开、反复夺权下发 clear_pocket 打断技能。改为室内…"
     },
     "lib/ui.js": {
       "version": 1,
