@@ -167,9 +167,9 @@
       "summary": "入场判定与 lib/barefoot.barefootNow() 统一：有鞋立刻收工；lib 取不到时本地兜底逐字同一条（鞋槽有限数字 >0 有鞋、≤0 磨穿；否则 state.barefoot===true 才赤脚；null/undefined/非数字按有鞋）。收工文案如实说「鞋况 X / 鞋槽读不到」，不把缺数据…"
     },
     "lib/doors.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "厨房复发 5ms 的第二类成因在这一层：entryVerdict→keyMatches→keysOf→isKeyItem/featuresOf 对每扇 locked 门都整套重跑标签正则与驼峰拆词，pickEntries 又在进屋/离屋/找路段各被调一次，门的数量乘钥匙的数量就是几百微秒。改为：判词结论按「物品 fu…"
+      "summary": "容器快照没有房间名、半径只有几格，站在一间屋里根本判不出一栋楼有几个柜子。真正可靠的路标是门：门就是房间边界。新增 doorWays(raw, {maxDist, z, limit, kind}) 用同一个 entryVerdict 判词把同层门窗列出来（能过的在前、按距离排），供技能做楼内逐点探索；pickEntr…"
     },
     "skills/grid_survey.js": {
       "version": 2,
