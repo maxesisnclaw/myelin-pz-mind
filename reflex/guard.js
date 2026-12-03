@@ -46,7 +46,8 @@
  * 全被当成致命武器 —— grabFightWhenArmed（贴脸就打）被弱武器错误触发，
  * 同时 tactics 的姿态准入也被放开，两扇本该互斥的门一起开了。
  *
- * 现在：判据收进 lib/weapon.js 的 **canKillHeld(raw)**，本文件与 tactics 都只调它，
+ * 现在：判据收进 lib/weapon.js 的 **canKillHeld(raw)**，它是扁平导出，
+ * 所以调用点写 **lib.canKillHeld(raw)**。本文件与 tactics 都只调它，
  * 一行阈值都不自己写（0.9 只住在 lib/weapon 的 COMBAT_RULE 里）。
  * 那句「取不到就当能打死」被翻成**保守**：判据取不到 → false，
  * 于是贴身的弱武器走 holdPeelWhenGrabbed（peel 是贴身唯一实测有效的一手），
@@ -54,8 +55,8 @@
  *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
  * 整帧只扫一遍 nearestZombies；新增的分支只读写四个常数级 memo 字段。
- * canKillHeld 的取用是「先命名空间、再扁平」的短路链，命中即返回，
- * 不遍历任何导出，也不在循环里调用。
+ * canKillHeld 内部的取用链（先命名空间、再扁平）命中即返回，
+ * 不遍历任何导出，也不在循环里调用；本文件每帧只碰它一次。
  *
  * ── 保留的硬规则（别回退）──────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
@@ -199,9 +200,10 @@ function stanceOf(raw) {
 /**
  * 手里这把到底能不能把僵尸打死 —— **判据不在这里，也不许在这里另写一份**。
  *
- * 唯一入口是 lib/weapon.js 的 canKillHeld(raw)：空手 false；
- * 逐级回退 lib.weapon.usableForCombat → lib.usableForCombat →
- * killPowerOf 与 COMBAT_RULE.minDamage 比较 → 都取不到就是 false。
+ * 唯一入口是 lib/weapon.js 导出的 canKillHeld(raw)，因为 lib 是扁平命名空间，
+ * 调用点就是 **lib.canKillHeld(raw)**。它内部的取用链是：
+ *   空手 false → lib.weapon.usableForCombat → lib.usableForCombat →
+ *   killPowerOf 与 COMBAT_RULE.minDamage 比较 → 都取不到就是 false。
  * 阈值 0.9 只住在 lib/weapon 的 COMBAT_RULE 里，本文件一个数字都不重写。
  * 口径：杠铃 1.8 = true；菜刀 0.465 / 煎锅 0.45 / 螺丝刀 0.3 / 空手 = false。
  *
@@ -211,12 +213,14 @@ function stanceOf(raw) {
  * 而 lib 是**扁平命名空间**（lib.usableForCombat 在，lib.weapon 子对象不存在；
  * 同一条教训见 perception/view.js 的 sharedDoorHint 与 lib/flee.js 的 staminaApi），
  * 于是这个 typeof 判定恒为失败 → 任何手持武器都 return true →
- * grepFightWhenArmed 与 tactics 的姿态准入被煎锅一起放开。
+ * grabFightWhenArmed 与 tactics 的姿态准入被煎锅一起放开。
  *
  * 兜底方向也一起翻了过来：判据取不到时返回 **false**（保守）。
  * 弱武器绝不能被当成致命武器：这时本文件走 holdPeelWhenGrabbed ——
  * peel 是贴身唯一被实测证明有效的那一手（0.4 米 → 7.86 米），
  * 绝不是站桩；而第 54 代杠铃那种真家伙仍会照常命中 grabFightWhenArmed。
+ *
+ * 空手在这里直接 false，不做任何 lib 探测 —— 这是最常见的调用。
  */
 function canKillNow(raw) {
   const held = ((raw || {}).state || {}).equippedWeapon;
@@ -490,7 +494,7 @@ function stanceAction(memo, raw, reason) {
  * ★★ 第 55 代的核心：**手里有致死武器、已经贴到 GRAB_DIST 以内 → 打，不跑。**
  *
  * 触发（全部成立）：
- *   ① lethal —— 由 lib.weapon.canKillHeld(raw) 判，口径就是 COMBAT_RULE.minDamage = 0.9
+ *   ① lethal —— 由 lib.canKillHeld(raw) 判，口径就是 COMBAT_RULE.minDamage = 0.9
  *      （杠铃 1.8 过线；菜刀 0.465 / 煎锅 0.45 / 螺丝刀 0.3 / 空手都不过）。
  *      **判据取不到时 lethal 为 false**（第 56 代把兜底从 true 翻成 false）——
  *      弱武器和未知武器一律不许触发这条分支，它们走下面的 peel。
@@ -734,7 +738,7 @@ export function step(view, raw, mem) {
     }
 
     // ★★ 第 55 代：手里能打死东西 + 已经贴在身上 → 打。排在 peel 与逃跑之前。
-    //     lethal 只由 lib.weapon.canKillHeld 判（第 56 代：判据取不到时为 false，
+    //     lethal 只由 lib.canKillHeld 判（第 56 代：判据取不到时为 false，
     //     弱武器 / 未知武器一律不进来，落到下面的 peel）。
     const grabFight = grabFightWhenArmed(memo, raw, info, lethal);
     if (grabFight !== null) return grabFight;

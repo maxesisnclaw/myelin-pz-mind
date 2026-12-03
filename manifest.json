@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 54,
+      "version": 55,
       "revertCount": 3,
-      "summary": "canKillNow 里「取不到 lib.weapon.usableForCombat 就 return true」在扁平 lib 下恒为失败，导致 grabFightWhenArmed（贴脸就打）被煎锅 0.45 / 厨房刀 0.465 这类弱武器错误触发，同时把 mayTradeBlows 与角斗分支一起放开。改…"
+      "summary": "上一版注释把入口写成 lib.weapon.canKillHeld，仍是子对象口吻，会误导读代码的人重犯同一个命名空间错误（lib 是扁平的，调用点是 lib.canKillHeld）；另有一处 grepFightWhenArmed 笔误。逻辑一字未改，只校正注释里的事实与笔误。"
     },
     "reflex/tactics.js": {
       "version": 17,
