@@ -167,9 +167,9 @@
       "summary": "入场判定与 lib/barefoot.barefootNow() 统一：有鞋立刻收工；lib 取不到时本地兜底逐字同一条（鞋槽有限数字 >0 有鞋、≤0 磨穿；否则 state.barefoot===true 才赤脚；null/undefined/非数字按有鞋）。收工文案如实说「鞋况 X / 鞋槽读不到」，不把缺数据…"
     },
     "lib/doors.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "容器快照没有房间名、半径只有几格，站在一间屋里根本判不出一栋楼有几个柜子。真正可靠的路标是门：门就是房间边界。新增 doorWays(raw, {maxDist, z, limit, kind}) 用同一个 entryVerdict 判词把同层门窗列出来（能过的在前、按距离排），供技能做楼内逐点探索；pickEntr…"
+      "summary": "第 71 代现场：进屋成功（isOutside=false、roomName=bank、buildingId=124）后僵尸依然 visible:true / targetsPlayer:true / distance 1.14 米，因为同一面朝街的墙上还有另一扇外门开着（door:2085,5835、door:20…"
     },
     "skills/grid_survey.js": {
       "version": 2,
