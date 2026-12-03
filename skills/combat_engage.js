@@ -32,6 +32,12 @@ export function* run(params, ctx) {
     return ctx.done("peel_retreat " + status + "，残余站立威胁 " + after.standing.length + " 只（最近 " + nearText + "）");
   }
 
+  const preThreats = lib.activeThreats(raw);
+  const hasTarget = preThreats.list.some((z) => z.dist <= 9);
+  if (!hasTarget) {
+    return ctx.done("9m 内无可交战僵尸，未进入战斗姿态");
+  }
+
   const maxEngaged = Math.max(1, Math.min(4, Math.round(lib.numOf(opts.maxEngaged, 2))));
   const staminaFloor = Math.max(0.1, Math.min(0.6, lib.numOf(opts.staminaFloor, 0.25)));
   const weapon = lib.equippedMeleeWeapon(raw);
@@ -48,7 +54,8 @@ export function* run(params, ctx) {
   const nearText = Number.isFinite(after.nearestStandingDist)
     ? Math.round(after.nearestStandingDist * 10) / 10 + "m"
     : "无";
-  const status = res && res.ok ? "完成" : "中止(" + String((res && res.error) || "unknown") + ")";
+  const reason = res && res.data && res.data.reason ? String(res.data.reason) : "";
+  const status = res && res.ok ? (reason ? "完成(" + reason + ")" : "完成") : "中止(" + String((res && res.error) || "unknown") + ")";
   return ctx.done(
     "clear_pocket " + status + "：击杀 +" + killed + "，残余7m内 " + after.standingWithin(7) + " 只（最近 " + nearText + "）"
   );
