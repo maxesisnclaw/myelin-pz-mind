@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 17,
+      "version": 18,
       "revertCount": 0,
-      "summary": "第 37 代修摘要两处失真（都朝「高估可通行性」错）：① lockedDoorsText 只取最近那一扇锁门算方位，把三扇不同方位的锁门全归给了最近一扇（现场门在东北/西南/南三面，摘要却写「东北面的门全锁着」）；② 窗户不分可翻/锁死，摘要「窗 5 扇」让只有 3 扇能翻变成 5 扇都能翻。改法：readOpeni…"
+      "summary": "第 38 代：routeText 直接拿 sector.clearDist 排序取前三，现场 S 方向 clearDist=20 / doorDist=5，而它指的那扇 door:2152,6094,0:3 在 doors 快照里 locked:true、背包只有空钥匙圈 —— 沿南走 4 格就撞死门，20 格是假账…"
     },
     "reflex/guard.js": {
       "version": 34,

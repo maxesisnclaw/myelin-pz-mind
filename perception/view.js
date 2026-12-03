@@ -309,12 +309,18 @@ function sectorRank(dir) {
 }
 
 /**
- * 扇区只留「能不能走」必需的五个字段：距离自己再算、朝向词不参与判断，
+ * 扇区只留「能不能走」必需的几个字段：距离自己再算、朝向词不参与判断，
  * 留着它们只会让每帧多搬一堆 null。按方位（北→顺时针）排，读起来就是一张罗盘。
  *
  * 第 36 代补一句：扇区**只是净空与方向的线索**，它里面的 doorState / doorDist
  * 不代表那扇门能过（现场 S 方向就写着 door_openable，而它指的门 locked:true、没钥匙）。
  * 通行裁决一律回 lib/doors.sectorDoorHint / entryVerdict，只认 doors 快照。
+ *
+ * 第 38 代：把 doorDist / doorState 原样带进投影（**纯新增字段**，旧字段一个都没动）。
+ * 理由只有一个：routeText 要把「这一侧的净空被一扇打不开的门截断」折算出来，
+ * 而折算必须先知道「这一侧几格处有扇门」，再拿它去 doors 快照里对号。
+ * 只在这里多带两个标量，不在每帧新增任何遍历 —— 门窗扫描仍然只在 routeText 里做一次。
+ * 另外预留 effectiveClear（折算后的有效净空），由 routeText 填；clearDist 永远是原始值。
  */
 function readSectors(root) {
   const source = lib.asList((root.sectors || {}).sectors);
@@ -328,7 +334,11 @@ function readSectors(root) {
       clearDist: roundOrNull(sector.clearDist, 1),
       blockedBy: textOf(sector.blockedBy),
       zombies: Math.max(0, Math.round(Number(sector.zombies) || 0)),
-      nearestZombie: roundOrNull(sector.nearestZombie, 2)
+      nearestZombie: roundOrNull(sector.nearestZombie, 2),
+      // 第 38 代新增：门线索与折算结果（clearDist 保留原值，绝不写回折算值）。
+      doorDist: roundOrNull(sector.doorDist, 1),
+      doorState: textOf(sector.doorState),
+      effectiveClear: null
     });
   }
   entries.sort((left, right) => {
@@ -757,31 +767,114 @@ function controlText(bridge) {
   const reasons = [];
   if (bridge.armed !== true) reasons.push("桥未接管");
   if (bridge.paused === true) reasons.push("暂停");
-  if (bridge.faulted === true) reasons.push(bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
+  if (bridge.faulted === true) reasons.push(bridge.faulted === true && bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
   const head = reasons.length === 0 ? "桥未接管" : reasons.join(",");
   return ` ⚠${head}(frame ${bridge.frame}) 动作发不出`;
 }
 
-/** 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。 */
-function routeText(sectors) {
+/* ── 「可走方向」与有效净空（第 38 代）─────────────────────────────── */
+
+/**
+ * 取 lib/doors.js 导出的 sectorDoorHint。
+ *
+ * lib 是**扁平命名空间**（全仓教训：lib.doors.xxx 这类嵌套取用拿到的是 undefined），
+ * 所以先取扁平名；万一哪天换成命名空间形状，再退一步取 lib.doors 上的同名函数。
+ * 两处都取不到就返回 null —— 调用方必须按「有 doorDist 即不可通行」保守折算。
+ */
+function sharedDoorHint() {
+  const flat = typeof lib !== "undefined" && lib ? lib.sectorDoorHint : null;
+  if (typeof flat === "function") return flat;
+  const nested = (typeof lib !== "undefined" && lib && lib.doors) ? lib.doors.sectorDoorHint : null;
+  return typeof nested === "function" ? nested : null;
+}
+
+/**
+ * 一条扇区的**有效净空**：把「几格处那扇打不开的门」从几何净空里折掉之后的值。
+ *
+ * ── 病因（第 38 代，本次修的）────────────────────────────────────
+ * 摘要原本直接拿 sector.clearDist 排序取前三，报「可走方向 S 20 格」。
+ * 可 clearDist 只统计**墙体几何**：引擎量净空时，门这一格不是墙，
+ * 于是「5 格外有一扇门」被算成「这一侧 20 格通畅」—— 锁着的门在几何上
+ * 是空的一格，于是被当成了能一路走穿的路。现场铁证（同一帧快照）：
+ *   · raw.sectors 的 S 条：clearDist=20, blockedBy="none", doorDist=5, doorState="door_openable"；
+ *   · raw.doors 里它指的那扇 door:2152,6094,0:3 是 locked:true、barricaded:false；
+ *   · raw.inventory 只有一个空钥匙圈（KeyRing，没有任何能对上的钥匙）；
+ *   · 人站在 (2152.5, 6089.5) —— 沿南走 4 格就结结实实撞上那扇打不开的门。
+ * 20 格是假账：这 20 格里有 15 格人根本走不到。
+ *
+ * ── 修法与同源的三处口径 ─────────────────────────────────────────
+ * 规矩和 **第 36 代 lib/doors.sectorDoorHint** 是同一条：**门能不能过只以 doors 快照为准**，
+ * sectors 的 doorState（现场的 "door_openable"）一个字都不参与放行。
+ * 所以这里绝不自写门窗判据，一律把 clue（dir / doorDist / doorState）交给
+ * sectorDoorHint（四态封闭：walk / locked / barricade / hint），只认它回的 state：
+ *   · "walk"  → 那扇门真的能过（开着 / 有对得上的钥匙 / 窗能翻）→ 净空原样不动；
+ *   · 其余三态（locked / barricade / hint）→ 有效净空 = min(clearDist, max(1, doorDist - 1))；
+ *   · 该扇区没有 doorDist（不是有限数、或 ≤ 0）→ 这一侧根本没有门线索 → 净空原样不动；
+ *   · **取不到 sectorDoorHint（lib 缺一块）→ 只要 doorDist 是有限正数就保守折算**：
+ *     看不见的门不许赌，这句话和 lib/doors 第 36 代写下的那一句是同一句。
+ * 折算公式与 **mt-21 在 lib/flee.js（第 37 代）** 的那一笔逐字一致：
+ * 都是 min(clearDist, max(1, doorDist - 1))、都只信 doors 快照、查不到一律保守 ——
+ * 两处口径必须一致，否则摘要说「南面 4 格」而落点算到 20 格，人照样会去撞门。
+ *
+ * 开销：只在这一处扫，每条带门线索的扇区最多过一遍 doors 快照（通常十几扇），
+ * 现场一般 0~2 条扇区有 doorDist，5ms 预算里是几微秒的活；没有新增每帧遍历。
+ */
+function effectiveClearOf(sector, raw, hintFn) {
+  const clear = sector ? sector.clearDist : null;
+  if (!isNum(clear)) return null;
+  const doorDist = sector ? sector.doorDist : null;
+  if (!isNum(doorDist) || doorDist <= 0) return clear;
+
+  const floor = Math.max(clear, 0);
+  const cut = Math.min(floor, Math.max(1, doorDist - 1));
+  if (typeof hintFn !== "function") return cut;
+
+  const clue = {
+    dir: sector.dir,
+    doorDist: doorDist,
+    doorState: sector.doorState === undefined ? null : sector.doorState
+  };
+  const hint = hintFn(clue, raw || {});
+  if (hint && hint.state === "walk") return floor;
+  return cut;
+}
+
+/**
+ * 「可走方向 W/S 20 格」；全被顶住时给一句实话，而不是留空让人猜。
+ *
+ * 第 38 代：这里的每一个净空数字都换成**有效净空**（effectiveClearOf：被不可通行的门
+ * 截断之后的格数），现场那条 S 方向 clearDist=20 / doorDist=5 / 门 locked:true
+ * 不再是「20 格」而是「4 格」。其余逻辑一个字都没改：
+ * 同样的 WALKABLE_CLEAR 门槛、同样的排序（有效净空 → 僵尸少 → 方位顺序）、
+ * 同样取前三、同样「四周都堵(最空 N 格)」、空数组同样返回空串、文案格式同样。
+ * 折算结果顺手写进每个扇区的 effectiveClear（**新增字段**），
+ * signals.sectors 的 clearDist 永远是原始值，绝不把折算值写回去。
+ */
+function routeText(sectors, raw) {
   if (sectors.length === 0) return "";
+  const root = raw || {};
+  // 门窗判据每帧只解析一次，扇区循环里直接用，不再反复探测 lib。
+  const hintFn = sharedDoorHint();
+  for (const sector of sectors) {
+    sector.effectiveClear = effectiveClearOf(sector, root, hintFn);
+  }
   const walkable = sectors
-    .filter((sector) => sector.clearDist !== null && sector.clearDist >= WALKABLE_CLEAR)
+    .filter((sector) => sector.effectiveClear !== null && sector.effectiveClear >= WALKABLE_CLEAR)
     .sort((left, right) => {
-      if (right.clearDist !== left.clearDist) return right.clearDist - left.clearDist;
+      if (right.effectiveClear !== left.effectiveClear) return right.effectiveClear - left.effectiveClear;
       if (left.zombies !== right.zombies) return left.zombies - right.zombies;
       return sectorRank(left.dir) - sectorRank(right.dir);
     });
   if (walkable.length === 0) {
     let tightest = Infinity;
     for (const sector of sectors) {
-      if (sector.clearDist === null) continue;
-      if (sector.clearDist < tightest) tightest = sector.clearDist;
+      if (sector.effectiveClear === null) continue;
+      if (sector.effectiveClear < tightest) tightest = sector.effectiveClear;
     }
     return Number.isFinite(tightest) ? `四周都堵(最空 ${Math.round(tightest)} 格)` : "四周情况不明";
   }
   const dirs = walkable.slice(0, 3).map((sector) => sector.dir);
-  const reach = Math.round(walkable[0].clearDist);
+  const reach = Math.round(walkable[0].effectiveClear);
   return `可走方向 ${dirs.join("/")} ${reach} 格`;
 }
 
@@ -844,7 +937,7 @@ function openingsText(openings) {
  * 只在**真的有门锁着、且一扇开着的门都没有**时说话（doorsOpen > 0 时闭嘴，不刷屏）。
  *
  * ── 第 37 代：两处失真都在**高估可通行性** ──────────────────────────
- *   ① 「只取最近那一扇的方位」：第 36 代只拿最近那扇锁门算方位，
+ *   ① 「只取最近那一扇」：第 36 代只拿最近那扇锁门算方位，
  *      于是三扇锁在不同方位的门被压缩成一个方位。现场铁证（脚下 2152.5/6089.5）：
  *        door 2156,6088 → 东北 4.12m ｜ door 2150,6093 → 西南 4.47m ｜ door 2152,6094 → 正南 5.00m
  *      摘要却写「东北面的门全锁着(3 扇，没钥匙)」—— 观众以为另外两面通着。
@@ -1019,6 +1112,8 @@ export function project(raw) {
     control: bridge,
     // 三块「开局就要看得见」的新信息：最近地标、能不能走、身上还有多少打吃喝。
     landmarks: readLandmarks(root),
+    // 第 38 代：clearDist 仍是原始几何净空；doorDist / doorState 是新带的线索，
+    // effectiveClear 由 routeText 折算后填进来（有效净空），绝不覆盖 clearDist。
     sectors: readSectors(root),
     // 吃喝计数与 lib/value 同一份判据：毒液既不算饭也不算水（第 35 代）。
     gear: readGear(items, state.equippedWeapon || null),
@@ -1039,7 +1134,8 @@ export function project(raw) {
   const feet = feetText(barefoot, feetWound);
   const openingsPart = openingsText(openings);
   const lockedPart = lockedDoorsText(openings);
-  const extras = [gearText(signals.gear), routeText(signals.sectors), landmarkText(signals.landmarks)]
+  // routeText 拿 root 是为了把「几格处那扇门到底能不能过」问到 doors 快照（第 38 代）。
+  const extras = [gearText(signals.gear), routeText(signals.sectors, root), landmarkText(signals.landmarks)]
     .filter((piece) => piece !== "")
     .join(" ");
   // 第 36 代：生命段走 healthText —— 数字在时照旧「生命 100%」，
