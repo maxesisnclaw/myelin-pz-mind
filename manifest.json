@@ -182,9 +182,9 @@
       "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
     },
     "skills/trek.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "trek 每一段都写死 run:false，同速僵尸总能追上并反复打断（现场连续 5 次 zombie_at_arm / zombie_closing）。改成：默认慢走，但 state.endurance > 0.35 且最近真威胁在 12 米内时这一段用 run:true；连续最多 2 段小跑后强制回一段慢走，威胁…"
+      "summary": "现场：人在 (2159.5,6092.5)、终点超市 (2073,5959)，trek 把 goal 换成 window:2159,6093（locked:true、climbable:false），一步没走就报「找到入口，全程 0 格 0 段」。原因是入口信号拿到 sectors 的 windowDist/door…"
     },
     "skills/wall_follow.js": {
       "version": 2,

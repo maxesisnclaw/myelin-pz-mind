@@ -21,8 +21,10 @@
  *    位移偏少但方向仍朝目标（离目标确实近了）就照常走下一段，**不记障碍**、不换向。
  * ③ **换向改成「贴墙滑行」**：真挡时先试与目标方位垂直的两侧（各 6~10 格），
  *    哪边回读有真位移就往那边滑，滑完再重新朝目标走；连续 8 次真挡才如实收工。
- * ④ **入口信号优先于终点**：每段之后扫 sectors，任一方向出现 doorDist /
- *    windowDist / indoorOutdoorToggleDist 就立刻改把那一扇门 / 那一格当目标。
+ * ④ **入口信号优先于终点，但只认真能进出的入口（第 26 代改）**：每段之后扫 sectors，
+ *    任一方向出现 doorDist / windowDist / indoorOutdoorToggleDist 只算**候选**；
+ *    候选一律先过 lib.doors.entryVerdict（锁着没钥匙 / 被钉死 / 窗不能翻 / 不在同一层
+ *    全部当场丢掉，继续朝原目标走），只有核过的入口才允许替换 goal。
  * ⑤ **赤脚自检（第 23 代）**：出发前先看 shoesCondition / barefoot。
  *    赤脚（barefoot === true 或 shoesCondition === null）且目标直线距离 > 60 格 →
  *    **整趟拒绝**，ctx.done 里如实报「赤脚，不走这种长途（目标 K 格）」。
@@ -58,7 +60,7 @@
  *   连着 3 段都在同一侧被咬断就如实收工（stopBy = "harass"），不拿人命去赌一条咬人的路。
  * 五、收尾报告里带一句「绕僵尸绕了几段、哪个方向被降权」。
  *
- * ── 第 25 代：被追近了可以小跑 1–2 段（本次改的）────────────────
+ * ── 第 25 代：被追近了可以小跑 1–2 段 ────────────────────────
  * 现场：僵尸 5.04 米、同速，而本技能每一段都写死 run:false —— 于是它永远追得上，
  * 一段里被 zombie_at_arm / zombie_closing 打断连续 5 次，长路一步没走成。
  * 只看方位、不看速度，等于把「保持距离」这件事交给对手决定。
@@ -72,6 +74,30 @@
  * 贴墙滑行那几脚**一律慢走**：那是「前面是墙」时横着挪，跑起来只会撞得更狠。
  * 其余硬规矩一个字没动：2 米内放弃整趟、2~6 米只提醒、门窗入口优先、
  * 一段 ≤ 20 格、连续 8 次真挡 / 连续 3 段被咬 / 段数 / 时间预算照旧收手。
+ *
+ * ── 第 26 代：入口信号必须先过门口判据（本次改的）───────────────
+ * 现场铁证：人在 (2159.5,6092.5) 的屋里，终点是 (2073,5959) 的超市（还有 130 多格），
+ * 而 trek 把 goal 换成了 window:2159,6093 —— 那一扇在 doors 快照里写着
+ * locked:true、climbable:false；于是一步没走就判「到了入口」，
+ * 收尾报「找到入口，全程走了 0 格、0 段」。整趟长路被一扇根本翻不过去的窗吞掉。
+ * 根因不是判据缺失，是**判据没被问过**：入口信号只读 sectors 的 windowDist / doorDist，
+ * 拿到「这一边有扇窗」就当成了「这一扇窗能过」。
+ * 从这一代起，sectors 的入口信号只算**候选**，替换 goal 之前必须先核：
+ *   一、候选那一格上（±1.5 格）真有门窗 → 一律问 lib.doors.entryVerdict：
+ *      locked（锁着、身上没有对得上的钥匙）、barricade（被钉死）、
+ *      climbable:false（翻不过去）、别的楼层 —— 全是「不能进」，当场丢掉，
+ *      **继续朝原目标走**，并打一行浮字说清是哪一种不能进；
+ *   二、那扇门窗压根不在 doors 快照里、而且快照本来就没覆盖到那儿（半径之外）→
+ *      「看不清能不能过」也算不能进。看不见的门窗不许赌，这是 lib/doors 的老规矩；
+ *   三、室内外切换点（indoorOutdoorToggleDist）本来就是「一格门槛」，
+ *      快照里那一圈没有门窗板 → 那是没有门板的开口，可以当入口；
+ *   四、候选还得**朝原目标推进**（比现在离终点更近），站在脚下（<1 格）的不算。
+ * 走途中还加了两道回收：
+ *   · 已经在追的入口，每圈用最新快照再核一次；**明确判死**就丢掉、退回原目标继续走
+ *     （快照里看不见了不算判死 —— 缺数据不是证据，不许把人扔在半路）；
+ *   · 「脚下就是入口、一步都没走」的，丢掉当废并拉黑：那救不了这趟路。
+ * 丢掉三次之后本趟不再听入口信号，只朝终点走；另加一个「没有产生位移的 continue」
+ * 回合上限，保证入口来回换也不会变成死循环 —— 每圈仍然要么消耗一段、要么有上界。
  *
  * ── 主循环（每一圈 = 一段 = 一次 nav_head）──────────────────────
  *   ① 读 state.x / state.y，算出「我 → 当前目标」的 8 向罗盘方位；
@@ -91,6 +117,7 @@
  * 二、**绝对不许死循环**：`while (legs < maxLegs)` 每圈至少消耗一段（滑行也算段），
  *    段内等待有回合上限，整趟还有 maxMs 时间预算兜底，另外连续 8 次真挡就收手。
  *    第 24 代额外夹了一道：连着 3 段被僵尸咬断也收手 —— 同样是「有上界的收手」，不是死循环。
+ *    第 26 代的入口丢弃/拉黑也有上界（丢 3 次就不再听入口信号，另有 IDLE_SPIN_LIMIT）。
  * 三、**时间不靠 Date**：raw 顶层的 tick 是毫秒时间戳，control.frame 是帧号，
  *    两者都取不到就按「每次等待 = 一帧 = 250ms」自己累加。
  */
@@ -100,22 +127,31 @@ export const SKILL_META = {
   description:
     "Long-haul walk to a far tile, one bearing leg at a time. Every leg is nav_head{dir, dist: legTiles(=20 max), " +
     "allowHop:true, allowWindow:true, threatGuard:false, bleedGuard:false} towards the 8-way compass bearing " +
-    "of the current goal, so low fences and openable windows stop counting as walls. **Sprint in short bursts " +
-    "(latest)**: a leg is walked at run:false by default, but when state.endurance > 0.35 and the nearest real " +
-    "threat is within 12 m, that leg is issued with run:true to open the gap — at most two running legs in a row " +
-    "(the next leg is forced back to a walk), and it falls back to walking automatically as soon as the threat " +
-    "is farther than 12 m or endurance drops to 0.35 or below. Barefoot (state.barefoot === true or " +
-    "state.shoesCondition === null) never runs, ever; wall-slide legs are always walked as well. **Zombie-aware " +
-    "bearing**: before each leg lib.threats.avoidBearing is asked first — when a real threat (targetsPlayer / " +
-    "meleeReachable / same room only, never wall-through straight distances) sits within 12 m inside ±45° of the " +
-    "goal bearing and the straight leg would pass within 6 m of it, the leg is turned to the ±45°/±90° bearing " +
-    "whose landing is farthest from that crowd while still advancing at least half a tile towards the goal. A " +
-    "bearing that got interrupted by zombies twice in a row (the leg was cut short by a zombie inside 2 m, or it " +
-    "fell short of half its length while a real threat was already inside 3 m, or a cancelled zombie_at_arm / " +
-    "melee action appeared right after the leg) is demoted and skipped next time; one clean leg clears the count " +
-    "and the ledger expires after four minutes of raw.tick. Three legs in a row bitten off on the same side ends " +
-    "the run honestly. **Barefoot self-check first**: when barefoot and the goal is farther than 60 tiles away, " +
-    "the whole run is refused on the spot — walking five hundred tiles barefoot is how the feet wear through, get " +
+    "of the current goal, so low fences and openable windows stop counting as walls. **Entrance hints are only " +
+    "candidates (latest)**: after every leg the sectors are scanned for doorDist / windowDist / " +
+    "indoorOutdoorToggleDist, but a hint may only replace the goal after lib.doors.entryVerdict confirms the " +
+    "entry is really usable — barricaded entries, doors locked without a matching carried key, windows that " +
+    "cannot be climbed, entries on another floor, and entries the doors snapshot cannot even see are dropped on " +
+    "the spot and the walk simply continues towards the original goal (an indoorOutdoorToggle threshold with no " +
+    "door or window slab is a passable opening and does count). A candidate must also still advance towards the " +
+    "original goal to be worth a detour. An entrance that turns out locked while walking is dropped and the " +
+    "original goal resumes, an 'entrance' already underfoot without a single leg walked is dropped as useless, " +
+    "and after three drops entrances are ignored for the rest of the run. **Sprint in short bursts**: a leg is " +
+    "walked at run:false by default, but when state.endurance > 0.35 and the nearest real threat is within 12 m, " +
+    "that leg is issued with run:true to open the gap — at most two running legs in a row (the next leg is " +
+    "forced back to a walk), and it falls back to walking automatically as soon as the threat is farther than " +
+    "12 m or endurance drops to 0.35 or below. Barefoot (state.barefoot === true or state.shoesCondition === " +
+    "null) never runs, ever; wall-slide legs are always walked as well. **Zombie-aware bearing**: before each " +
+    "leg lib.threats.avoidBearing is asked first — when a real threat (targetsPlayer / meleeReachable / same " +
+    "room only, never wall-through straight distances) sits within 12 m inside ±45° of the goal bearing and the " +
+    "straight leg would pass within 6 m of it, the leg is turned to the ±45°/±90° bearing whose landing is " +
+    "farthest from that crowd while still advancing at least half a tile towards the goal. A bearing that got " +
+    "interrupted by zombies twice in a row (the leg was cut short by a zombie inside 2 m, or it fell short of " +
+    "half its length while a real threat was already inside 3 m, or a cancelled zombie_at_arm / melee action " +
+    "appeared right after the leg) is demoted and skipped next time; one clean leg clears the count and the " +
+    "ledger expires after four minutes of raw.tick. Three legs in a row bitten off on the same side ends the run " +
+    "honestly. **Barefoot self-check first**: when barefoot and the goal is farther than 60 tiles away, the " +
+    "whole run is refused on the spot — walking five hundred tiles barefoot is how the feet wear through, get " +
     "infected and bleed the body to zero, and socks do not help because they do not fill the shoe slot. Barefoot " +
     "trips within 60 tiles still run, but strictly at run:false in legs of at most 20 tiles. The coordinate is " +
     "read back after each leg: a leg only counts as walked when the real displacement reaches half of the leg " +
@@ -123,11 +159,9 @@ export const SKILL_META = {
     "records no obstacle; a leg that both fell short and left the walker within 2 tiles of where it started is a " +
     "true block, and a true block first tries the two directions perpendicular to the goal bearing and slides " +
     "along whichever one really moves, then re-aims. Eight true blocks in a row end the run with an honest 'wall " +
-    "in the way' report. After every leg the sectors are scanned and any direction with a doorDist / windowDist / " +
-    "indoorOutdoorToggleDist immediately becomes the new goal. Emits remaining tiles every 10 legs, stops and " +
-    "reports inside 4 tiles of the goal, gives up the whole run when a zombie is within 2 m while 2-6 m is only " +
-    "mentioned, always takes z from state.z, and is bounded by both maxLegs and a maxMs time budget so it can " +
-    "never loop forever.",
+    "in the way' report. Emits remaining tiles every 10 legs, stops and reports inside 4 tiles of the goal, " +
+    "gives up the whole run when a zombie is within 2 m while 2-6 m is only mentioned, always takes z from " +
+    "state.z, and is bounded by both maxLegs and a maxMs time budget so it can never loop forever.",
   params: {
     targetX: "target tile x (required)",
     targetY: "target tile y (required)",
@@ -225,6 +259,18 @@ const STOP_NEAR = 3;
 /** 连着这么多段都在同一侧被僵尸咬断，就如实收手（不拿人命赌一条咬人的路）。 */
 const AVOID_STOP_LIMIT = 3;
 
+/**
+ * 第 26 代：入口判据的三个常数。
+ * ENTRY_MATCH_TILES：sectors 说的那一格与 doors 快照里那扇门窗对得上的容差（格）。
+ *   候选坐标是「原点 + 方位 × 距离」四舍五入出来的，差一格以内很正常；
+ *   **容差只用来把候选绑到某一扇具体的门窗上，绝不用来放行** —— 绑上了还要回去问 entryVerdict。
+ * ENTRANCE_DROP_LIMIT：本趟丢掉几个入口之后就不再听入口信号（只朝终点走）。
+ * IDLE_SPIN_LIMIT：没有产生任何位移的 continue 最多几次（入口来回换也不许变成死循环）。
+ */
+const ENTRY_MATCH_TILES = 1.5;
+const ENTRANCE_DROP_LIMIT = 3;
+const IDLE_SPIN_LIMIT = 12;
+
 /** 「这一脚是被僵尸打断的」用的动作名与结局。 */
 const MELEE_ACTION_HINT = /zombie_at_arm|ISMelee|ISAttack|critical_melee_escape/i;
 const BITTEN_OUTCOME = /cancel|preempt|abort|interrupt|supersed|replac/i;
@@ -246,6 +292,21 @@ const SIGNAL_KINDS = [
   { key: "toggle", label: "进出屋的门槛", penalty: 1.5, fields: ["indoorOutdoorToggleDist"] },
   { key: "window", label: "可翻的窗", penalty: 3, fields: ["windowDist", "windowDest"] }
 ];
+
+/**
+ * 入口被否时的人话（第 26 代）。刻意不复用 lib/doors.FAIL_LABEL 的整句：
+ * 那里写的是「门锁着没钥匙」，套在一扇窗上就说不通了；这里的每一句都只说「为什么过不去」。
+ */
+const ENTRY_FAIL_LABEL = {
+  barricade: "被钉死",
+  locked: "锁着没钥匙",
+  blocked: "翻不过 / 打不开",
+  far: "不在同一层",
+  unreachable: "够不到",
+  other: "认不出来",
+  hidden: "快照里看不见这扇门窗",
+  unverified: "离得太远看不清能不能过"
+};
 
 function num(value, fallback) {
   const number = Number(value);
@@ -407,16 +468,187 @@ function sectorOrigin(raw) {
   return posOf(raw);
 }
 
-/**
- * 扫 sectors 找入口：任一方向出现 doorDist / windowDist / indoorOutdoorToggleDist，
- * 就把那一格算成坐标返回 { kind, label, dir, distance, x, y, score }。
- */
-function entranceSignal(raw) {
-  const entries = sectorList(raw);
-  if (entries.length === 0) return null;
-  const origin = sectorOrigin(raw);
-  let best = null;
+/* ── 门口判据：全仓唯一一份在 lib/doors，这里只负责问它（第 26 代）──────── */
 
+/**
+ * 门口判据的唯一入口：优先命名空间 lib.doors，取不到就退回扁平的 lib 本身。
+ * 两条路是同一套函数 —— 本技能不许自己再写第二份「锁着就跳过」的兜底判据，
+ * 那正是「同一帧两处相反结论」的病根。
+ */
+function entryRulesOf() {
+  const shared = lib.doors;
+  if (shared && typeof shared === "object" && typeof shared.entryVerdict === "function") return shared;
+  return lib;
+}
+
+/** 这一行是门还是窗；认不出来返回空串（判据同 lib/doors.kindOf）。 */
+function kindOfRow(row) {
+  if (!row) return "";
+  const rules = entryRulesOf();
+  if (rules && typeof rules.kindOf === "function") {
+    const kind = rules.kindOf(row);
+    if (kind === "window" || kind === "door") return kind;
+    if (kind === "") return "";
+  }
+  const type = String(row.type || "");
+  const klass = String(row.class || "");
+  if (type === "window" || klass === "IsoWindow") return "window";
+  if (type === "door" || klass === "IsoDoor") return "door";
+  return "";
+}
+
+/** 不能进的原因写成人话。 */
+function failLabelOf(reason) {
+  const key = String(reason === undefined || reason === null ? "" : reason);
+  return ENTRY_FAIL_LABEL[key] || "进不去";
+}
+
+/**
+ * 这一扇门窗能不能过 —— 只问 lib/doors.entryVerdict。
+ * 判据取不到时退回最保守的三条否决（被钉死 / 翻不过的窗 / 锁着，不问钥匙一律按没钥匙算）：
+ * 宁可少走一趟，也不许再拿一扇翻不过去的窗当入口。
+ */
+function verdictOfRow(raw, row, floor) {
+  const rules = entryRulesOf();
+  if (rules && typeof rules.entryVerdict === "function") {
+    const verdict = rules.entryVerdict(raw, row, { z: floor });
+    if (verdict && typeof verdict === "object" && typeof verdict.ok === "boolean") return verdict;
+  }
+  if (!row) return { ok: false, reason: "other" };
+  if (row.barricaded === true) return { ok: false, reason: "barricade" };
+  const kind = kindOfRow(row);
+  if (kind === "window") {
+    if (row.climbable === false) return { ok: false, reason: "blocked" };
+    return { ok: true, reason: "window" };
+  }
+  if (kind !== "door") return { ok: false, reason: "other" };
+  if (row.locked === true) return { ok: false, reason: "locked" };
+  return { ok: true, reason: "door" };
+}
+
+/** doors 快照里离这一格最近的那扇门窗（同层、容差 ENTRY_MATCH_TILES）；没有就返回 null。 */
+function entryRowNear(raw, tile, floor) {
+  let best = null;
+  let bestDelta = Infinity;
+  for (const row of lib.asList(((raw || {}).doors || {}).doors)) {
+    if (!row) continue;
+    if (kindOfRow(row) === "") continue;
+    const rowZ = Number(row.z);
+    if (Number.isFinite(rowZ) && rowZ !== floor) continue;
+    const rowX = Number(row.x);
+    const rowY = Number(row.y);
+    if (!Number.isFinite(rowX) || !Number.isFinite(rowY)) continue;
+    const delta = lib.distanceBetween({ x: rowX, y: rowY }, tile);
+    if (!(delta <= ENTRY_MATCH_TILES)) continue;
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      best = row;
+    }
+  }
+  return best;
+}
+
+/** doors 快照覆盖到这一格了吗（半径 / 楼层都对得上才算覆盖）。 */
+function snapshotCovers(raw, tile, floor) {
+  const box = (raw || {}).doors || {};
+  if (box.ok === false) return false;
+  const radius = Number(box.radius);
+  if (!(radius > 0)) return false;
+  const boxZ = Number(box.z);
+  if (Number.isFinite(boxZ) && boxZ !== floor) return false;
+  return lib.distanceBetween(posOf(raw), tile) <= radius;
+}
+
+/**
+ * 核一个候选入口（第 26 代的核心）：
+ *   一、那一格上真有门窗 → 问 verdictOfRow；过不去就如实说清是哪一种；
+ *   二、室内外切换点 + 快照里那一圈没有门窗板 → 那是没有门板的开口，可以当入口；
+ *   三、sectors 说有门窗、快照里看不见 →
+ *      · 快照本来就没覆盖到那儿：看不清，按不能进算（看不见的门窗不许赌）；
+ *      · 覆盖到了却什么都没有：这条线索是假的，也按不能进算。
+ * 返回 { ok, reason, label, row, objectKey }。ok === true 才允许替换 goal。
+ */
+function verifyEntry(raw, candidate, floor) {
+  const tile = { x: candidate.x, y: candidate.y };
+  const row = entryRowNear(raw, tile, floor);
+  if (row !== null) {
+    const verdict = verdictOfRow(raw, row, floor);
+    const kind = kindOfRow(row);
+    const objectKey = row.objectKey === undefined || row.objectKey === null ? "" : String(row.objectKey);
+    if (verdict.ok === true) {
+      return {
+        ok: true,
+        reason: "",
+        label: kind === "window" ? "窗" : "门",
+        row: row,
+        objectKey: objectKey
+      };
+    }
+    const reason = String(verdict.reason || "other");
+    return { ok: false, reason: reason, label: failLabelOf(reason), row: row, objectKey: objectKey };
+  }
+
+  if (candidate.kind === "toggle") {
+    // 室内外切换点本来就是「一格门槛」，快照里没有门板 = 这里是没有门板的开口。
+    return { ok: true, reason: "", label: candidate.label, row: null, objectKey: "" };
+  }
+
+  const reason = snapshotCovers(raw, tile, floor) ? "hidden" : "unverified";
+  return { ok: false, reason: reason, label: failLabelOf(reason), row: null, objectKey: "" };
+}
+
+/**
+ * 走途中再看一眼已经在追的那个入口（只读最新快照）。
+ * **只有快照里那扇门窗明确判死**才返回一句人话；看不见 / 状态没变一律返回空串 ——
+ * 走近了反而从快照里消失的入口不许丢，缺数据不是证据，不许把人扔在半路。
+ */
+function recheckEntrance(raw, entrance, floor) {
+  if (!entrance) return "";
+  const key = entrance.objectKey === undefined || entrance.objectKey === null
+    ? ""
+    : String(entrance.objectKey);
+  let row = null;
+  if (key !== "") {
+    for (const one of lib.asList(((raw || {}).doors || {}).doors)) {
+      if (one && String(one.objectKey) === key) {
+        row = one;
+        break;
+      }
+    }
+  }
+  if (row === null) row = entryRowNear(raw, { x: entrance.x, y: entrance.y }, floor);
+  if (row === null) return "";
+  if (verdictOfRow(raw, row, floor).ok === true) return "";
+  return failLabelOf(verdictOfRow(raw, row, floor).reason);
+}
+
+/**
+ * 扫 sectors 找入口候选，并从「最像入口」的那一头开始逐个核（第 26 代）。
+ *
+ * sectors 只负责指方向：「这一边 20 格内有扇门 / 一扇窗 / 一个室内外门槛」。
+ * 它**不是通行许可**，也不是拒绝 —— 能不能过一律回去问 verifyEntry（最后落到 lib/doors）。
+ * 排序仍是「距离 + 种类代价」；被否掉的候选进 rejected（供上层打一行浮字说原因），
+ * 第一个核过的才作为 signal 返回；一个都没有就是 null，调用方照旧朝原目标走。
+ *
+ * options: { here, goal, floor, banned }
+ *   · goal   —— 原终点：候选必须朝它**推进**（比现在离终点更近）才值得换目标；
+ *   · banned —— 本趟已被否掉 / 已丢掉的那些候选（键是 objectKey 或 "tile:x,y"）。
+ * 返回 { signal: null | 候选, rejected: [{ key, label, why, distance }] }。
+ */
+function entranceSignal(raw, options) {
+  const opts = options || {};
+  const out = { signal: null, rejected: [] };
+  const entries = sectorList(raw);
+  if (entries.length === 0) return out;
+
+  const origin = sectorOrigin(raw);
+  const here = opts.here || posOf(raw);
+  const goal = opts.goal || here;
+  const banned = opts.banned || {};
+  const floor = Number.isFinite(Number(opts.floor)) ? Number(opts.floor) : floorOf(raw, 0);
+  const remaining = lib.distanceBetween(here, goal);
+
+  const candidates = [];
   for (const entry of entries) {
     if (!entry) continue;
     const dir = String(entry.dir === undefined || entry.dir === null ? "" : entry.dir).toUpperCase();
@@ -433,20 +665,51 @@ function entranceSignal(raw) {
       }
       if (!Number.isFinite(distance)) continue;
 
-      const score = distance + kind.penalty;
-      if (best !== null && score >= best.score) continue;
-      best = {
-        score: score,
+      const x = Math.round(origin.x + unit.x * distance);
+      const y = Math.round(origin.y + unit.y * distance);
+      candidates.push({
+        score: distance + kind.penalty,
         kind: kind.key,
         label: kind.label,
         dir: dir,
         distance: distance,
-        x: Math.round(origin.x + unit.x * distance),
-        y: Math.round(origin.y + unit.y * distance)
-      };
+        x: x,
+        y: y,
+        key: "tile:" + x + "," + y,
+        objectKey: "",
+        row: null
+      });
     }
   }
-  return best;
+  if (candidates.length === 0) return out;
+  candidates.sort((left, right) => left.score - right.score);
+
+  for (const candidate of candidates) {
+    // 站在脚下那一格不算入口（走也走不到它）；必须在 1 格以外。
+    if (!(candidate.distance >= 1)) continue;
+    // 必须朝原终点推进：换一个比现在离终点更远的目标就不是「入口优先」了。
+    if (!(candidate.distance < remaining)) continue;
+    if (banned[candidate.key] === true) continue;
+
+    const check = verifyEntry(raw, candidate, floor);
+    if (check.ok !== true) {
+      out.rejected.push({
+        key: candidate.key,
+        label: candidate.label,
+        why: check.label,
+        distance: candidate.distance
+      });
+      continue;
+    }
+    candidate.row = check.row;
+    candidate.objectKey = check.objectKey;
+    if (check.label !== "") candidate.label = check.label;
+    if (check.objectKey !== "") candidate.key = check.objectKey;
+    if (banned[candidate.key] === true) continue;
+    out.signal = candidate;
+    return out;
+  }
+  return out;
 }
 
 /**
@@ -716,11 +979,18 @@ export function* run(params, ctx) {
     "act"
   );
 
-  // 当前目标：默认是终点，看到门窗就换成那一格。
+  // 当前目标：默认是终点；核过能进的入口才允许换成那一格（第 26 代）。
   let goal = { x: originalGoal.x, y: originalGoal.y };
   let goalNowText = goalText;
   let entrance = null;
   let entranceActive = false;
+  // 第 26 代：被否掉 / 被丢掉的入口账本，以及「丢几次就不再听入口信号」的上限。
+  const bannedEntries = {};
+  const notedEntries = {};
+  let entranceDrops = 0;
+  let entranceDisabled = false;
+  // 没有产生位移的 continue 计数：入口来回换也不许变成死循环。
+  let idleSpins = 0;
 
   // 连续真挡计数、累计位移、段数；mem 记「哪一侧是临时障碍」，streaks 记「哪个方向连着被挡几次」。
   let legs = 0;
@@ -746,6 +1016,27 @@ export function* run(params, ctx) {
   let sprintLegs = 0;
   let sprintTotal = 0;
 
+  /**
+   * 丢掉当前这个入口（第 26 代）：拉黑它的 objectKey 与格子、退回原终点、
+   * 丢够 ENTRANCE_DROP_LIMIT 次之后就彻底不再听入口信号。返回被丢掉的那个，供浮字用。
+   */
+  const dropEntrance = () => {
+    const last = entrance;
+    entranceDrops += 1;
+    if (last !== null && last !== undefined) {
+      if (last.objectKey !== undefined && last.objectKey !== null && String(last.objectKey) !== "") {
+        bannedEntries[String(last.objectKey)] = true;
+      }
+      bannedEntries["tile:" + last.x + "," + last.y] = true;
+    }
+    entrance = null;
+    entranceActive = false;
+    goal = { x: originalGoal.x, y: originalGoal.y };
+    goalNowText = goalText;
+    if (entranceDrops >= ENTRANCE_DROP_LIMIT) entranceDisabled = true;
+    return last;
+  };
+
   // 双保险之一：段数上限。每圈至少消耗一段（滑行也算），循环一定收敛。
   while (legs < maxLegs) {
     // 双保险之二：时间预算。
@@ -756,10 +1047,46 @@ export function* run(params, ctx) {
 
     const raw = ctx.raw() || {};
     const here = posOf(raw);
+    const floorNow = floorOf(raw, startFloor);
     const remaining = lib.distanceBetween(here, goal);
 
-    // 到达判定：真实距离 ≤ 4 格。到了入口也在这里收手。
+    // 第 26 代：已经在追的那个入口，每圈用最新快照再核一次。
+    // 只有「门窗明确判死」（锁上 / 钉死 / 翻不过 / 换层）才丢；看不见不算证据。
+    if (entranceActive && entrance !== null) {
+      const dead = recheckEntrance(raw, entrance, floorNow);
+      if (dead !== "") {
+        const poor = dropEntrance();
+        yield ctx.emit(
+          "那个" + (poor !== null && poor !== undefined ? poor.label : "入口") + "现在" + dead +
+            "，不去了，接着朝终点走",
+          "warn"
+        );
+        idleSpins += 1;
+        if (idleSpins >= IDLE_SPIN_LIMIT) {
+          stopBy = "loop";
+          break;
+        }
+        continue;
+      }
+    }
+
+    // 到达判定：真实距离 ≤ 4 格。到了核过的入口也在这里收手。
     if (remaining <= ARRIVE_RADIUS) {
+      // 一步没走就已经站在这个「入口」上：它救不了这趟路，当废丢掉，退回原目标继续走。
+      if (entranceActive && entrance !== null && legs === 0 && walked < 1) {
+        const poor = dropEntrance();
+        yield ctx.emit(
+          "这个" + (poor !== null && poor !== undefined ? poor.label : "入口") +
+            "几乎就在脚下，走都走不到它，不算入口，改回原目标继续走",
+          "warn"
+        );
+        idleSpins += 1;
+        if (idleSpins >= IDLE_SPIN_LIMIT) {
+          stopBy = "loop";
+          break;
+        }
+        continue;
+      }
       stopBy = entranceActive ? "entrance" : "arrived";
       break;
     }
@@ -772,9 +1099,23 @@ export function* run(params, ctx) {
     }
     warned = yield* warnGate(ctx, near, warned);
 
-    // ④ 入口信号优先于终点：sectors 里出现门 / 窗 / 室内外门槛，就改去那一格。
-    if (!entranceActive) {
-      const signal = entranceSignal(raw);
+    // ④ 入口信号优先于终点 —— 但只有核过能进的入口才允许替换 goal（第 26 代）。
+    if (!entranceDisabled && !entranceActive) {
+      const scan = entranceSignal(raw, {
+        here: here,
+        goal: originalGoal,
+        floor: floorNow,
+        banned: bannedEntries
+      });
+      for (const bad of scan.rejected) {
+        if (notedEntries[bad.key] === true) continue;
+        notedEntries[bad.key] = true;
+        yield ctx.emit(
+          "sectors 报的那个" + bad.label + "进不去（" + bad.why + "），不当入口，接着朝终点走",
+          "warn"
+        );
+      }
+      const signal = scan.signal;
       if (signal !== null) {
         entrance = signal;
         entranceActive = true;
@@ -782,9 +1123,14 @@ export function* run(params, ctx) {
         goalNowText = "(" + signal.x + "," + signal.y + ")";
         yield ctx.emit(
           "发现" + signal.label + "：在 " + goalNowText + "（" + dirText(signal.dir) + "边 " +
-            Math.round(signal.distance) + " 格），先不去终点，改去这道门",
+            Math.round(signal.distance) + " 格，快照核过能过），先不去终点，改去那儿",
           "gain"
         );
+        idleSpins += 1;
+        if (idleSpins >= IDLE_SPIN_LIMIT) {
+          stopBy = "loop";
+          break;
+        }
         continue;
       }
     }
@@ -1041,6 +1387,14 @@ export function* run(params, ctx) {
     );
   }
 
+  if (stopBy === "loop") {
+    return ctx.done(
+      "入口信号换了几轮都没走成一步，先停：在 " + endText + "，目标 " + goalNowText + "，还差 " +
+        Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
+        detourNote + sprintNote + entranceNote
+    );
+  }
+
   return ctx.done(
     "段数到顶，还没到：在 " + endText + "，目标 " + goalNowText + "，还差 " +
       Math.round(leftCurrent) + " 格（已走 " + walkedText + "、" + legsText + "）" +
@@ -1060,5 +1414,8 @@ export const CONSTANTS = {
   AVOID_STOP_LIMIT: AVOID_STOP_LIMIT,
   SPRINT_ENDURANCE_MIN: SPRINT_ENDURANCE_MIN,
   SPRINT_THREAT_RANGE: SPRINT_THREAT_RANGE,
-  SPRINT_LEG_CAP: SPRINT_LEG_CAP
+  SPRINT_LEG_CAP: SPRINT_LEG_CAP,
+  ENTRY_MATCH_TILES: ENTRY_MATCH_TILES,
+  ENTRANCE_DROP_LIMIT: ENTRANCE_DROP_LIMIT,
+  IDLE_SPIN_LIMIT: IDLE_SPIN_LIMIT
 };
