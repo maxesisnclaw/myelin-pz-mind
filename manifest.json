@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "第 75 代黑盒与遥测证实：单一动作队列 + 抢占是四代零战利品的共同机制根因（搬运被取消、peel 抢占把身体甩向城外）。同时补入第 75 代实测阈值：单次贴身 -7~13% 血、health 归零全程 bleeding:false、摘要感知半径远大于原语 4 格、nav_failed 实为被甩位移、care_se…"
+      "summary": "第 76 代推翻了旧机制表的一条核心结论：旧版写\"bleeding:false 的抓伤不会自动掉血\"，但未记录流血通道的速率。实测 3 处流血伤口约 -17%/分钟、5~6 分钟流干且全程无僵尸接触。同时定位了导航失控的精确触发器（僵尸进入约 5m 内）、control.navGuard.interrupts=99 …"
     },
     "knowledge/survival_playbook.md": {
       "version": 16,
