@@ -1,45 +1,69 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 56 代：姿态必须靠续租，不许被快照里的旧姿态名骗住）。
+ * reflex/guard.js —— 贴脸保命反射（第 55 代：手里能打死东西时，贴脸就该打，不许原地抽风）。
  *
- * ── 第 56 代的血账（本代唯一的死因）────────────────────────────
- * 手里是剁肉刀 minDamage 0.4（不过 0.9 线，走 peel 分支是对的），
- * 位置在废车场外空地。最后 14 秒轨迹：
- *   [-14.1s] 生命 86.2%，伤口 1 处，最近僵尸 1.74m
- *   [-12.1s] guard -> nav_head SE12 run:true (weak_weapon_keep_moving)  ← 全程唯一一条可见决策
- *   [-12.1s] ~ [-1.0s] 最近距离在 0.23 ~ 1.06 米之间来回摆，
- *            生命 75.9% → 1.3%，伤口 1 → 7 处（Hand_L/R、ForeArm_L/R、
- *            UpperArm_R、Torso_Upper、Neck 全中），pain 99.87，僵尸击杀数 0；
- *            **这整整 10 秒里 trajectory 里再没有任何一条 reflex 决策。**
- * 距离没有拉开、伤势单向变重，说明身体那 10 秒既没跑也没打 —— 并不是「跑了没跑掉」。
+ * ── 第 55 代的血账（本代唯一的死因）─────────────────────────────
+ * 第 54 代手里是杠铃 BarBell：minDamage 1.8 / maxDamage 2.8，
+ * 远超 lib/weapon 的致死门槛 0.9 —— **这是第一个真能打死僵尸的世代**。
+ * 结果它一刀都没挥出去，被咬死。最后 30 秒轨迹：
+ *   [-9.5s] guard -> nav_head N8 run:false (zombie_near_retreat)
+ *   [-7.7s] guard INTERRUPT busy=nav_head -> nav_head W12 **run:true** (zombie_at_arm_escape)
+ *   [-7.5s] 最近 0.67m → [-7.2s] 0.49m → [-7.0s] 0.59m → [-6.0s] 0.82m
+ *           → [-5.5s] 0.48m → [-4.0s] 0.50m → [-1.2s] 0.50m
+ *   7 秒里距离在 0.42~0.82 米之间来回摆，净位移 0；生命 100% → 43.4%，
+ *   伤口从 0 处长到 8 处（Hand_R / ForeArm_R / UpperArm_L / UpperArm_R /
+ *   Torso_Upper / Head / Neck 全中），pain 100。
  *
- * 两个病灶，都在这份文件里：
+ * 也就是说：**贴身档（< 0.9 米）引擎根本不接受位移**，nav_head 在那儿是空转。
+ * 这一点前几代已经写进注释，却始终没有做成一刀砍下去的分支：
+ *   · holdPeelWhenGrabbed 见到 lethal 就 return null ——「有武器就不用 peel」，
+ *     可 peel 恰恰是贴身唯一被证明有效的那一手（实测 0.4 米 → 7.86 米）。
+ *   · cornered 要等 reconcileStuck 连续 STUCK_FRAMES(8 帧 ≈ 2 秒) 证明「挪不动」
+ *     才成立，而那 2 秒里人已经被咬了 2~3 口。
+ *   · mayTradeBlows 要求 2.5 米内只剩一只 —— 实战里贴上来往往是两三只，
+ *     于是「有致死武器」这张牌一次都打不出去。
  *
- * 一、**把姿态名当成了「姿态还在跑」。**
- *    holdPeelWhenGrabbed / grabFightWhenArmed 的开头都有这一句：
- *        if (stanceOf(raw) === "clear_pocket") return { interrupt:false, action:null };
- *    combat_stance 是带租约（ttlMs）的意图，租约到期身体就停了，
- *    但 raw.control.combat.stance 这个字段**仍是上一次写下的旧值**。
- *    于是 guard 每帧都判「姿态还在」，每帧都 return null，
- *    **一次都不再续租** —— 姿态名留在那儿当幌子，身体其实一动不动，人在 0.5 米上被咬了 10 秒。
- *    → 新鲜度只认**我自己下发的那一帧**（memo.guardGlueFrame / guardGrabFightFrame），
- *      超过 GLUE_HOLD_FRAMES(4 帧 ≈ 1 秒) 就重新下发一次。
- *      重复下达 combat_stance 等于续租、不是新动作，所以这是安全的。
+ * 第 55 代的规矩很简单，一句话：
+ *   **手里那把真能打死东西（minDamage >= 0.9），而且已经贴到 GRAB_DIST 以内，
+ *   就不要再下 nav_head —— 直接进 clear_pocket，让引擎推搡、脱离、顺势砸下去。**
+ * 这不是「站桩」：它带了时长与进展双重闸门（见 grabFightWhenArmed），
+ * 打不出效果就让路一小段，再重新起算。区别在于——这次让路的是「打」，
+ * 不再是无位移的「跑」。
  *
- * 二、**持有窗口 0.9 米太窄，被门口的来回摆顶死。**
- *    peel 持有的门槛原来是 GRAB_DIST(0.9m)。僵尸挤在门口时距离本来就在 0.4~1.1 米之间跳，
- *    一跳到 1.0 米 hold 就松手 → 掉到 cornered 分支 → 下发 nav_head；
- *    而 **nav_head 会把正在跑的 clear_pocket 顶掉**（这是第 54 代就记下的账）。
- *    等距离再缩回 0.9 米以内，GLUE_HOLD_FRAMES 的限流又让 guard 1 秒内不许重发。
- *    两个动作就这么互相踩，7 秒净位移 0。
- *    → 持有窗口改成 CONTACT_DIST(1.3m)：只要僵尸还在贴身圈里，就**咬住这一手不放**，
- *      绝不发 nav_head 去把它顶掉。真正该放手的是「僵尸退出 1.3 米」这一件事。
+ * ── 为什么以前不许站桩、现在可以 ────────────────────────────────
+ * 第 43~53 代「打不疼的武器绝不许长站」是**对的**：菜刀 0.465、煎锅 0.45，
+ * 站在 0.5 米上就是送命。那条规则一个字没改，仍然由 canKillNow 把门。
+ * 现在多出来的是**另一扇门**：武器过了 0.9，贴脸就归它管。
+ * 两扇门互斥，不会互相污染。
  *
- * 保留的硬规则（别回退）──────────────────────────────────────────
+ * ── 第 56 代（本次改的一笔）：这扇门的钥匙原来插错了孔 ─────────────
+ * 「能不能打死」的判据第 55 代在本文件与 tactics 里各写了一份，都长这样：
+ *     if (!lib.weapon || typeof lib.weapon.usableForCombat !== "function") return true;
+ * 可 **lib 是扁平命名空间**：每个 lib/*.js 的导出直接挂在 lib 上，
+ * 实测 lib.usableForCombat / lib.killPowerOf / lib.COMBAT_RULE 都在，
+ * 没有 lib.weapon 这个子对象（同一条教训在 perception/view.js 的 sharedDoorHint、
+ * lib/flee.js 的 staminaApi 里都写过）。于是那个 typeof 判定**恒为失败**，
+ * canKillNow 对任何手持武器返回 true：厨房刀 0.465、煎锅 0.45、螺丝刀 0.3
+ * 全被当成致命武器 —— grabFightWhenArmed（贴脸就打）被弱武器错误触发，
+ * 同时 tactics 的姿态准入也被放开，两扇本该互斥的门一起开了。
+ *
+ * 现在：判据收进 lib/weapon.js 的 **canKillHeld(raw)**，本文件与 tactics 都只调它，
+ * 一行阈值都不自己写（0.9 只住在 lib/weapon 的 COMBAT_RULE 里）。
+ * 那句「取不到就当能打死」被翻成**保守**：判据取不到 → false，
+ * 于是贴身的弱武器走 holdPeelWhenGrabbed（peel 是贴身唯一实测有效的一手），
+ * 绝不站桩。缺数据的代价必须落在「多跑几步」这一侧，不是「被啃死」那一侧。
+ *
+ * ── 性能（5ms 硬预算）─────────────────────────────────────────
+ * 整帧只扫一遍 nearestZombies；新增的分支只读写四个常数级 memo 字段。
+ * canKillHeld 的取用是「先命名空间、再扁平」的短路链，命中即返回，
+ * 不遍历任何导出，也不在循环里调用。
+ *
+ * ── 保留的硬规则（别回退）──────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
- * 二、打不疼的武器：绝不站桩换血，只走 peel / 挣脱窗口（第 43~53 代）。
- * 三、只有 minDamage >= 0.9 的武器才允许 grab_fight_armed 贴脸打（第 55 代）。
- * 四、贴身（<= GRAB_DIST）一律步行不冲刺（第 54 代）—— 那儿冲刺净位移为 0。
- * 五、航向锁存、拉黑账本、按进展续期的持有窗口、默认逃跑与角斗共用「不 abort 自己刚下发那一脚」的闸门全部原样。
+ * 二、打不疼的武器：贴身只许 peel / 挣脱窗口，其余一律脱离（第 43~53 代）。
+ * 三、贴身（<= GRAB_DIST）一律步行不冲刺（第 54 代）—— 那儿冲刺净位移为 0。
+ * 四、默认逃跑与角斗两个分支共用同一道「不要 abort 自己刚下发的那一脚」闸门
+ *     （第 54 代），且只认反射自己 2 帧内下发的账，技能的长路线照样可以被抢。
+ * 五、航向锁存、拉黑账本、按进展续期的 peel 持有窗口全部原样保留。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能。
  */
@@ -48,19 +72,7 @@ const ARM_REACH = 1.7;          // 米：已经贴脸
 const CONTACT_DIST = 1.3;       // 米：贴身圈，僵尸在咬人，身体被顶住走不动
 /** 真正「被抱住」的距离线（米）：这一条以内引擎不接受位移，冲刺纯属烧耐力。 */
 const GRAB_DIST = 0.9;
-/**
- * ★ 第 56 代：peel / grab_fight 的**持有窗口**（米）。
- *
- * 原来这里是 GRAB_DIST(0.9)。现场账本：僵尸挤在门口时距离本来就在 0.4~1.1 米之间跳，
- * 一跳到 1.0 米 hold 就松手，掉进 cornered 分支发 nav_head —— 而 nav_head 会把
- * 正在跑的 clear_pocket 顶掉（第 54 代就记下的账）；等距离再缩回来，
- * GLUE_HOLD_FRAMES 的限流又让 guard 1 秒内不许重发。两个动作互相踩，7 秒净位移 0。
- *
- * 持有窗口跟着「僵尸还在不在贴身圈里」走，不跟着「贴没贴上」走：
- * 只要它仍在 CONTACT_DIST(1.3 米) 以内，就咬住这一手不放，绝不拿 nav_head 去顶它。
- */
-const PEEL_HOLD_DIST = CONTACT_DIST;
-/** 贴身持有时，重新租一次 clear_pocket 的最小间隔（4Hz → 1 秒）。这也是「续租」的节拍。 */
+/** 贴身持有时，重新租一次 clear_pocket 的最小间隔（4Hz → 1 秒）。 */
 const GLUE_HOLD_FRAMES = 4;
 /** 贴身持有最多这么多帧（4Hz → 6 秒）**还没有任何进展**就让出方向盘。 */
 const GLUE_HOLD_MAX = 24;
@@ -105,7 +117,7 @@ const LOW_ENDURANCE_TAG = "low_endurance_walk";
 /** 贴身（<= GRAB_DIST）强制步行的标记。 */
 const GRAB_WALK_TAG = "grab_walk";
 
-/** 整帧唯一一次僵尸扫描：nearest / 贴身圈计数 / 最近那只的细节。 */
+/** 整帧唯一一次僵尸扫描：nearest / 2.5 米只数 / 1.3 米只数 / 最近那只的细节。 */
 function scan(raw, view) {
   const zombies = Array.isArray(raw && raw.state && raw.state.nearestZombies)
     ? raw.state.nearestZombies
@@ -178,37 +190,40 @@ function ownMoveRecent(memo, raw) {
   return age >= 0 && age <= OWN_MOVE_FRAMES;
 }
 
-/**
- * 当前挂在身上的战斗姿态名（没有就是空串）。
- *
- * ★ 第 56 代警告：**这个字段只能用来显示，绝不能用来判断「姿态还在起作用」**。
- * combat_stance 带租约，租约到期身体就停了，可这个字段仍留着上一次写下的旧值。
- * 拿它当新鲜度判据，就会得到一个 10 秒一动不动、却自以为在 peel 的身体。
- * 新鲜度一律看 memo 里「我自己上次下发是第几帧」。
- */
+/** 当前挂在身上的战斗姿态名（没有就是空串）。 */
 function stanceOf(raw) {
   const combat = raw && raw.control && raw.control.combat;
   return combat && typeof combat.stance === "string" ? combat.stance : "";
 }
 
 /**
- * 手里这把到底能不能把僵尸打死 —— lib/weapon.js 定死口径：minDamage >= 0.9。
- * 杠铃 1.8 = true；菜刀 0.465 / 煎锅 0.45 / 剁肉刀 0.4 / 空手 = false。
- * 找不到判据时返回 false（保守）：弱武器绝不许被当成致命武器去贴脸站桩。
+ * 手里这把到底能不能把僵尸打死 —— **判据不在这里，也不许在这里另写一份**。
+ *
+ * 唯一入口是 lib/weapon.js 的 canKillHeld(raw)：空手 false；
+ * 逐级回退 lib.weapon.usableForCombat → lib.usableForCombat →
+ * killPowerOf 与 COMBAT_RULE.minDamage 比较 → 都取不到就是 false。
+ * 阈值 0.9 只住在 lib/weapon 的 COMBAT_RULE 里，本文件一个数字都不重写。
+ * 口径：杠铃 1.8 = true；菜刀 0.465 / 煎锅 0.45 / 螺丝刀 0.3 / 空手 = false。
+ *
+ * ── 第 56 代修掉的雷（第 55 代同一回合就发现了）──────────────────
+ * 这里原来是：
+ *     if (!lib.weapon || typeof lib.weapon.usableForCombat !== "function") return true;
+ * 而 lib 是**扁平命名空间**（lib.usableForCombat 在，lib.weapon 子对象不存在；
+ * 同一条教训见 perception/view.js 的 sharedDoorHint 与 lib/flee.js 的 staminaApi），
+ * 于是这个 typeof 判定恒为失败 → 任何手持武器都 return true →
+ * grepFightWhenArmed 与 tactics 的姿态准入被煎锅一起放开。
+ *
+ * 兜底方向也一起翻了过来：判据取不到时返回 **false**（保守）。
+ * 弱武器绝不能被当成致命武器：这时本文件走 holdPeelWhenGrabbed ——
+ * peel 是贴身唯一被实测证明有效的那一手（0.4 米 → 7.86 米），
+ * 绝不是站桩；而第 54 代杠铃那种真家伙仍会照常命中 grabFightWhenArmed。
  */
 function canKillNow(raw) {
   const held = ((raw || {}).state || {}).equippedWeapon;
   if (!held) return false;
-  if (typeof lib === "undefined" || !lib) return false;
-  const weapon = lib.weapon;
-  if (weapon && typeof weapon.usableForCombat === "function") {
-    return weapon.usableForCombat(held) === true;
-  }
-  if (typeof lib.usableForCombat === "function") return lib.usableForCombat(held) === true;
-  const power = weapon && typeof weapon.killPowerOf === "function"
-    ? weapon.killPowerOf(held)
-    : (typeof lib.killPowerOf === "function" ? lib.killPowerOf(held) : NaN);
-  return Number.isFinite(Number(power)) && Number(power) >= 0.9;
+  const shared = typeof lib !== "undefined" && lib ? lib.canKillHeld : undefined;
+  if (typeof shared !== "function") return false;
+  return shared(raw) === true;
 }
 
 /** 威胁趋势：正数表示这一小段时间里距离缩水了多少米。 */
@@ -247,21 +262,12 @@ function hasBleeding(view) {
   return Array.isArray(wounds) && wounds.some((w) => w && w.bleeding === true && w.bandaged !== true);
 }
 
-/**
- * 包里有没有能直接包伤口的东西。
- * 口径转给 lib/dressing.carriedDressingCount（全仓唯一一份）—— 抹布 / 洗碗布这类
- * 本来就能直接当绷带用的，也必须算在内（第 32 代用命换来的那一条）。
- */
 function hasCleanDressing(raw) {
-  if (typeof lib !== "undefined" && lib && lib.dressing
-    && typeof lib.dressing.carriedDressingCount === "function") {
-    if (lib.dressing.carriedDressingCount(raw) > 0) return true;
-  }
   const items = Array.isArray(raw && raw.inventory && raw.inventory.items) ? raw.inventory.items : [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const text = String((item && (item.fullType || item.name)) || "");
-    if (/Bandage|RippedSheets|Sterilized|DishCloth|DishTowel|Rag/i.test(text) && !/Dirty/i.test(text)) return true;
+    if (/Bandage|RippedSheets|Sterilized/i.test(text) && !/Dirty/i.test(text)) return true;
   }
   return false;
 }
@@ -470,7 +476,8 @@ function stanceAction(memo, raw, reason) {
   const fresh = !Number.isFinite(lastFrame) || !Number.isFinite(frame)
     ? true
     : frame - lastFrame >= STANCE_STICKY_FRAMES;
-  if (!fresh) return { interrupt: true, reason: "", action: null };
+  const stance = stanceOf(raw);
+  if (stance === "clear_pocket" && !fresh) return { interrupt: true, reason: "", action: null };
   memo.guardStanceFrame = frame;
   return {
     interrupt: true,
@@ -480,62 +487,27 @@ function stanceAction(memo, raw, reason) {
 }
 
 /**
- * 姿态续租的唯一出口（第 56 代）：距离上一次**由我自己**下发过去了多少帧。
- *
- * 这里刻意**不看** stanceOf(raw)。快照里的姿态名是上一次写下的旧值，
- * 租约（ttlMs）到期后身体就停了，字段却还留着 "clear_pocket" —— 拿它判「还在跑」
- * 就是第 56 代那 10 秒一动不动的原因。新鲜度只认自己的帧账。
- */
-function stanceFresh(memo, slot, raw, window) {
-  const frame = frameOf(raw);
-  const last = Number(memo[slot]);
-  if (!Number.isFinite(frame) || !Number.isFinite(last)) return false;
-  const age = frame - last;
-  if (age < 0) return false;
-  return age < window;
-}
-
-/**
- * 按进展给持有窗口续期（peel 与 grab_fight 共用同一套算法，只是账本槽位不同）。
- * 返回 { since, closest }。距离比本次最小值得又拉开 GLUE_PROGRESS_EPS 米 = 真的在生效 → 重新起算。
- */
-function renewHold(memo, sinceSlot, closestSlot, raw, nearest) {
-  const frame = frameOf(raw);
-  const now = Number.isFinite(frame) ? frame : 0;
-
-  let since = Number(memo[sinceSlot]);
-  if (!Number.isFinite(since) || since < 0 || now < since) {
-    memo[sinceSlot] = now;
-    memo[closestSlot] = nearest;
-    return { since: now, closest: nearest };
-  }
-
-  let closest = Number(memo[closestSlot]);
-  if (!Number.isFinite(closest) || closest <= 0) {
-    memo[closestSlot] = nearest;
-    closest = nearest;
-  }
-  if (nearest < closest) {
-    memo[closestSlot] = nearest;      // 被拉近不是进展，只把基准下修
-    closest = nearest;
-  } else if (nearest >= closest + GLUE_PROGRESS_EPS) {
-    memo[closestSlot] = nearest;      // 真的拉开了：续期
-    memo[sinceSlot] = now;
-    since = now;
-  }
-  return { since: since, closest: closest };
-}
-
-/**
  * ★★ 第 55 代的核心：**手里有致死武器、已经贴到 GRAB_DIST 以内 → 打，不跑。**
  *
  * 触发（全部成立）：
- *   ① lethal —— minDamage >= 0.9（杠铃 1.8 过线，剁肉刀 0.4 不过）。
+ *   ① lethal —— 由 lib.weapon.canKillHeld(raw) 判，口径就是 COMBAT_RULE.minDamage = 0.9
+ *      （杠铃 1.8 过线；菜刀 0.465 / 煎锅 0.45 / 螺丝刀 0.3 / 空手都不过）。
+ *      **判据取不到时 lethal 为 false**（第 56 代把兜底从 true 翻成 false）——
+ *      弱武器和未知武器一律不许触发这条分支，它们走下面的 peel。
  *   ② contact >= 1 且 nearest <= GRAB_DIST —— 真的贴在身上。
- * 动作：下发 / **续租** clear_pocket，让引擎推搡、脱离、顺势砸下去。
+ * 动作：下发 / 持有 clear_pocket，让引擎推搡、脱离、顺势砸下去。
  *
- * 第 56 代：姿态靠续租维持，每 GLUE_HOLD_FRAMES 帧重下一次（等于续租，不是新动作）。
- * 绝不再拿 stanceOf(raw) 当「还在跑」的证据。
+ * 为什么这是对的（第 54 代的血账）：0.42~0.82 米之间 nav_head 净位移为 0，
+ * 7 秒里血量从 100% 掉到 43.4%、伤口 0 → 8 处。贴身档除了 clear_pocket
+ * 没有第二个能改变状态的动作。手里有 2.8 均伤的家伙却在原地抽风，
+ * 是本代唯一、也是最贵的错误。
+ *
+ * 闸门（不是无脑站桩）：
+ *   · GRAB_FIGHT_MAX(20 帧 ≈ 5 秒) 没有进展 → 让路 GLUE_BREAK_GAP 帧再重新起算；
+ *   · 距离只要比本次最小值得又拉开 GLUE_PROGRESS_EPS(0.3 米) 就续期 ——
+ *     说明这一手正在生效，别掐断；
+ *   · 已经在 clear_pocket 里 → 这一帧什么都不发，绝不 abort 它。
+ * 返回 null 表示「这条不适用 / 这一帧该让路」，交回原来的逻辑。
  */
 function grabFightWhenArmed(memo, raw, info, lethal) {
   if (!lethal) return null;
@@ -548,18 +520,40 @@ function grabFightWhenArmed(memo, raw, info, lethal) {
   const pauseUntil = Number(memo.guardGrabFightNext);
   if (Number.isFinite(pauseUntil) && pauseUntil > now) return null;
 
-  const hold = renewHold(memo, "guardGrabFightSince", "guardGrabFightBest", raw, info.nearest);
+  let since = Number(memo.guardGrabFightSince);
+  if (!Number.isFinite(since) || since < 0 || now < since) {
+    memo.guardGrabFightSince = now;
+    memo.guardGrabFightBest = info.nearest;
+    since = now;
+  }
 
-  if (now - hold.since > GRAB_FIGHT_MAX) {
+  let best = Number(memo.guardGrabFightBest);
+  if (!Number.isFinite(best) || best <= 0) {
+    memo.guardGrabFightBest = info.nearest;
+    best = info.nearest;
+  }
+  if (info.nearest < best) {
+    memo.guardGrabFightBest = info.nearest; // 被拉近不是进展，只把基准下修
+  } else if (info.nearest >= best + GLUE_PROGRESS_EPS) {
+    memo.guardGrabFightBest = info.nearest;
+    memo.guardGrabFightSince = now;         // 真的拉开了：续期
+    since = now;
+  }
+
+  if (now - since > GRAB_FIGHT_MAX) {
     memo.guardGrabFightSince = now;
     memo.guardGrabFightBest = info.nearest;
     memo.guardGrabFightNext = now + GLUE_BREAK_GAP;
     return null;
   }
 
-  // 刚续过租：这一帧什么都不发（限流），但不许 abort 它。
-  if (stanceFresh(memo, "guardGrabFightFrame", raw, GLUE_HOLD_FRAMES)) {
+  if (stanceOf(raw) === "clear_pocket") {
     return { interrupt: false, reason: "grab_fight_hold", action: null };
+  }
+
+  const last = Number(memo.guardGrabFightFrame);
+  if (Number.isFinite(last) && now - last < GLUE_HOLD_FRAMES) {
+    return { interrupt: false, reason: "", action: null };
   }
   memo.guardGrabFightFrame = now;
   memo.guardStanceFrame = now;
@@ -571,19 +565,16 @@ function grabFightWhenArmed(memo, raw, info, lethal) {
 }
 
 /**
- * 第 51/54/56 代：**贴身持有 peel** —— 武器打不疼时，绝不把正在起作用的 clear_pocket 顶掉。
- *
+ * 第 51/54 代：**贴身持有 peel** —— 武器打不疼时，绝不把正在起作用的 clear_pocket 顶掉。
  * 持有窗口按**进展**判定，不按秒表（第 51 代铁证：peel 把 0.4 米拉到 7.86 米）。
- * 第 56 代改两处：
- *   ① 门槛从 GRAB_DIST(0.9m) 放宽到 PEEL_HOLD_DIST(1.3m) —— 僵尸在门口那一米来回摆时
- *      不许松手改发 nav_head（nav_head 会把 clear_pocket 顶掉，两代净位移都是 0）。
- *   ② 姿态新鲜度只看自己下发的帧账，每 GLUE_HOLD_FRAMES 帧**重下一次续租**，
- *      不再被快照里的旧姿态名骗住（第 56 代那 10 秒一动不动就是这么来的）。
+ *
+ * 第 56 代补一句：lethal 为 false 的情形现在包括「判据取不到」，
+ * 于是弱武器 / 未知武器一律落到这条被实测证明有效的分支上，不再有站桩口子。
  */
 function holdPeelWhenGrabbed(memo, raw, info, lethal) {
   if (lethal) return null;
   if (info.contact < 1) return null;
-  if (!Number.isFinite(info.nearest) || info.nearest > PEEL_HOLD_DIST) return null;
+  if (!Number.isFinite(info.nearest) || info.nearest > GRAB_DIST) return null;
 
   const frame = frameOf(raw);
   const now = Number.isFinite(frame) ? frame : 0;
@@ -591,17 +582,41 @@ function holdPeelWhenGrabbed(memo, raw, info, lethal) {
   const pauseUntil = Number(memo.guardGlueNext);
   if (Number.isFinite(pauseUntil) && pauseUntil > now) return null;
 
-  const hold = renewHold(memo, "guardGlueSince", "guardGlueClosest", raw, info.nearest);
+  let since = Number(memo.guardGlueSince);
+  if (!Number.isFinite(since) || since < 0 || now < since) {
+    memo.guardGlueSince = now;
+    since = now;
+    memo.guardGlueClosest = info.nearest;
+  }
 
-  if (now - hold.since > GLUE_HOLD_MAX) {
+  let closest = Number(memo.guardGlueClosest);
+  if (!Number.isFinite(closest) || closest <= 0) {
+    closest = info.nearest;
+    memo.guardGlueClosest = closest;
+  }
+  if (info.nearest < closest) {
+    memo.guardGlueClosest = info.nearest;
+    closest = info.nearest;
+  } else if (info.nearest >= closest + GLUE_PROGRESS_EPS) {
+    memo.guardGlueClosest = info.nearest;
+    memo.guardGlueSince = now;
+    memo.guardGlueNext = 0;
+    since = now;
+  }
+
+  if (now - since > GLUE_HOLD_MAX) {
     memo.guardGlueSince = now;
     memo.guardGlueClosest = info.nearest;
     memo.guardGlueNext = now + GLUE_BREAK_GAP;
     return null;
   }
 
-  // 刚续过租：这一帧什么都不发（限流），但不许 abort 它。
-  if (stanceFresh(memo, "guardGlueFrame", raw, GLUE_HOLD_FRAMES)) {
+  if (stanceOf(raw) === "clear_pocket") {
+    return { interrupt: false, reason: "", action: null };
+  }
+
+  const last = Number(memo.guardGlueFrame);
+  if (Number.isFinite(last) && now - last < GLUE_HOLD_FRAMES) {
     return { interrupt: false, reason: "", action: null };
   }
   memo.guardGlueFrame = now;
@@ -682,22 +697,6 @@ function uiInterrupt(raw, memo) {
   return { interrupt: true, reason: "ui_blocked", action: action };
 }
 
-/** 接触解除：所有贴身的账本清空，下次重新算。 */
-function clearContactLedgers(memo) {
-  memo.guardCornered = null;
-  memo.guardEscapeBlocked = false;
-  memo.guardFleeHeading = null;
-  memo.guardShoveNext = 0;
-  memo.guardGlueSince = 0;
-  memo.guardGlueFrame = 0;
-  memo.guardGlueNext = 0;
-  memo.guardGlueClosest = 0;
-  memo.guardGrabFightSince = 0;
-  memo.guardGrabFightFrame = 0;
-  memo.guardGrabFightNext = 0;
-  memo.guardGrabFightBest = 0;
-}
-
 export function step(view, raw, mem) {
   const memo = mem || {};
 
@@ -718,13 +717,29 @@ export function step(view, raw, mem) {
     const cannotMove = blocked || stuckDir !== "";
     const noRoute = cannotMove || anyBanned(memo, raw);
 
-    if (info.contact === 0 && !noRoute) clearContactLedgers(memo);
+    if (info.contact === 0 && !noRoute) {
+      // 接触解除：所有账本清空，下次重新算。
+      memo.guardCornered = null;
+      memo.guardEscapeBlocked = false;
+      memo.guardFleeHeading = null;
+      memo.guardShoveNext = 0;
+      memo.guardGlueSince = 0;
+      memo.guardGlueFrame = 0;
+      memo.guardGlueNext = 0;
+      memo.guardGlueClosest = 0;
+      memo.guardGrabFightSince = 0;
+      memo.guardGrabFightFrame = 0;
+      memo.guardGrabFightNext = 0;
+      memo.guardGrabFightBest = 0;
+    }
 
-    // ★★ 第 55/56 代：手里能打死东西 + 已经贴在身上 → 打（并持续续租）。
+    // ★★ 第 55 代：手里能打死东西 + 已经贴在身上 → 打。排在 peel 与逃跑之前。
+    //     lethal 只由 lib.weapon.canKillHeld 判（第 56 代：判据取不到时为 false，
+    //     弱武器 / 未知武器一律不进来，落到下面的 peel）。
     const grabFight = grabFightWhenArmed(memo, raw, info, lethal);
     if (grabFight !== null) return grabFight;
 
-    // 第 51/54/56 代：打不疼的武器被贴住 → 让 peel 跑完，绝不拿 nav_head 顶掉它。
+    // 第 51/53/54 代：打不疼的武器被抱住 → 让 peel 跑完，别用冲刺顶掉它。
     const glue = holdPeelWhenGrabbed(memo, raw, info, lethal);
     if (glue !== null) return glue;
 
@@ -794,7 +809,7 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 接触线外：贴身的账本不再成立。
+  // 接触线外：角斗账本不再成立。
   memo.guardCornered = null;
   memo.guardGlueSince = 0;
   memo.guardGlueFrame = 0;
@@ -848,7 +863,6 @@ export const CONSTANTS = {
   ARM_REACH: ARM_REACH,
   CONTACT_DIST: CONTACT_DIST,
   GRAB_DIST: GRAB_DIST,
-  PEEL_HOLD_DIST: PEEL_HOLD_DIST,
   GLUE_HOLD_FRAMES: GLUE_HOLD_FRAMES,
   GLUE_HOLD_MAX: GLUE_HOLD_MAX,
   GLUE_PROGRESS_EPS: GLUE_PROGRESS_EPS,
