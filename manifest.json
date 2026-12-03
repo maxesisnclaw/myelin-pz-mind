@@ -1,325 +1,110 @@
 {
   "schema": 1,
   "modules": {
-    "lib/geo.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
-    },
-    "perception/view.js": {
-      "version": 21,
-      "revertCount": 0,
-      "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
-    },
-    "reflex/guard.js": {
-      "version": 66,
-      "revertCount": 3,
-      "summary": "第 64 代结构性互踢：unarmedExitStep 每秒下发 nav_head，而上层 march 也下发 nav_head，两条同为 navigate/head 的指令互相 preempt，实测 x 2243→2264→2278→2277 摆动四十分钟、每次伴随「打断了一个正在进行的长动作 unarmed_ex…"
-    },
-    "reflex/tactics.js": {
-      "version": 22,
-      "revertCount": 0,
-      "summary": "第 62 代那个洞在本文件里也开着：规则 ① / ② 的每个出口都是 15~20 格 run:true 的 nav_head，流血 / 低血 / 3.5 米内两只时会照发，而求值链在 guard 返回 action:null 后会立刻问到本文件——所以只在 guard 里堵，窗口仍然会被这一脚毁掉。新增 indoor…"
-    },
-    "reflex/motion.js": {
-      "version": 14,
-      "revertCount": 0,
-      "summary": "第57代最后30秒铁证：距离被 peel 拉到 7.39 米后（撒手是对的），整整 12 秒没有任何动作（遥测全是\"桥待命\"），僵尸从 7.4 米走回 0.46 米重新合围，空手被磨死。guard 只覆盖 5 米以内，5~9 米这条缝没人接手。motion 补上这条缝：无上层意图、人在室外、最近僵尸<=9 米且在逼近…"
-    },
-    "reflex/idle.js": {
-      "version": 13,
-      "revertCount": 0,
-      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
-    },
-    "skills/loot_matching.js": {
-      "version": 7,
-      "revertCount": 0,
-      "summary": "本文件原来完全没有桥的判据：nav_approach / transfer_item 失败一并算进 approachMisses / misses，连续 3 次就报「路被挡住了」。于是游戏暂停或 error 原文是 intent_lost 时（身体一步没动）会被洗成「这一带走不通 / 一件都没搬进来」。改为统一调 l…"
-    },
-    "skills/treat_wounds.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "技能里两处要害：(1) needsCare 不认 woundInfected（只认 infected），双脚 woundInfected 被当成「不需要处理的伤」；(2) dressingCount 自己抄了一份只认 bandage/绷带/纱布 的正则，三块抹布被判成零敷料并报「身上没有绷带」，容器候选也是同一份窄判…"
-    },
-    "skills/arm_up.js": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "原来 nav_approach / transfer_item 失败一律报「够不到 X」「没拿起来 X」，游戏暂停或 error 原文 intent_lost 时会被洗成「翻了一圈也没能握上像样的家伙」，让前台以为附近真没武器。改为统一走 lib.bridge（bridgeDown / isBridgeRefusal…"
-    },
-    "lib/value.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "新增全仓唯一的血量读数口径 healthPointsOf(raw, view)/healthPointsFrom(v)：state.bodyHealth 是 0–100 点数、state.health 是 0–1 比例（现场 bodyHealth=100、health=1），取值链最后一级必须做单位消歧 —— v>0…"
-    },
-    "skills/purge_dead_weight.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "桥不认识 \"floor\" 这个目标，导致上一个版本一件都没扔出去却报告成功；改为把低密度食物塞进最近的空余容器。"
-    },
-    "skills/secure_room.js": {
+    "lib/doors.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "现场里角色站在洗衣房空等，而南门敞开、僵尸从 23m 推进到 18m；需要一个「安静时把周围还开着的门关上」的协程，替身真正做点防御工作。关门前后都核对真实状态，避免把桥的 accepted 当成结果。"
+      "summary": "可通行门窗分级、开着的外门与未拉窗帘检测"
     },
-    "skills/eat_drink.js": {
-      "version": 5,
+    "lib/geo.js": {
+      "version": 1,
       "revertCount": 0,
-      "summary": "skills/eat_drink.js 里留着第三份吃喝判据：unsafeFood 是 lib.isSafeFood 的手抄副本，drinkable 只看 fluid.poisonous、连 tainted 都不查，与 lib/value 的 isDrinkItem 口径不一致。改成复用 lib.isEdibleFo…"
+      "summary": "几何、8向罗盘、昼夜时钟与伤情汇总"
     },
-    "skills/sweep_area.js": {
-      "version": 6,
+    "lib/items.js": {
+      "version": 1,
       "revertCount": 0,
-      "summary": "第 16 代那一趟 sweep_area 报「走了 10 个点、看到 36 件、0 件拿到」：safeDist 只跳过航点、ABORT_DIST 只有 3 米，僵尸从 20.6m 一路吊到 0.73m 才被咬。把整趟收队线提到 10 米（ABORT_DIST），并在每次 bestPick 之前与每次 nav_goto…"
-    },
-    "skills/find_dressing.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
-    },
-    "skills/make_bandage.js": {
-      "version": 10,
-      "revertCount": 0,
-      "summary": "第 24 代：旧版只会撕身上穿的衣服，现场经常一件都撕不出来就空手收队（上一代就是这么流血死的）。新增更早的一程——按 lib.loot.tierOf 的 medical / fabric 判据翻周边容器（新参数 searchRadius，默认 6 格），拿到就搬进背包并回读确认；只有容器里一件都没有时才回退到撕衣逻…"
-    },
-    "skills/swap_bandage.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "三处修复：1) spentBandages() 只挑 fullType 含 \"Blood\" 的绷带，现场脚上那条普通 Base.Bandage_LeftFoot 被漏掉，改为 equipped===true 且 clothing.bodyLocation 含 bandage 即候选，再用 bandageLife<=0…"
-    },
-    "skills/fill_water.js": {
-      "version": 9,
-      "revertCount": 0,
-      "summary": "fill_water 完全没有桥状态检查，也没有 armed 提示：游戏暂停时仍把 12 格 × 60 项探针全跑一遍并报「附近没找到能取水的世界物体」，把桥没在听写成没有水源。补上与 fridge_grab / grab_bag 一致的 lib.bridge 用法：出发前 bridgeDown 只认 control…"
+      "summary": "武器/背包/干净敷料/安全饮食/可撕衣物唯一真相源"
     },
     "lib/menu.js": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "onSleep 弹窗桥喂不进输入（三次点击都 accepted 但 fed/openedUi 为空，人只 ISWaitWhileGettingUp 空转后起身，疲劳 0.84→0.91），旧注释里「补 confirm 就能睡」的认知被证伪。新增床 key 发现：从床类家具的容器编号 obj:x,y,z:idx:0 去…"
-    },
-    "skills/sleep_bed.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "onSleep 走弹窗、桥喂不进输入（fed/openedUi 恒空，人只 ISWaitWhileGettingUp 空转后起身，疲劳 0.84→0.91），菜单路线废弃并删除。主路径改为直接 ctx.call(\"sleep\",{objectKey})，key 由 lib.menuBedTargets 从 bed 类…"
-    },
-    "lib/wait.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "睡觉时用 nav_approach 充当“等一帧”，移动意图把睡眠动作顶掉，导致不断 ISWaitWhileGettingUp、疲劳从 0.79 涨到 0.82。这和当初 idle 反复关门打断包扎是同一类错误。新增只打浮字、不碰身体的安全等待原语。"
+      "summary": "静默等待帧与右键菜单只读探针调用"
     },
     "lib/threats.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "第 62 代逐帧实测：进屋成功后 transfer_item 连续两次 accepted 但物品不落地，随后黑盒出现「打断了一个正在进行的长动作 unarmed_exit_run」，isOutside 变回 true、x 从 2134 到 2139.45；当时最近三只僵尸是 5.01m/visible:false、5…"
-    },
-    "lib/flee.js": {
-      "version": 19,
-      "revertCount": 0,
-      "summary": "unarmedSector 用严格大于比较净空，平手时先到者永胜；而 raw.sectors 的顺序固定 N/NE/E/SE/S/SW/W/NW，E 常年 clearDist=20，于是只要 E 也是 20 格、0 僵尸就每帧都被选中，空手撤离退化成朝正东无限漂（本代实测 x 2191→2964 单调东移、y 几乎不…"
-    },
-    "lib/weapon.js": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "guard 与 tactics 各自写了一份 canKillNow，都带「取不到 lib.weapon 就 return true」的兜底；而 lib 是扁平命名空间，那个 typeof 判定恒为失败，于是任何手持武器（煎锅 0.45、厨房刀 0.465、螺丝刀 0.3）都被判成致命武器，第 55 代的 grabFi…"
-    },
-    "lib/loot.js": {
-      "version": 9,
-      "revertCount": 0,
-      "summary": "isWater 的最后一行是 holdsFluid，把「能装液体的空容器」也算成水，与文件头「water 档 = 真的装着能喝的水」自相矛盾；tierOf 因此把空纸杯 / 空玻璃杯 / 空热水瓶排进 water 档（4e6）排在螺丝刀（3e6）之前。改为 isWater / isDrinkable 都只认 hold…"
-    },
-    "skills/march.js": {
-      "version": 7,
-      "revertCount": 0,
-      "summary": "上一版把一段文档注释和 moveBusy 的定义挤在同一行，收尾报告的「一点都没挪窝」段落也和新口径（残影不算打断）不一致。本版只做排版与措辞整理，判据与所有安全分支一字未改。"
-    },
-    "lib/stamina.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "本代遥测：endurance 被反复下发的走路令钉死在 0 长达 40 分钟，角色一步没挪出空地最后被咬死。把「耐力见底 + 至少 8 秒休息窗口」做成全仓共用判据，供 guard 挡掉 run_skill/nav_*、tactics 与 motion 挡住机会性移动、march 中途歇脚。"
-    },
-    "skills/house_raid.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
-    },
-    "skills/scavenge_run.js": {
-      "version": 17,
-      "revertCount": 0,
-      "summary": "现场实测：6 个没有液体的空杯子被 house_raid / scavenge_run 当 water 档搬进背包，负重 4.84→6.73，白占 1.1 公斤。根因是 gradeOf 里 `lib.holdsFluid(item) → \"water\"` 把「能装水」当成「装着水」。改为 water 档只认 lib.…"
-    },
-    "skills/enter_and_loot.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "旧的 openDoor 是「open 不行就 unlock 再 open」，完全不问身上有没有对得上的钥匙 —— 正是 building 16 四条 cancelled 的 ISLockDoor 的来源；pickDoor 也自己挑门、自己造一扇 locked:false 的假门。现在挑入口整体交给 lib/doors…"
-    },
-    "lib/dressing.js": {
-      "version": 16,
-      "revertCount": 0,
-      "summary": "第 56 代只读菜单探针实测：Base.BathTowel（毛巾，itemId 1724449620，equipped:false）的 path[1..4] 只有 OnPrimaryWeapon / OnSecondWeapon / onDropItems / onPlaceItemOnGround，path[5] …"
-    },
-    "lib/travel.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "raw.landmarks 已稳定给出 400 格内地标，但全仓没有任何一处判断「哪个地标值得跑一趟」。价值表与选点只该有一份实现，所以放进长途移动的唯一实现 lib/travel.js：landmarkKindValue / landmarkValueOf（种类表 + value 文字线索，绝不把描述字符串读成 0…"
-    },
-    "skills/find_shoes.js": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "入场判定与 lib/barefoot.barefootNow() 统一：有鞋立刻收工；lib 取不到时本地兜底逐字同一条（鞋槽有限数字 >0 有鞋、≤0 磨穿；否则 state.barefoot===true 才赤脚；null/undefined/非数字按有鞋）。收工文案如实说「鞋况 X / 鞋槽读不到」，不把缺数据…"
-    },
-    "lib/doors.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "第 71 代现场：进屋成功（isOutside=false、roomName=bank、buildingId=124）后僵尸依然 visible:true / targetsPlayer:true / distance 1.14 米，因为同一面朝街的墙上还有另一扇外门开着（door:2085,5835、door:20…"
-    },
-    "skills/grid_survey.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "readSample 原本自带一份门判据：只判 locked === true 就跳过，从不问身上有没有对得上的钥匙，也不与 lib/doors 的口径对齐，导致技能与共享规则各算一套。现改为：每一扇门窗先过 lib/doors.entryVerdict（同一份 locked/barricaded/climbable…"
-    },
-    "skills/entrance_hunt.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "这个技能取门窗判据时写的是本地兜底且只判 locked、不问钥匙，更严重的是「sectors 报了门但快照是空的」时会直接朝那一格 nav_goto 硬走，完全绕开判据 —— building 16 的锁门就是这么被撞上的。现在候选一律走 lib/doors.pickEntries，走到跟前与动手前各核一次 entr…"
-    },
-    "skills/trek.js": {
-      "version": 10,
-      "revertCount": 0,
-      "summary": "本代逐帧铁证：trek 的 nav_head 把 guard 正在生效的 grabbed_hold_peel 打断，僵尸从拉开状态回到 0.43 米。lib/reach 已有判据与只空等的让路协程，本轮只接线：trek 的两处 nav_head（主腿 + slideAlong 滑行）之前各加一次贴身闸，命中则不发位移…"
-    },
-    "skills/wall_follow.js": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "自审发现换肩分支的重新定向算错：墙的绝对方位 W = turn(旧朝向, ±90°)，换到另一肩后必须满足 turn(新朝向, ∓90°) = W，解出来新朝向 = 旧朝向 + 180°，而原来写的是 turn(heading, ∓90°)，结果把墙甩到背后、沿空地方向继续走。改为固定掉头 180°，并顺手清掉拐弯计…"
-    },
-    "skills/find_water.js": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "渴是当前最可能的死因（thirst 0.82 且持续上涨，背包 11 件里没有水，周边容器/门窗都是 0）。需要一条专门把渴解决掉的链路：背包→容器→靠 sectors 进屋，并且所有喝水都走 interact_invoke 的 onDrinkFluid 菜单（带着 expectFn 核对，避免索引错位误触），以回读…"
-    },
-    "lib/barefoot.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "第 34 代口径统一：全仓唯一赤脚判据收敛到 lib/barefoot.barefootNow()（鞋槽有限数字 >0 即有鞋、≤0 磨穿；数字不成立时才看 state.barefoot===true；null/undefined/非数字一律按有鞋）。历史 shoesMissing「null=赤脚」写法在实测 sho…"
-    },
-    "skills/break_in.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "break_in 仍留着自己写的 skipReason：只看 locked === true，完全不问身上有没有对得上的钥匙，也自己拼中文判词，和 lib/doors 各说各话（building 18 现状：两扇窗能翻、三扇门 locked 且没钥匙）。候选表改成整体交给 lib/doors.pickEntries，…"
-    },
-    "skills/take_curtain.js": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "零布死链的最后一环：lib/dressing 早把 curtain / blanket / 床单列进棉布白名单，却没有任何技能真的去取窗帘，guard 因此判「现场无布」全程不派活。本技能从 doors 快照筛 hasCurtain=true 的窗（同层、按距离、最多 4 扇），run:false 靠近（站不到就从同…"
-    },
-    "skills/fridge_grab.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "与 find_weapon 同一笔账：本地抄的 bridgeDown 把 control.armed===false 当硬停，LOST_WORDS 里的 /armed/ 还会把普通错误洗成桥拒绝。改为统一走 lib.bridge（bridgeDown / isBridgeRefusal / refusalText /…"
-    },
-    "skills/find_weapon.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "现场：nav_approach 刚成功走到厨房，技能开头只看 control.armed===false 就判「桥没接管、一步不动」，整趟白烧。改为只调 lib/bridge 的唯一出口（bridgeDown 只认 paused，isBridgeRefusal 只认 intent_lost / intent reje…"
+      "summary": "隔墙安全判据、真实威胁评估与无偏向撤离/绕怪方向"
     },
     "lib/ui.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "新暴露的 raw.ui 平面需要一个统一的判定口径：暂停只认 paused/gameSpeed===0，阻塞弹窗必须同时满足 closable、不在常驻 HUD 白名单、尺寸够大、按钮里没有退出/存档类危险项、且带 dismissKey 或对话框名字特征；任一层取不到数据一律降级为不动作，避免误关背包/快捷栏/水印。"
+      "summary": "通用 UI 阻塞弹窗与暂停检测（保护常驻 HUD）"
     },
-    "lib/danger.js": {
+    "perception/view.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "guard / tactics / motion 三处各自拿着一套「僵尸靠近就收队」的距离线（1.5 / 2.5 / 3.5 / 4 米），实测这些线在常态尾随下恒为真，导致每 2–3 秒白打断一次移动、血量却从未掉。把「真危险」的阈值收敛成全仓唯一一份纯函数判据，供三个反射共用，避免再出现两份口径。"
+      "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
-    "lib/weight.js": {
+    "reflex/guard.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "Brandon 死时 inventoryWeight 11.51 而 maxWeight 掉到 11，长期超重导致移速被拖慢、同速僵尸总能贴上；全仓没有任何槽位会把包袱卸掉。新增 lib/weight.js 作为唯一的减重口径（软线 maxWeight*0.85、扔货顺序、保命禁扔清单），价值一律复用 lib/loo…"
+      "summary": "极简安全底线：UI解阻、睡眠保护、流血止血、近身交权60Hz Cerebellum"
     },
-    "lib/bridge.js": {
+    "reflex/idle.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "现场证据：control.armed=false、intent=null、paused=false 时 transfer_item 仍返回 ok:true 并真的把牛奶/干酪/烤肠/塔克饼搬进背包，而各技能里各抄一份的 bridgeDown 把 armed===false 当硬停，导致 fridge_grab 提前 …"
+      "summary": "保持安静，把规划留给 L2"
     },
-    "skills/grab_bag.js": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "钥匙圈（category=Container、capacity=1、canBeEquipped=null、挂在 base:belt）被旧判据 isCarrier 当成背包候选，整趟 wear_item 全撞 not_equippable，负重上限依旧 12。改为 reviewCarrier 四条硬线：有可读 capa…"
-    },
-    "skills/stock_dressings.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "第一修只覆盖了扫容器、挑候选与等待落地；回读时发现收尾那段「数身上几件可撕 / 几件护甲」仍是单帧跑完的循环，也随背包件数增长。抽成带心跳的生成器 tallyWorn（每 HEARTBEAT_ITEMS 件让一帧），并在文件顶部的 5ms 规矩里补一条说明，使文件内不存在「长度随快照规模增长、中间一次都不 yield…"
-    },
-    "skills/stop_bleeding.js": {
+    "reflex/motion.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "bandage 原语只认成品绷带（回 untreatedForLackOfBandages），而现场唯一还剩的布是 rippableWorn:\"RipClothing\" 的穿戴衣物与 rippable:\"RipSheets\" 的窗帘布。新增 stop_bleeding：先下一次 bandage，之后只要它报缺敷料就挑…"
+      "summary": "空闲期被尾随时的安静步行拉开"
     },
-    "knowledge/backpack.md": {
+    "reflex/tactics.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "把现场实测的背包机制（capacity 15 / weightReduction 70、maxWeight 恒为 12、塞进 inv:<id> 后 inventoryWeight 12.27→9.61）写成跨世代攻略，纠正「背包抬高负重上限」的错误认知，并记下 transfer_item 异步落地与 item_not…"
+      "summary": "空闲期自动包扎与中距离60Hz清怪/甩怪"
     },
-    "knowledge/unarmed_start.md": {
-      "version": 6,
-      "revertCount": 0,
-      "summary": "第 62 代两笔现场实测需要落成下一代的判据：①进屋关门是唯一能让空手角色重新拿到安全窗口的机制，进屋后不许再发任何外出位移（判据走 lib.threats.indoorSafe），新增 I 节与签名 7；②棘轮扳手 minDamage 0.5 / maxDamage 1.0 / 耐久 6/9 不过 COMBAT_R…"
-    },
-    "knowledge/first_weapon.md": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "本文把 building 18 客厅货架 obj:2149,6092,0:2:0 的杠铃写成可照抄锚点，下一世同 containerKey/type/sprite 上只剩软管 0.3、钢条 0.5、钳子 0.3，杠铃不在了。开篇补「跨世代不复现」铁证与四条判据，改正「可复查的锚点」的定位，并补空手开局优先顺序（过线武…"
-    },
-    "knowledge/armed_vs_unarmed.md": {
+    "skills/combat_engage.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "第 54 代握着杠铃（minDamage 1.8，过 0.9 致死线）却在 0.42~0.82 米之间连发 nav_head、7 秒净位移 0，生命 100%→43.4%、8 处流血感染、击杀 0；原因是反射层「lethal 就跳过 peel」「挪不动 8 帧才还手」「2.5 米内只许一只」三条互锁，致死武器这张牌一…"
+      "summary": "受控60Hz清怪(1-2只)或主动甩怪脱离"
     },
-    "knowledge/lib_namespace.md": {
+    "skills/eat_drink.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "lib.weapon / lib.doors / lib.stamina 这类子对象取用在本仓已经踩过三次（view.js 的 sharedDoorHint、flee.js 的 staminaApi、guard+tactics 的 canKillNow），每次都是静默失效。把形状事实、正确回退写法、以及「取不到时兜底…"
+      "summary": "探针校验安全饮食，过滤腐烂/生肉/毒物"
     },
-    "lib/firearm.js": {
+    "skills/enter_and_clear.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "第 57 代握着已上膛的霰弹枪和 25 发子弹，被一只僵尸从 1.56 米贴到 0.39 米咬到 27% 死亡，一枪没放，击杀数 0——这已是连续第三代被单只僵尸咬死而毫无击杀。根因是枪的能力完全没有通路：lib/weapon 的 killPowerOf/usableForCombat 对 ranged 一律返回 0…"
+      "summary": "门窗进屋、随手关外门拉窗帘与受控室内清怪"
     },
-    "knowledge/close_quarters.md": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "第 60 代实测：从出生楼到废车场约 121 格，采用「每次 12~20 格 nav_goto + 停下查状态」的短挪打法，结果 world zombieCount 42→96、每次停下查询最近僵尸已在 0.38/0.78/0.95/1.31 米、同一批 id 被 peel 推开 8~9 米后 30~60 秒必重贴、…"
-    },
-    "knowledge/bandage_reality.md": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "修正上一版第九节结尾误粘进去的一句乱码文字（俄文夹杂英文残句），把报账口径重写成干净的两条：N 是 equipped 真的由 true 变 false 的件数、M 是回读到的 Base.RippedSheets 新增条数，并强调不许拿背包布条总数或「发起过撕的动作」冒充。其余实测结论与 6 米安全线保持不变。"
-    },
-    "lib/reach.js": {
-      "version": 5,
-      "revertCount": 0,
-      "summary": "第 63 代现场：march 连续 10 段报「被近距离战斗打断」，而 control.combat.stance=clear_pocket/finish、targetId=11413 在 47.84 米外根本不在 nearestZombies 里，armed=false、intent=null、lease=0。li…"
-    },
-    "knowledge/long_haul.md": {
+    "skills/fill_water.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "第 61 代现场实测：137 格超市之路因 trek 不带 skipEntrances 被入口提示反复改写目标而原地打转；NW 扇区 solid 墙只剩 7 格必须横向绕；弱武器被贴身咬时一次冲刺即可甩开；nearestZombies 混入 floor:1 的僵尸会误导逃跑判据。把这些收成一篇可照抄的规程。"
+      "summary": "室内扫描水源灌满随身水容器"
     },
-    "knowledge/bleeding_clock.md": {
+    "skills/first_aid.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "第 58 代死因是 5 处未包扎流血（僵尸最后 5 秒已退到 10.31 米），而随身敷料全程只有 1 件、旧的固定 5 米闸门放行时只剩 13.2% 生命和 2.9 秒。这份攻略把逐帧遥测、失血速率与僵尸走近时间的定量对比、一处绷带只包一处伤口的前置教训、以及第 59 代 guard 的加急止血五条常量与「加急支必…"
+      "summary": "全量伤口护理与自动脱/撕干净衣物备布条"
     },
-    "knowledge/landmarks_day1.md": {
-      "version": 2,
-      "revertCount": 0,
-      "summary": "第 62 代逐帧实测：走到 junkyard-10 中心（约 120 格）后 containers.count 与 doors.count 连续多帧都是 0，桥的 containers 请求参数 includeVehicles/includeFloor/includeCorpses 全 false、radius 4，…"
-    },
-    "skills/enter_building.js": {
+    "skills/loot_building.js": {
       "version": 1,
       "revertCount": 0,
-      "summary": "现场实测门一关上，nearestZombies 里所有僵尸立刻 visible:false / targetsPlayer:false，进屋+关门是当前最便宜的安全屋；但仓里没有专门做这一件事的技能（entrance_hunt 只负责找，secure_room 只管关附近的门，都不负责「进屋并封好」）。新技能按 do…"
+      "summary": "跨房间增量搜楼：背包优先减重、武器严格不降级、水食医疗"
+    },
+    "skills/rest_night.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "安全屋封门拉窗帘、进卧室找床并静默睡到天亮"
+    },
+    "skills/travel.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "安静步行长途赶路，遇怪交60Hz甩开后续走"
+    },
+    "knowledge/engine_facts.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "源码核实的 Bridge/Cerebellum 机制与演进纪律"
+    },
+    "knowledge/survival_playbook.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "长期生存节奏与昼夜过夜铁律"
     }
   }
 }
