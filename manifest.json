@@ -7,9 +7,9 @@
       "summary": "enter_and_loot 需要「朝 (x,y) 一段段推进、被挡就换相邻方位」的能力；方位候选是纯几何计算，放进 lib/geo.js 供所有移动相关模块共用，避免每个技能各写一套 8 向枚举。"
     },
     "perception/view.js": {
-      "version": 20,
+      "version": 21,
       "revertCount": 0,
-      "summary": "补完上一提交留在 lib/travel.js 的另一半：view.js 现在把地标表归一一次，产出 signals.landmarks（最近 5 条，旧语义不变）与 signals.landmarksTop（按 lib/travel 的 landmarkScore / rankLandmarks 算分排出的前 5 条…"
+      "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
       "version": 36,

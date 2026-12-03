@@ -872,9 +872,11 @@ function readSupply(items, boxes) {
  * state.gameTime 与 actionSeq 都没推进 —— 也就是说身体完全没在被驱动。
  * 可摘要跟正常时一模一样，观众看不出「这人根本发不出动作」。
  *
- * 这里只读 control 上已经存在的标量，不遍历任何数组；
- * armed / intent / lastRelease 三个字段保持原语义（下游还在读），新增的 paused / frame /
- * faulted / faultText 只做加法。
+ * 第 40 代补一笔：那一帧真正致命的是 **paused=true**，不是 armed=false。
+ * 后来现场反复证明 armed=false 时 nav_goto / transfer_item / door_toggle 照样落地
+ * （人真的走到 kitchen、东西真的进包），armed 只说明 cerebellum 此刻有没有抓方向盘。
+ * 所以下面这几个字段照旧原样投影（下游还在读 armed / intent / lastRelease），
+ * 但「动作发不出」这句判决只留给 paused / faulted，见 controlText。
  */
 function readControl(control) {
   const raw = control || {};
@@ -891,18 +893,43 @@ function readControl(control) {
 }
 
 /**
- * 桥没接管的时候，摘要结尾必须写出来：否则 summaryText 报的是一份「正常」的身体，
- * 而每条 syscall 都在回 intent_lost。armed 且未暂停且没故障时才闭嘴（正常态零开销）。
+ * 摘要结尾那句桥的控制状态。第 33 代立、第 40 代改口径。
+ *
+ * ── 这一版修的账：armed=false 被写成「动作发不出」的假警报 ────────────
+ * 旧写法只要 `armed !== true` 就进告警分支，于是在这一帧——
+ * control.armed=false、paused=false——摘要硬邦邦落下
+ * 「⚠桥未接管(frame 548676) 动作发不出」，而同一帧里 nav_goto 回 started、
+ * transfer_item / door_toggle 回 accepted/completed，人真的从 livingroom 走进 kitchen、
+ * 洋葱真的进了背包。一具**明明在动**的身体被播报成动不了，
+ * 观众会去做一堆本来没必要的补救，上层也可能据此误判身体被锁住。
+ *
+ * 口径与 lib/bridge.js（第 41 代，全仓唯一那一份「桥到底还接不接指令」）对齐，
+ * 「动作发不出」只剩两条确定性状态，命中任一才写红字：
+ *   ① control.paused === true  —— 游戏自己暂停，意图的租约根本不会被消费；
+ *   ② control.faulted === true —— 桥自己报故障（顺带把 faultText 说出来）。
+ * armed 与 faulted 是两件事：armed=false 只是「cerebellum 此刻没抓方向盘」，
+ * 手动接管、意图刚被释放（lastRelease.reason = nav_arrived / dead）、反射短暂放权都会这样，
+ * 而一次性原子操作照样被接受 —— 所以它最多换一句极短的「桥待命」，绝不冒出「动作发不出」。
+ *
+ * 三种输出，正常态零开销：
+ *   · armed 且未暂停未故障 → 空串，一个字都不多说；
+ *   · armed=false 且未暂停未故障 → 「 桥待命」（提示，不是告警，不带 ⚠、不说发不出）；
+ *   · 暂停 / 故障 → 「 ⚠暂停(frame N) 动作发不出」这类确定性告警。
  */
 function controlText(bridge) {
   if (!bridge) return "";
-  if (bridge.armed && bridge.paused !== true && bridge.faulted !== true) return "";
-  const reasons = [];
-  if (bridge.armed !== true) reasons.push("桥未接管");
-  if (bridge.paused === true) reasons.push("暂停");
-  if (bridge.faulted === true) reasons.push(bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
-  const head = reasons.length === 0 ? "桥未接管" : reasons.join(",");
-  return ` ⚠${head}(frame ${bridge.frame}) 动作发不出`;
+
+  // 只有这两条算「动作真的发不出」：游戏暂停 / 桥自报故障。
+  const stopped = [];
+  if (bridge.paused === true) stopped.push("暂停");
+  if (bridge.faulted === true) {
+    stopped.push(bridge.faultText === null ? "桥故障" : `桥故障 ${bridge.faultText}`);
+  }
+  if (stopped.length > 0) return ` ⚠${stopped.join(",")}(frame ${bridge.frame}) 动作发不出`;
+
+  // armed=false 只是「桥在待命」：一次性操作照样落地，绝不再喊动作发不出。
+  if (bridge.armed !== true) return " 桥待命";
+  return "";
 }
 
 /* ── 「可走方向」与有效净空（第 38 代）─────────────────────────────── */
@@ -1294,9 +1321,10 @@ export function project(raw) {
   // 一个数字都取不到时写「生命 未知」，绝不再写那个伪造的「生命 0%」。
   const base = `${signals.identity.name} ${healthText(signals.vitals.health)}${blood}${infected}${needsText}${feet} ${weaponText} ${closest} ${place} ${openingsPart}`;
   const world = extras === "" ? base : `${base} ${extras}`;
-  // 桥没接管时，这句话必须落在最末尾：否则观众读到的是一份「正常」的身体，
-  // 而每条 syscall 都在回 intent_lost。
-  // 第 39 代：地标那句（算分第一的地方 + 能拿到什么）紧贴着控制状态的告警之前落下。
+  // 桥的控制状态落在最末尾。第 40 代改了口径：只有游戏真暂停 / 桥真报故障才写
+  // 「动作发不出」；armed=false 只是「桥待命」，一句话带过，绝不把在动的身体播报成动不了
+  // （见 controlText 里那一帧的铁证：armed=false 时人真的走到了 kitchen、东西真的进包）。
+  // 第 39 代：地标那句（算分第一的地方 + 能拿到什么）紧贴着控制状态那句之前落下。
   const summaryText = `${world}${lockedPart}${landmarkTail}${controlText(bridge)}`;
   return { summaryText: summaryText.trim(), signals: signals };
 }
