@@ -125,6 +125,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "raw.doors 快照固定半径只有 5 格，pickEntry 在空地/街心必然返回 null；旧实现只允许两次 nav_head 就 break，实测整趟一栋楼都没进屋（扫街收工 0 栋）。改为最多 12 段探路、每段朝最近地标方向走 14 格、每次走完回到循环顶部重读门窗快照重新 pickEntry；visit…"
+    },
+    "lib/navdrive.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 70 代死因链：guard 只看 2.2m 内有可打僵尸就下发 peel_retreat，完全不看有没有活着的导航/翻窗意图，进门最后几格必然被打断（实测翻窗被打断甩出 14 格，整代没进过楼）。把 tactics.js 里已验证有效的「活导航租约 + NAV_GRACE_TICKS(~4s) 宽限」抽成 lib…"
     }
   }
 }
