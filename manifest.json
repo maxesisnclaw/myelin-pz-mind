@@ -102,9 +102,9 @@
       "summary": "第 66 代最致命的结构性问题：反射的下发优先级高于技能导航意图，任何「僵尸在附近就持续下发移动」的反射都会让角色永远无法进入建筑（nav_goto/nav_head 全 nav_failed、navigator.reason 反复 stuck、位移方向与目标相反）。补记实测证据与四条铁律，供后续世代所有移动类反射遵…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "补充判据细则：同时携带多把近战武器时，装备的应当是 maxRange 最长的一把，避免拿短 reach 的武器空挥。"
+      "summary": "第 65/67 代都不是被打死的，而是傍晚没进屋、在开阔地被耗到天黑（18:30 仍在野外、20:00 最近建筑 187 格）。把「傍晚时序铁律」写进手册，并把「反射把位移放大」列为同一条死因链，供后续世代按时间表行动而不是凭当天心情。"
     },
     "lib/bandage.js": {
       "version": 1,
