@@ -17,9 +17,9 @@
       "summary": "第 53 代最后 30 秒轨迹显示：-9.6s 角斗脱离分支下发 SW、-8.6s 默认逃跑分支下发 S、-7.4s 又 SW、-7.1s 又 SW，1 秒内两次 abort 自己刚下发的 nav_head。原因是 ARM_REACH 内的默认逃跑路径缺少第 49 代为 2.2~5 米档加的「已在移动且威胁未逼近就不…"
     },
     "reflex/tactics.js": {
-      "version": 15,
+      "version": 16,
       "revertCount": 0,
-      "summary": "第 52 代最后 30 秒：[-11.3s] guard 下发 nav_head S12 run:true，[-6.6s] tactics 用 crowded_break_out 改成 E20 run:true，[-6.1s] guard 又抢回 S12；5 秒内三个方向互相顶掉，最近距离在 0.28~1.04 米之…"
+      "summary": "第 53 代加的 guard 让路闸 guardEscapeRecently 存在单位错配：guard 写入 memo.guardFleeFrame 的是 control.frame（帧计数），而 tactics 用 raw.tick（毫秒时间戳）去减它，差值恒为十亿量级，永远大于 2000，所以让路判据恒为 fal…"
     },
     "reflex/motion.js": {
       "version": 13,

@@ -1,59 +1,47 @@
 /**
- * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 51 代）。
- *
- * ── 这一版要修的死因（前两代只写了诊断，一行代码都没落盘）──────────────
- * 现场铁证：
- *   · 上一世手里是煎锅，最大伤害 0.45；这一世是厨房刀，均伤 0.465 ——
- *     两把都过不了 lib/weapon.js 的 minDamage >= 0.9，等于「打不死东西」。
- *   · guard 的「贴脸就打」抢先下单，tactics 又用「3.5 米内 <= 2 只就 clear_pocket」
- *     每帧续租同一姿态 → 人被 4~5 只围着站在原地掉血，83% 一路掉到 67.8%，
- *     最近 3 米内 4 只 targetsPlayer 全站着，一刀没换来。
- * 从这一代起，**下发 combat_stance 的门槛是硬条件**，其余情况一律 run:true 拉开。
+ * reflex/tactics.js —— 「什么时候允许进战斗姿态」与「什么时候必须跑」（第 54 代）。
  *
  * ── 四条硬规则（书写顺序 = 判定顺序）──────────────────────────────
  * ① 3.5 米内站着的真威胁 >= 2 只 → **绝不下发 combat_stance**，改下发一次
  *    run:true 的 nav_head 脱离：方向从 raw.sectors 里挑「zombies 最少、clearDist 最大」
  *    的那一扇，dist 取 15~20 格；按 raw.tick 限流 0.75 秒，并**锁存航向** ——
- *    重复同一条意图等于续租，不会把正在跑的位移顶掉（「每帧重发把移动 abort 掉」
- *    那笔老账就是这么解的）。
+ *    重复同一条意图等于续租，不会把正在跑的位移顶掉。
  * ② bodyHealth <= 70，或 injuries 里有未包扎的 bleeding / deepWounded → 即使只有一只，
  *    也先跑，绝不下发 combat_stance。
  * ③ 只有**同时**满足「最近那只 meleeReachable 或距离 <= 1.6 米」「3.5 米内站着的
  *    恰好 1 只」「bodyHealth > 70」「没有未包扎伤口」「手里那把真能打死东西」，
- *    才允许下发一次 clear_pocket。后两条是本文件追加的：均伤 0.465 的刀站在 0.5 米上
- *    不是战斗，是把命递过去（见上）。
+ *    才允许下发一次 clear_pocket。
  * ④ 只有「最近僵尸 <= 1.0 米」且「sectors 里没有任何可跑扇区」时，才保留一次应急
  *    clear_pocket；被两只以上围住时这条不生效（① 是绝对的）。
  *
  * ── 与 guard 的分工 ──────────────────────────────────────────
  * 反射求值顺序是 guard → tactics，两边**各自只返回一个动作**，所以同一帧不可能
- * 既要求移动又要求战斗姿态：guard 只要给了动作，tactics 这一帧根本不会被问到；
- * guard 给动作的地方也全部是「要么姿态、要么撤离」的单选分支，撤离永远在姿态之前
- * 判定（cornered 的 break 窗口先返回）。第 50 代把两边的人数口径统一成
- * 「3.5 米内站着的真威胁」，guard 的 mayTradeBlows / cornered 也不再拿 2.5 米
- * 那个更松的数字放行姿态 —— 否则一只 3 米外站着的第二只就会漏过去。
+ * 既要求移动又要求战斗姿态：guard 只要给了动作，tactics 这一帧根本不会被问到。
  *
- * ── 第 51 代修的账：guard 已经接管时，tactics 不许再改方向 ────────────
- * 第 52 代最后 30 秒原始轨迹（每一行都是真的）：
- *   [-11.3s] guard   -> nav_head {"dir":"S","dist":12,"run":true}  最近 1.44 → 1.0 米
- *   [- 6.6s] tactics -> nav_head {"dir":"E","dist":20,"run":true} (crowded_break_out)
- *   [- 6.1s] guard   -> nav_head {"dir":"S","dist":12,"run":true}  最近 1.04 → 0.53 米
- *   [- 4.8s] 最近 0.30 米；[- 4.3s] 第二处伤口；[- 3.8s] 感染未包
- *   [- 0.6s] 最近 0.36 米，流血 4 处、感染未包 3 处，生命 78.2%
- * 5 秒里三次下发换了三个方向（S12 / E20 / S12），最近距离在 0.28~1.04 米之间
- * 反复摆动，净位移≈0 —— 三条指令互相顶掉，等于一次都没走。
+ * ── 第 54 代修的账：那个「让路闸」因为单位错配，从上代起一次都没生效 ──────
+ * 第 53 代把让路闸写成这样：
+ *     const at = numOrNaN(memo && memo.guardFleeFrame);
+ *     return tick - at <= GUARD_HANDOFF_MS;
+ * 而 guard 写进去的是 `memo.guardFleeFrame = frameOf(raw)`，也就是
+ * **raw.control.frame（帧计数，几十万以内）**；这里的 `tick` 是 **raw.tick
+ * （毫秒时间戳，实测 1796280621524 这种量级）**。
+ * 两个数量级差着十亿倍的数相减，结果永远远大于 2000，于是 guardEscapeRecently
+ * **恒为 false** —— 写好的让路规则从来没有执行过一次。
  *
- * 病因：tactics 挑方向只看**自己那本** memo.tacticsFlee，从不看 guard 刚锁存的
- * 航向（memo.guardFleeHeading / guardFleeFrame）。它自己的账本一开始是空的，
- * 所以第一次判 crowded 就重新贪心挑了一扇「看着最空」的，把 guard 正在跑的那一脚
- * 顶掉。而 guard 那边有航向锁存、拉黑账本、被抱住时的 peel 持有 —— 那一套比
- * 这里的扇区贪心更知道现场能不能挪动，谁该说话很清楚。
+ * 铁证（第 53 代最后 30 秒，每一行都是真的）：
+ *   [- 8.6s] guard -> nav_head S12 run:true (zombie_at_arm_escape)
+ *   [- 5.9s] tactics -> nav_head W20 run:true (crowded_break_out)   ← 本该让路
+ *   之后最近距离 0.48 → 0.44 → 0.37 → 0.35 米，血流到 7 处
+ * 第 53 代的意图是对的，只是那把尺子量错了东西。
  *
- * 现在的规矩：**guard 刚刚下发过撤离，tactics 一律让路**（返回 action:null，
- * reason 写 guard_flee_in_charge —— 不改方向、不重发、不添乱）。
- * 让路窗口 GUARD_HANDOFF_MS = 2 秒：guard 自己的 FLEE_COOLDOWN 是 4 帧（1 秒），
- * 所以它仍在管这一段时 tactics 从头到尾不出声；guard 真的不管了（窗口过期），
- * tactics 照旧接过方向盘，规则 ①②③④ 一个字没改。
+ * 现在的判据：**两边统一用帧号**。
+ *   guard 写 memo.guardFleeFrame = control.frame；
+ *   这里也用 control.frame 减它，窗口 GUARD_HANDOFF_FRAMES = 8 帧（4Hz → 2 秒），
+ *   与原来 GUARD_HANDOFF_MS 想表达的时长一模一样，只是换了同一把尺子。
+ * 读不到帧号（旧桥 / 换了一份 memo）时返回 false，退回旧行为，绝不因此停摆。
+ *
+ * 另外第 54 代把本地脱离也接上同一份耐力闸门（lib.flee.escapePace）：
+ * guard 松手后由 tactics 接管的那一段，同样不该在耐力见底时烧 run:true。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资全归上层技能，这里一行不写。
  */
@@ -75,10 +63,13 @@ const FLEE_TICK_MS = 750;
 /** 航向锁存时长（毫秒）：同一段脱离里不许改主意。 */
 const FLEE_HOLD_MS = 1500;
 /**
- * 第 51 代：guard 刚下发撤离后的让路窗口（毫秒）。
- * 比 guard 自己的 FLEE_COOLDOWN（4 帧 ≈ 1 秒）宽一倍 ——
- * 只要它还在管这一段，tactics 就一次都不许改方向。
+ * 第 54 代：guard 刚下发撤离后的让路窗口 —— **以帧号计**（4Hz → 8 帧 = 2 秒）。
+ *
+ * 这是第 54 代修的正身：原来叫 GUARD_HANDOFF_MS = 2000，却拿毫秒时间戳去减帧号，
+ * 恒为 false，让路从来没有发生过。现在两边都只认 control.frame。
  */
+const GUARD_HANDOFF_FRAMES = 8;
+/** 旧名保留（别的模块 / 知识库可能引用），含义与上面同一个窗口，单位也是帧。 */
 const GUARD_HANDOFF_MS = 2000;
 /** 同一姿态的粘滞窗口（毫秒）：已在 clear_pocket 里就别秒续。 */
 const STANCE_STICKY_MS = 2000;
@@ -100,6 +91,15 @@ function tickOf(raw) {
   return tick;
 }
 
+/**
+ * 第 54 代：**帧号**。与 guard 的 memo.guardFleeFrame 同一把尺子。
+ * 这是本代修复的关键一行 —— 原来这里拿 raw.tick 去跟帧号相减，永远对不上。
+ */
+function frameOf(raw) {
+  const frame = numOrNaN(raw && raw.control && raw.control.frame);
+  return frame;
+}
+
 /** 生命：只认真数字；读不到返回 NaN（「不知道」不等于「快死了」，也不等于「满血能打」）。 */
 function healthOf(view, raw) {
   const body = numOrNaN(raw && raw.state && raw.state.bodyHealth);
@@ -116,9 +116,8 @@ function isHostileOf() {
 /**
  * 整帧唯一一次僵尸扫描：最近的真威胁、它是否近战可达、3.5 米内站着几只。
  *
- * 「站着」= knockedDown !== true。倒地的僵尸咬不到人，不该把姿态的门关掉，
- * 也不该把「被两只围住」判成真（踩头是有意义的）。只数真威胁（lib.flee.isHostile），
- * 隔墙的直线距离不参与 —— 那是 lib/threats 开头那笔老账。
+ * 「站着」= knockedDown !== true。倒地的僵尸咬不到人，不该把姿态的门关掉。
+ * 只数真威胁（lib.flee.isHostile），隔墙的直线距离不参与。
  */
 function scan(view, raw) {
   const zombies = Array.isArray(raw && raw.state && raw.state.nearestZombies)
@@ -163,7 +162,7 @@ function openWound(raw) {
 
 /**
  * 手里那把到底能不能把僵尸打死 —— 与 guard 的 canKillNow 同一条口径（lib.weapon）。
- * 空手、煎锅 0.45、厨房刀 0.465 全都是 false；这就是「有武器就敢打」的终点。
+ * 空手、煎锅 0.45、厨房刀 0.465 全都是 false。
  * lib.weapon 取不到时返回 true（退回旧行为），绝不让加载顺序把这条分支整个关掉。
  */
 function canKillNow(raw) {
@@ -175,18 +174,21 @@ function canKillNow(raw) {
 }
 
 /**
- * 第 51 代：guard 是不是刚刚（GUARD_HANDOFF_MS 内）下发过撤离。
+ * 第 51/54 代：guard 是不是刚刚下发过撤离。
  *
- * 两边共用同一份 memo，guard 每次发撤离都会写 memo.guardFleeFrame（帧号）。
- * 只要它在窗口内，就说明这一段的航向已经由一个带锁存 + 拉黑 + peel 持有的
- * 模块负责了 —— tactics 再挑一扇「看着最空」的扇区，只会把它顶掉。
- * 读不到帧号（旧桥 / 换了一份 memo）时一律返回 false，退回旧行为，绝不因此停摆。
+ * 两边共用同一份 memo，guard 每次发撤离都写 memo.guardFleeFrame = **control.frame**。
+ * 所以这里也必须用 control.frame 去减它 —— 第 53 代写成 `tick - at`，
+ * 拿毫秒时间戳减帧号，恒为 false，让路闸从来没生效过（见文件头）。
+ *
+ * 读不到帧号时返回 false，退回旧行为，绝不因此停摆。
  */
-function guardEscapeRecently(memo, tick) {
+function guardEscapeRecently(memo, frame) {
   const at = numOrNaN(memo && memo.guardFleeFrame);
   if (!Number.isFinite(at)) return false;
-  if (!Number.isFinite(tick)) return true;
-  return tick - at <= GUARD_HANDOFF_MS;
+  if (!Number.isFinite(frame)) return true; // 帧号丢了但账本有值 → 保守让路
+  const age = frame - at;
+  if (age < 0) return false; // 账本是上一份 memo 的旧帧号，不算
+  return age <= GUARD_HANDOFF_FRAMES;
 }
 
 /** raw.sectors 可能是数组，也可能是带 .sectors 的盒子；只留标量，字段缺失按 0。 */
@@ -218,8 +220,7 @@ function sectorOf(sectors, dir) {
 }
 
 /**
- * 挑一条脱离扇区：**先要没人，再要开阔**（与人数的口径同一句：
- * 「zombies 最少、clearDist 最大」，平手按 sectors 本来的顺序，不另造随机数）。
+ * 挑一条脱离扇区：**先要没人，再要开阔**（「zombies 最少、clearDist 最大」）。
  * 净空 < 1 格的扇区不算可跑；一条都没有就返回 null —— 那正是规则 ④ 的入口。
  */
 function pickSector(sectors) {
@@ -255,14 +256,38 @@ function clampDist(value) {
   return Math.round(number);
 }
 
-/** 脱离动作：奔跑 + 允许跨矮栏 / 翻窗，关掉威胁守卫与止血守卫（这两条会把人钉在原地）。 */
-function headAction(dir, dist) {
+/**
+ * 第 54 代：tactics 接管之后的这一脚，该冲还是该走。
+ *
+ * 唯一口径在 lib.flee.escapePace（背后是 lib.stamina 的耐力闸门）。
+ * guard 已经统一问过它了，这里不该另留一套：耐力见底还烧 run:true 是第 52 代的死因。
+ * 取不到 lib.flee 时按 run:true 处理（缺数据不许把人降成慢走）。
+ */
+function paceNow(raw) {
+  const flee = typeof lib !== "undefined" && lib ? lib.flee : null;
+  if (!flee || typeof flee.escapePace !== "function") return { run: true, tag: "" };
+  let verdict = null;
+  try {
+    verdict = flee.escapePace(raw);
+  } catch (error) {
+    return { run: true, tag: "" };
+  }
+  if (!verdict || typeof verdict !== "object") return { run: true, tag: "" };
+  if (verdict.run === false) {
+    return { run: false, tag: String(verdict.tag || "low_endurance_walk") };
+  }
+  return { run: true, tag: "" };
+}
+
+/** 脱离动作：允许跨矮栏 / 翻窗，关掉威胁守卫与止血守卫（这两条会把人钉在原地）。 */
+function headAction(dir, dist, pace) {
+  const run = pace && pace.run === false ? false : true;
   return {
     name: "nav_head",
     params: {
       dir: dir,
       dist: dist,
-      run: true,
+      run: run,
       allowHop: true,
       allowWindow: true,
       threatGuard: false,
@@ -276,10 +301,9 @@ function headAction(dir, dist) {
  *
  * 航向锁存是这里最关键的一行：同一条 dir/dist 重复下发在引擎里就是**续租**，
  * 而每帧换一个方向才是把正在跑的位移 abort 掉。所以只要锁存的方向还在
- * sectors 里、净空照旧 >= 1、而且那一侧没有站着僵尸，就一直用它；
- * 只有「那条路现在有人 / 现在堵了」或锁存过期才重新挑。
+ * sectors 里、净空照旧 >= 1、而且那一侧没有站着僵尸，就一直用它。
  */
-function escapeMove(raw, sectors, memo, tick) {
+function escapeMove(raw, sectors, memo, tick, pace) {
   const latch = memo.tacticsFlee;
   if (latch !== null && typeof latch === "object") {
     const dir = String(latch.dir || "");
@@ -290,14 +314,14 @@ function escapeMove(raw, sectors, memo, tick) {
     if (RUN_DIRS[dir] === true && stillGood && Number.isFinite(age) && age <= FLEE_HOLD_MS) {
       const dist = clampDist(latch.dist);
       memo.tacticsFlee = { dir: dir, dist: dist, at: tick };
-      return headAction(dir, dist);
+      return headAction(dir, dist, pace);
     }
   }
 
   let pick = pickSector(sectors);
   if (pick === null) {
-    // sectors 一条都没给（快照缺这一段）：退回 lib.flee 那套按净空 / 人数的排序，
-    // 别因为缺数据就站着不动。sectors 给了但没有一条能跑 → null，交给规则 ④ 判。
+    // sectors 一条都没给（快照缺这一段）：退回 lib.flee 那套按净空 / 人数的排序。
+    // sectors 给了但没有一条能跑 → null，交给规则 ④ 判。
     if (sectors.length > 0) {
       memo.tacticsFlee = null;
       return null;
@@ -314,19 +338,22 @@ function escapeMove(raw, sectors, memo, tick) {
 
   const dist = distFor(pick.clear);
   memo.tacticsFlee = { dir: pick.dir, dist: dist, at: tick };
-  return headAction(pick.dir, dist);
+  return headAction(pick.dir, dist, pace);
 }
 
 /** 一条脱离动作 + 0.75 秒限流；限流命中就安静地不出声（让正在跑的那一脚跑完）。 */
-function fleeStep(raw, sectors, memo, tick, reason) {
-  const move = escapeMove(raw, sectors, memo, tick);
+function fleeStep(raw, sectors, memo, tick, reason, pace) {
+  const move = escapeMove(raw, sectors, memo, tick, pace);
   if (move === null) return null;
   const last = numOrNaN(memo.tacticsFleeTick);
   if (Number.isFinite(last) && Number.isFinite(tick) && tick - last < FLEE_TICK_MS) {
     return { action: null, reason: "flee_cooldown" };
   }
   memo.tacticsFleeTick = tick;
-  return { interrupt: true, reason: reason, action: move };
+  const tagged = pace && pace.run === false && pace.tag !== ""
+    ? reason + "|" + pace.tag
+    : reason;
+  return { interrupt: true, reason: tagged, action: move };
 }
 
 /**
@@ -350,6 +377,7 @@ function stanceStep(raw, memo, tick, reason) {
 export function step(view, raw, mem) {
   const memo = mem || {};
   const tick = tickOf(raw);
+  const frame = frameOf(raw);
   const info = scan(view, raw);
 
   // 附近干净：把脱离账本整个清掉，下一段重新挑方向。
@@ -363,23 +391,25 @@ export function step(view, raw, mem) {
   const bleeding = openWound(raw);
   const lethal = canKillNow(raw);
   const sectors = readSectors(raw);
-  // 第 51 代：guard 刚下发过撤离 → 这一整段的方向归它，tactics 只在它松手后接手。
-  const guardInCharge = guardEscapeRecently(memo, tick);
+  // 第 54 代：guard 刚下发过撤离 → 这一整段的方向归它，tactics 只在它松手后接手。
+  //   ★ 这里用的必须是 frame（帧号），不是 tick（毫秒）—— 见文件头那笔单位错配。
+  const guardInCharge = guardEscapeRecently(memo, frame);
+  const pace = paceNow(raw);
 
   // 规则 ②（以及 ①② 的交集）：被两只以上围着、血线不够、伤口敞着 → 一律先跑。
   const crowded = info.standingNear >= 2;
   const lowHealth = Number.isFinite(health) && health <= HEALTH_FLOOR;
   if (crowded || lowHealth || bleeding) {
     if (guardInCharge) {
-      // 不改方向、不重发、不顶掉正在跑的那一脚 —— 那正是第 52 代最后 30 秒的死法。
+      // 不改方向、不重发、不顶掉正在跑的那一脚 —— 那正是第 53 代最后 30 秒的死法。
       return { action: null, reason: "guard_flee_in_charge" };
     }
     const reason = crowded ? "crowded_break_out" : (bleeding ? "wounded_break_out" : "low_health_break_out");
-    const move = fleeStep(raw, sectors, memo, tick, reason);
+    const move = fleeStep(raw, sectors, memo, tick, reason, pace);
     if (move !== null) return move;
 
     // 规则 ④：四面确实没有可跑的扇区，才允许一次应急姿态 ——
-    // 而且被两只以上围住时这条不生效（① 是绝对的，宁可继续贴着墙挤）。
+    // 而且被两只以上围住时这条不生效（① 是绝对的）。
     if (!crowded && info.nearest <= EMERGENCY_REACH && info.standingNear <= 1) {
       return stanceStep(raw, memo, tick, "last_stand_no_escape");
     }
@@ -393,7 +423,11 @@ export function step(view, raw, mem) {
   if (!mayStance) {
     if (guardInCharge) return { action: null, reason: "guard_flee_in_charge" };
     // 打不了就别站桩：贴到 3.5 米内一律先拉开（同样限流 + 航向锁存）。
-    const move = fleeStep(raw, sectors, memo, tick, lethal ? "cant_engage_step_away" : "weak_weapon_step_away");
+    const move = fleeStep(
+      raw, sectors, memo, tick,
+      lethal ? "cant_engage_step_away" : "weak_weapon_step_away",
+      pace
+    );
     if (move !== null) return move;
     return { action: null, reason: "no_escape_route" };
   }
@@ -410,6 +444,7 @@ export const CONSTANTS = {
   ESCAPABLE_CLEAR: ESCAPABLE_CLEAR,
   FLEE_TICK_MS: FLEE_TICK_MS,
   FLEE_HOLD_MS: FLEE_HOLD_MS,
+  GUARD_HANDOFF_FRAMES: GUARD_HANDOFF_FRAMES,
   GUARD_HANDOFF_MS: GUARD_HANDOFF_MS,
   STANCE_STICKY_MS: STANCE_STICKY_MS,
   FLEE_DIST_MIN: FLEE_DIST_MIN,
