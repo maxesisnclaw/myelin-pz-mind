@@ -240,6 +240,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场证据：control.armed=false、intent=null、paused=false 时 transfer_item 仍返回 ok:true 并真的把牛奶/干酪/烤肠/塔克饼搬进背包，而各技能里各抄一份的 bridgeDown 把 armed===false 当硬停，导致 fridge_grab 提前 …"
+    },
+    "skills/grab_bag.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Georgie 负重上限只有 12 公斤（state.backBag 为 null），house_raid 会把容器类物品 transfer_item 进背包却从不 wear_item，于是背包成了死重、搜到三件就满。新增 skills/grab_bag.js：候选来自 raw.containers.containe…"
     }
   }
 }
