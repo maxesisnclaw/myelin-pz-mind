@@ -77,9 +77,9 @@
       "summary": "旧 isDressing 要求 item.clothing && item.rippable，另写了一套私有判据：Base.DishCloth 抹布（无 clothing/rippable 字段）与 rippable=\"RipClothing\" 的衣物全被漏掉，技能每次空手而归。改为只认扁平导出的 lib.isDre…"
     },
     "skills/make_bandage.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "现场盲探四次全撞空（袜带 path[3]=onPlaceItemOnGround、皮带 path[1]=onWearItems / path[2]=OpenHandcraftWindow / path[4]=onPlaceItemOnGround / path[5]=子菜单头、穿着中四角裤 path[3]=放置物品）…"
+      "summary": "make_bandage 在 execution exceeded 5 ms 处被打断（生成器 next）。逐行审出不 yield 的循环：主 while 里 `if (!item) continue` 既不 yield 也不 budget.take()，而 triedIds 只在 pickId > 0 时才记，id…"
     },
     "skills/swap_bandage.js": {
       "version": 2,

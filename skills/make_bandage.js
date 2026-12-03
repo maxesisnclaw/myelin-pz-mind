@@ -1,7 +1,7 @@
 /**
  * 撕衣成布、立刻包扎：感染掉血时的最后一条自救链路。
  *
- * ── 第 22 代（本次改的）：四次盲探全撞空，因为「撕开衣服」不是每件衣物都有 ──
+ * ── 第 22 代：四次盲探全撞空，因为「撕开衣服」不是每件衣物都有 ──
  * 现场实测（对任何衣物都去扫右键菜单找撕开项）：
  *   袜带   (itemId 553402069) path[3] = onPlaceItemOnGround
  *   皮带   (644974478)        path[1] = onWearItems / path[2] = ISEntityUI.OpenHandcraftWindow
@@ -28,6 +28,31 @@
  *   五、全部候选试完还是一条布都没拿到，就照实数报账：
  *      「共试了 N 件衣物（X 件无撕开项），一条布也没得到，脚上两处伤口仍未包扎」。
  *
+ * ── 第 23 代（本次）：5 ms 爆掉的账 —— 死循环里既不 yield，也不推进账本 ─────
+ * 症状：沙盒报 execution exceeded 5 ms，报错点落在生成器的 next 步骤。
+ * 现场：头上割伤在流血且已感染，包里只有一件抹布（bandage 回
+ *      untreatedForLackOfBandages: [Head]），必须撕衣服做布条 ——
+ *      这一步不能停，更不许卡死在原地一步没动。
+ * 病因（逐行审出来的两条）：
+ *   一、triedIds 只在 pickId > 0 时才记。候选 id 是 0 / NaN 时（引擎漏字段、
+ *      lib 行里的 id 没转成数字、行被包了一层），去重表永远记不上，
+ *      于是同一件候选在每一圈都被重新挑中；
+ *   二、挑中之后的 `if (!item) { notes.push(...); continue; }` 既不下发任何东西
+ *      （不 yield），也不消耗 budget（不 take），triedIds 又记不上 ——
+ *      while 的条件只看 openNow() 与 budget，两者都不动，
+ *      同一帧里 while 就转了几千圈，5 ms 预算当场烧穿。
+ *      「脱不下 / 已经不在了」这几条 continue 是同一类错误：
+ *      它们里面有探针（有 yield，所以不至于爆预算），但去重表记住的是 0 号，
+ *      下一圈照样挑回同一件，撕不出布、包不上伤口，绕到步数用完。
+ * 三条硬规矩（这一版起不许破）：
+ *   1. 候选去重只认 candidateKeyOf()：id > 0 用 "id:n"，否则用 "ft:全名"，
+ *      全空退 "anon"（认不出来的东西整轮只试一次）。绝不写成 `if (id > 0)` 才记账。
+ *   2. 主循环与翻箱循环的**每一圈开头先 yield 一次静默帧**。这一行是保险丝：
+ *      不管后面走哪条分支、账本记没记上，同一帧都不可能转第二圈。
+ *   3. 两个循环都有轮数上限（MAX_ROUNDS / MAX_BOX_ROUNDS）。候选池只有 8 件，
+ *      8 圈内必然收工；撞到上限本身就是去重出了岔子的信号，
+ *      这时宁可停下把它写进 notes，也绝不许继续空转。
+ *
  * ── 菜单的常识（见 lib/menu.js）──────────────────────────────────
  *   · 菜单索引从 1 起算，0 号恒为空；系统菜单项会插在前面，索引会漂。
  *   · 探针 = 故意传一个永不匹配的 expectFn，桥会在**执行前**拒绝并回显该项真实的
@@ -46,6 +71,7 @@ export const SKILL_META = {
     + "ISInventoryPaneContextMenu.OnNewCraft, unequip worn garments first by probing for onUnEquip, "
     + "prove the tear by re-reading inventory.items for RippedSheets / Rag / Bandage, "
     + "then bandage and re-read state.injuries until bandaged === true; "
+    + "every loop round yields at least once and is capped, so it can never spin a single frame; "
     + "reports exactly how many garments were probed, how many had no tear option, "
     + "how much cloth came out, which parts got bandaged and which are still open.",
   params: {
@@ -66,6 +92,14 @@ const PROBE_FLOOR = 8;
 
 /** 步数封顶：探针 × 候选 × 脱衣 + 每次点完的等待，绝不无限。 */
 const MAX_STEPS = 170;
+/**
+ * 主循环（试候选）的轮数上限（第 23 代保险丝）。
+ * 候选池只有 POOL_CAP = 8 件，正常 8 圈内必然收工；撞到上限说明去重出了问题，
+ * 宁可停下报账，也不许在同一帧里继续挑同一件。
+ */
+const MAX_ROUNDS = 24;
+/** 翻箱循环的轮数上限（第 23 代保险丝），口径同上。 */
+const MAX_BOX_ROUNDS = 12;
 /** 真的贴身撕咬的距离（米）。比它远就照常撕、照常包。 */
 const BITE_RANGE = 1.2;
 /** 求救半径的下限（格）。 */
@@ -120,6 +154,25 @@ function slotOf(item) {
 
 function textOf(item) {
   return String((item && item.fullType) || "") + " " + String((item && item.name) || "");
+}
+
+/**
+ * 候选的去重键（第 23 代，唯一口径）。
+ *   · id 是有限正数 → "id:123"；
+ *   · 否则用全名 + 名字 → "ft:Base.Tshirt_Default|T恤"；
+ *   · 连名字都没有（认不出来的行）→ "anon"，整轮只试一次，绝不反复挑它。
+ * **永远返回非空串**：调用方不需要再判「key 是否有效」，也就没有「记不上」这条缝。
+ */
+function candidateKeyOf(row) {
+  if (!row) return "anon";
+  const id = Number(row.id);
+  if (Number.isFinite(id) && id > 0) return "id:" + id;
+  const item = row.item || {};
+  const fullType = String(row.fullType || item.fullType || "");
+  const name = String(row.name || item.name || "");
+  const text = fullType + "|" + name;
+  if (text !== "|") return "ft:" + text;
+  return "anon";
 }
 
 /* ── 判据：什么能撕、什么能直接包 ─────────────────────────────── */
@@ -212,6 +265,7 @@ function hasItemId(raw, itemId) {
 
 function itemById(raw, itemId) {
   const wanted = Number(itemId);
+  if (!Number.isFinite(wanted) || wanted <= 0) return null;
   for (const item of carriedList(raw)) {
     if (Number(item && item.id) === wanted) return item;
   }
@@ -331,7 +385,7 @@ function careBaseline(raw) {
 }
 
 /**
- * 第 22 代：包上与否**只认** state.injuries 里 bandaged === true。
+ * 包上与否**只认** state.injuries 里 bandaged === true。
  * （旧版还接受「流血由 true 变 false」，那会在伤口其实没包上时虚报成功。）
  */
 function isBandagedNow(raw, part) {
@@ -442,6 +496,7 @@ function sameFn(left, right) {
  * 只读扫描 [1..maxIndex]，返回函数名**完全等于** wanted 的那一项的真实索引。
  * 每个格子都是探针（永不匹配的 expectFn），桥在执行前就拒绝并回显真实 fn / label，
  * 所以这一步绝不会有副作用。别的 fn 一律跳过、继续下一个索引，绝不抛异常。
+ * 每一圈都是一次 yield，不可能在一帧里转完。
  */
 function* findMenuIndex(ctx, target, budget, wanted, maxIndex) {
   const limit = Math.max(1, Math.round(Number(maxIndex) || PROBE_FLOOR));
@@ -473,7 +528,7 @@ function describeCallError(result) {
 /* ── 脱衣服：探针找到 onUnEquip 才脱，回读 equipped === false ──── */
 
 /**
- * 第 22 代：找不到「解除装备」这一项就**跳过这件**，不去猜别的索引 ——
+ * 找不到「解除装备」这一项就**跳过这件**，不去猜别的索引 ——
  * 猜索引就会点到 onPlaceItemOnGround / OpenHandcraftWindow 这些无关项。
  */
 function* unequipAndVerify(ctx, item, options, budget) {
@@ -632,7 +687,7 @@ function* bandageRound(ctx, options, budget) {
 /* ── 候选：只挑真正可撕的棉布类 ──────────────────────────────── */
 
 /**
- * 候选清单（第 22 代，唯一来源）。
+ * 候选清单（唯一来源）。
  *   · 首选 lib.tearableClothCandidates(raw)：按棉布白名单筛过的，
  *     皮带 / 袜带 / 防汗带 / 皮革 / 金属 / 伤口贴图一律不进来；
  *   · 白名单一件都没有时才退回全量扫描（isTearCandidate 宽口径），
@@ -792,7 +847,8 @@ export function* run(params, ctx) {
   const budget = makeBudget();
   const notes = [];
   const sealedParts = [];
-  const triedIds = {};
+  /** 试过的候选（第 23 代：键可以是 id，也可以是全名，绝不会「记不上」）。 */
+  const triedKeys = new Set();
   let triedCount = 0;
   let noOptionCount = 0;
   let tornCount = 0;
@@ -840,8 +896,68 @@ export function* run(params, ctx) {
     }
   }
 
+  /**
+   * 试一件候选：脱（穿在身上的先探到 onUnEquip）→ 撕 → 立刻包。
+   * 每一步都会 yield；没试成的分支也各自 emit 一行，绝不留「什么都不做就返回」的路。
+   */
+  const tryPick = function* (pick) {
+    const pickId = Number(pick.id || 0);
+    const name = nameOf(pick);
+    const where = pick.equipped === true ? "身上的 " : "包里的 ";
+    let item = itemById(ctx.raw() || {}, pickId) || pick.item || null;
+
+    if (!item) {
+      notes.push(where + name + " 已经不在了");
+      yield ctx.emit("找不到 " + name, "warn");
+      return { ok: false };
+    }
+
+    // 穿在身上的：先探到 onUnEquip 才脱，脱完回读 equipped === false。
+    if (item.equipped === true) {
+      const off = yield* unequipAndVerify(ctx, item, options, budget);
+      if (!off.ok) {
+        notes.push("脱不下" + where + name + "（" + off.reason + "），这件跳过");
+        yield ctx.emit("脱不下 " + name, "warn");
+        return { ok: false };
+      }
+      yield ctx.emit("脱下 " + name, "act");
+      item = itemById(ctx.raw() || {}, pickId) || pick.item || null;
+      if (!item) {
+        notes.push("脱下 " + name + " 之后它在快照里不见了");
+        yield ctx.emit("丢了 " + name, "warn");
+        return { ok: false };
+      }
+    }
+
+    const torn = yield* tearAndVerify(ctx, item, options, budget);
+    if (!torn.ok) {
+      if (torn.noOption === true) noOptionCount += 1;
+      notes.push(where + name + "：" + torn.reason);
+      yield ctx.emit("撕不开 " + name, "warn");
+      return { ok: false };
+    }
+    tornCount += 1;
+    ragsGained += torn.gained;
+    yield ctx.emit("撕成布条 " + name, "gain");
+
+    yield* doBandage();
+    return { ok: true };
+  };
+
   // 1) 遍历候选：只挑真正可撕的棉布类；先脱、再撕、撕完回读、立刻包、再回读。
+  let rounds = 0;
   while (openNow().length > 0 && budget.left() > 0) {
+    // ── 保险丝一（第 23 代）：每圈开头先让出一 entire 帧 ──
+    // 只要走到这里就一定 yield 过，后面无论走哪条分支、账本记没记上，
+    // 同一帧里都不可能再转第二圈 —— 这就是 5 ms 不再被烧穿的那道闸。
+    yield ctx.emit("", "act");
+
+    rounds += 1;
+    // ── 保险丝二：轮数上限。候选池只有 8 件，8 圈内必然收工。 ──
+    if (rounds > MAX_ROUNDS) {
+      notes.push("候选轮数撞到上限 " + MAX_ROUNDS + "，先收工（去重可能出了岔子）");
+      break;
+    }
     if (tornCount >= options.maxTakes) break;
     if (bittenNow(ctx.raw() || {})) {
       yield ctx.emit("僵尸贴到身上了，撕布先停", "warn");
@@ -855,10 +971,10 @@ export function* run(params, ctx) {
       yield ctx.emit("白名单空了，逐件试菜单", "act");
     }
 
+    // 挑第一件没试过的：键由 candidateKeyOf 给，id 是 0 / NaN 也记得上。
     let pick = null;
     for (const row of pool.rows) {
-      const id = Number(row.id || 0);
-      if (id > 0 && triedIds[id] === true) continue;
+      if (triedKeys.has(candidateKeyOf(row))) continue;
       pick = row;
       break;
     }
@@ -866,51 +982,26 @@ export function* run(params, ctx) {
       notes.push("背包里可撕的棉布衣物已经全部试过");
       break;
     }
-
-    const pickId = Number(pick.id || 0);
-    if (pickId > 0) triedIds[pickId] = true;
+    // 一挑中就立刻记账 —— 在任何可能中途返回的分支之前，绝不留下「挑中但没记」的缝。
+    triedKeys.add(candidateKeyOf(pick));
     triedCount += 1;
-    const name = nameOf(pick);
-    const where = pick.equipped === true ? "身上的 " : "包里的 ";
-    let item = itemById(ctx.raw() || {}, pickId) || pick.item;
-
-    // 穿在身上的：先探到 onUnEquip 才脱，脱完回读 equipped === false。
-    if (item && item.equipped === true) {
-      const off = yield* unequipAndVerify(ctx, item, options, budget);
-      if (!off.ok) {
-        notes.push("脱不下" + where + name + "（" + off.reason + "），这件跳过");
-        yield ctx.emit("脱不下 " + name, "warn");
-        continue;
-      }
-      yield ctx.emit("脱下 " + name, "act");
-      item = itemById(ctx.raw() || {}, pickId) || item;
-    }
-
-    if (!item) {
-      notes.push(where + name + " 已经不在了");
-      continue;
-    }
-
-    const torn = yield* tearAndVerify(ctx, item, options, budget);
-    if (!torn.ok) {
-      if (torn.noOption === true) noOptionCount += 1;
-      notes.push(where + name + "：" + torn.reason);
-      yield ctx.emit("撕不开 " + name, "warn");
-      continue;
-    }
-    tornCount += 1;
-    ragsGained += torn.gained;
-    yield ctx.emit("撕成布条 " + name, "gain");
-
-    yield* doBandage();
+    yield* tryPick(pick);
   }
 
   // 2) 背包里弄不到：走到 12 格内有布或敷料的容器去。
   //    顺序是硬要求：先过去 → 搬进背包 → 回读确认在手上 → 才撕。
   if (openNow().length > 0) {
+    let boxRounds = 0;
     for (const entry of containerPool(ctx.raw() || {}, radius)) {
       if (openNow().length === 0) break;
       if (tornCount >= options.maxTakes || budget.left() <= 0) break;
+      boxRounds += 1;
+      if (boxRounds > MAX_BOX_ROUNDS) {
+        notes.push("翻箱轮数撞到上限 " + MAX_BOX_ROUNDS + "，先收工");
+        break;
+      }
+      // 保险丝：这一圈先让出一帧，哪怕后面所有调用都提前返回也不会空转。
+      yield ctx.emit("", "act");
       if (bittenNow(ctx.raw() || {})) {
         yield ctx.emit("僵尸贴到身上了，先不翻箱", "warn");
         break;
@@ -929,7 +1020,7 @@ export function* run(params, ctx) {
         continue;
       }
 
-      const inHand = itemById(ctx.raw() || {}, entry.item.id);
+      const inHand = itemById(ctx.raw() || {}, entry.item.id) || null;
       if (!inHand) {
         notes.push("拿到手的 " + boxName + " 又不见了");
         continue;
