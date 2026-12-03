@@ -262,9 +262,9 @@
       "summary": "把现场实测的背包机制（capacity 15 / weightReduction 70、maxWeight 恒为 12、塞进 inv:<id> 后 inventoryWeight 12.27→9.61）写成跨世代攻略，纠正「背包抬高负重上限」的错误认知，并记下 transfer_item 异步落地与 item_not…"
     },
     "knowledge/unarmed_start.md": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "第 62 代实测：junkyard-10 中心 containers.count 与 doors.count 连续多帧为 0（桥的 includeVehicles/includeFloor/includeCorpses 全 false），grid_survey 割草 40 格仍 0 门 0 容器，僵尸总量涨到 59、…"
+      "summary": "第 62 代两笔现场实测需要落成下一代的判据：①进屋关门是唯一能让空手角色重新拿到安全窗口的机制，进屋后不许再发任何外出位移（判据走 lib.threats.indoorSafe），新增 I 节与签名 7；②棘轮扳手 minDamage 0.5 / maxDamage 1.0 / 耐久 6/9 不过 COMBAT_R…"
     },
     "knowledge/first_weapon.md": {
       "version": 2,

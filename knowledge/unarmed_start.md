@@ -1,9 +1,10 @@
 # 空手开局怎么活：现场黑盒实测行动清单
 
-> 本文每一条都是**现场实测**（第 49、50 两代末段黑盒轨迹 + 遥测回读 + 两代对照 + 第 52 代出生屋试钥匙 + 第 53 代 building 18 翻空 13 个容器 + 第 54 代同栋楼客厅货架上摸到杠铃 `minDamage 1.8` + 第 62 代废车场逐帧实测），不是推测。
+> 本文每一条都是**现场实测**（第 49、50 两代末段黑盒轨迹 + 遥测回读 + 两代对照 + 第 52 代出生屋试钥匙 + 第 53 代 building 18 翻空 13 个容器 + 第 54 代同栋楼客厅货架上摸到杠铃 `minDamage 1.8` + 第 62 代废车场逐帧实测 + 第 62 代进屋被拽出去逐帧实测），不是推测。
 > 凡是与本文冲突的旧注释、旧浮字、旧直觉，一律以本文为准。
 > 武器产出这一条已经**被推翻过一次**（第 54 代反证），见 G 与 `knowledge/first_weapon.md`。
 > 「废车场算不算武器产地」这一条**已经被修正过一次**（第 62 代反证），见阶段 0 止损线与 `knowledge/landmarks_day1.md` §六。
+> 「进屋关上门算不算安全」这一条**已经被修正过一次**（第 62 → 63 代），见 I 节与判据对照表。
 
 ## 一句话
 
@@ -133,6 +134,21 @@
 杠铃当场 `equip_weapon` 成功：回读 `state.equippedWeapon.fullType = Base.BarBell`、`condition 15/15`，
 摘要里的近战均伤 **2.8**。同一趟冰箱里还有**大香肠 200 卡（可生吃）**与**猪排 150 卡（`dangerousUncooked`，必须烹饪）**。
 
+**★ 第 62 代补的一笔：0.5 这一档是「辅助」，不是「武器」。**
+那一代在现场量到 **棘轮扳手 `minDamage 0.5` / `maxDamage 1.0` / 耐久 6/9**：
+
+| 物品 | `minDamage` | `maxDamage` | 耐久 | `usableForCombat`（线 = 0.9） | 它能干什么 |
+| --- | --- | --- | --- | --- | --- |
+| **棘轮扳手 RatchetWrench** | **0.5** | **1.0** | 6/9 | ❌ **false（不过 0.9 线）** | 推倒踩头的辅助 |
+| 木锤 WoodenMallet | 0.4 | 0.9 | 8/8 | ❌ false | 同上（**不是**「近战均伤 0.9」） |
+| 煎锅 / 菜刀这一档 | 0.25~0.465 | 0.45~0.74 | — | ❌ false | 同上 |
+
+关键后果，必须记住：**拿到 0.5 级的扳手之后，`lib.canKillHeld(raw)` 仍然是 `false`。**
+于是 guard **仍然按空手处理**，仍然会走 `unarmed_exit_run`、仍然不许贴脸对拼。
+`maxDamage 1.0` 只是「这一下最多能到多少」，判据只认 `minDamage`（`knowledge/first_weapon.md` 也记了同一条）。
+真正过线的是 **minDamage ≥ 0.9**：消防斧、撬棍、杠铃 1.8 这一档。
+0.5 级的东西**不为它绕路、不拿它站桩**，只在「已经被贴住、需要一个推倒踩头」时当辅助。
+
 **错在哪：**「翻过这栋楼」≠「翻到底」。第 53 代只解剖了厨房与洗衣房那批容器，
 **客厅货架从来没被读过**，却把它的读数写成了「这类房型的产出上限」并进了知识库。
 下一次如果只翻 kitchen / laundry 就宣布「民居没有武器」，就是在重演这一笔。
@@ -147,7 +163,7 @@
    绝不把「看不见里面」记成「里面没有」。
 2. **判据仍只认单件物品的 `minDamage ≥ 0.9`（`lib.weapon.killPowerOf`）。**
    杠铃 1.8 过线；菜刀 / 剁肉刀 0.465 这一档、煎锅 0.45（那是 `maxDamage`，`minDamage` 0.25~0.45）、
-   擀面杖、螺丝刀 0.3、平底煮锅 0.45 全都不过线。
+   擀面杖、螺丝刀 0.3、平底煮锅 0.45、**棘轮扳手 0.5 / 木锤 0.4** 全都不过线。
    **但「某件东西不过线」推不出「这个房型出不了好武器」** —— 那两件事一点关系都没有，
    杠铃就在同一栋楼的客厅货架上。
    另外别用 `meleeScore`（平均伤害）判能否接战；也别因为 `state.equippedWeapon` 的扁平形态
@@ -167,7 +183,8 @@
 **异步坑（第 54 代实测）：** `transfer_item` 与 `wear_item` 都是**异步落地**的；
 握武器 / 穿戴紧跟在搬运后面会撞 **HTTP 404 `item_not_found`**。
 正确做法：等一拍（看到那件的 `container` 变成 `"inventory"`）再握 / 再穿，或者收到 404 就**重试一次**，
-不要据此判定「拿不到 / 穿不上」。
+不要据此判定「拿不到 / 穿不上」。**另见 I 节：动作还可能被反射层的撤离命令 abort，
+`accepted:true` 不等于落地。**
 
 ### H. 废车场/汽修不是「容器区」—— 第 62 代逐帧实测
 
@@ -191,6 +208,41 @@
 3. **露天停留预算以「最近建筑入口格数 D」为单位**，不是以格数计；`D > 15` 就不进场，进场后半径 ≤ D。
 4. **判据照抄：`containers.count === 0` 且 `doors.count === 0` 持续多帧 = 这片区域快照里没有可翻的东西，立刻换地方，别割草。**
 
+### I. 进屋关上门就是安全窗口 —— 第 62 代逐帧实测（进屋拿不到东西的根因）
+
+这一条治的病是「明明已经进屋关门了，身体还是被拽回街上」。这不是搬不动，是**手还没落地就被推走了**。
+
+现场的逐帧铁证（照抄黑盒）：
+
+1. `enter_building` 回报「门在 (2133,5908)，站在 (2134,5909)，**状态确认室内**，房间 hall，
+   **门已经关上**，僵尸视线被墙体截断」——人真的进屋、真的把门关上了。
+2. 紧接着要 `transfer_item` 拿货架上的武器：**连续两次都回 `accepted:true`，物品始终没落地**
+   （`inventory` 从 7 件变 8 件，只多了原本就在包里的辣酱罐头）——动作在落地前被 abort。
+3. 随后黑盒事件是「**打断了一个正在进行的长动作 `unarmed_exit_run`**」，
+   `state.isOutside` 变回 `true`、`x` 从 2134 变成 **2139.45** —— 人被拽回了室外。
+4. 那一刻 `state.nearestZombies` 最近三只：
+   `{distance:5.01, visible:false, targetsPlayer:false, sameBuilding:false, sameRoom:false}`、
+   `{distance:5.93, visible:false, targetsPlayer:false}`、`{distance:11.59, visible:true, targetsPlayer:true}`
+   —— **前两只已经在墙外失明，第三只在 11 米外。**
+
+**病因：** 撤离分支只问「最近距离是不是落在 1.7~5 米」，从来不问「我在不在屋里、这几米中间有没有墙」。
+而**门一关视线就断**，这是这个世界里唯一能让空手角色重新拿到安全窗口的机制
+（手册口径：绕转角 / 穿灌木 / 进屋关门拉窗帘才切得断追踪）。把它堵掉，
+等于让角色永远在街上被追、永远翻不了一个柜子、永远拿不到第一把武器。
+
+**第 63 代改完后的口径（写死）：**
+
+- 判据只有一份，住在 `lib.threats`：`indoorSafe(raw)` / `indoorVerdict(raw)` / `walledOff(raw)`。
+  「隔墙」的逐条口径是 `visible` / `sameBuilding` / `sameRoom` / `meleeReachable` / 楼层不同，
+  贴身线一律回 `lib/reach`（`armReach()` / `ARM_REACH`），**不在反射里另写一份肉眼判断**。
+- **室内 + 每一只威胁都隔墙 → 反射不发任何外出位移**（`reason` 里是 `indoor_walled_off_hold`），
+  方向盘交给技能：翻柜子、搬货架上的武器、撕布包扎，全在这个窗口里做完。
+- **贴身那一档一秒都没放宽**：只要有一只 `visible:true` 且距离 ≤ 1.7 米、
+  或者 `sameRoom:true` / `meleeReachable:true`，就照旧走推搡 / 贴脸打 / 撤离，逐字不变。
+- 因此下一代的正确动作是：**进屋关门之后不要自己再发 `nav_*` 位移**，
+  把 `transfer_item` / 翻容器 / 包扎连着做完；判断「安不安全」只调 `lib.threats`，
+  不要自己拿 `distance` 和 `isOutside` 拍一个阈值。
+
 ---
 
 ## 出生屋先搜身与试钥匙（行动清单）
@@ -213,6 +265,8 @@
    空手阶段最值钱的是「能撕成布条的东西」和「`minDamage ≥ 0.9` 的家伙」—— 后者直接结束空手状态。
 6. **在屋里把所有容器翻到底再谈出屋**：客厅货架 / 书架 / 衣柜 / 床头柜 / 储物柜 / 车库工具架
    一个都别跳（第 54 代就是在客厅货架上拿到杠铃 1.8 的，见 G）。
+   **翻的时候不要发 `nav_*` 长位移**：门关着，反射本来就不该把你拽出去（见 I 节），
+   但技能自己发位移同样会 abort 正在跑的 `transfer_item`。
 7. **出屋之前，必须在 `doors` 里点出一扇 `exterior:true` 且 `locked:false` 的门。**
    找不到就先用钥匙开 exterior 门；全楼门窗都不通（窗 `climbable:false`）就**不要往外走**，
    改在屋里做 `secure_room` / 搜剩下的容器，等手里有武器再说。building 18 的实例：4 扇窗全 `false`，
@@ -246,6 +300,8 @@
    这两个技能都已经把 `armed = false` 当提示而不是停止条件，可以放心连跑。
    注意 `find_weapon` 内部那条 `maxDamage ≥ 0.5` 的门槛比 `0.9` 松 —— 它只负责「有没有东西」，
    **判「能不能打」还是要自己回读 `lib.weapon.killPowerOf(state.equippedWeapon)` / `usableForCombat`。**
+   第 62 代补的实例：**棘轮扳手 `minDamage 0.5` / `maxDamage 1.0` / 耐久 6/9 会通过 `find_weapon` 的门槛，
+   但 `usableForCombat` 仍是 `false`** —— 拿到它之后 guard 照旧按空手处理、照旧会 `unarmed_exit_run`。
 3. 这栋没东西就换隔壁：`entrance_hunt` / `house_raid` / `break_in` 进屋，`wall_follow` 沿墙走
    —— 贴墙本身就是切视线。**进新楼第一件事又是搜身试钥匙 + 翻到底**（阶段 -1），别跳过。
 4. 每隔一段时间主动核对一次 `lib.weapon.usableForCombat(state.equippedWeapon)`：
@@ -261,6 +317,8 @@
      换过去的路按阶段 1 的规矩走：**每段 ≤ 12 格、贴建筑与转角、随时能进屋关门，绝不是一条直线横穿。**
    · **不许**用「上一代民居翻空只有 0.3」当理由跳过客厅货架：那次的 0.3 是**漏翻**的结果，
      不是房型上限（见 G）。
+   · **0.5 级（棘轮扳手 / 木锤 / 煎锅）不算拿到了武器。** 它只让 `maxDamage` 好看一点，
+     `minDamage` 不过 0.9 线就是空手，仍然要为过线武器继续找。
 
    ⚠️ **改目标类型时必须按「动作类型」排序，不是按公里数排序**（第 62 代实测，见 H 与
    `knowledge/landmarks_day1.md` §六）：**废车场属于「要开菜单才有东西」的类型**（`containers.count === 0`、
@@ -289,7 +347,7 @@
 10. 6 秒（24 帧）还没拉开 = peel 在这块地上没用，这时才退回「能跑就跑」，
     而且优先朝**有门 / 有窗的方向**，不是朝空地。
 11. 脱身之后第一件事是**切断视线**（进屋关门 / 翻窗 / 绕转角），不是继续赶路。
-    距离拉到 5 米以上不代表甩掉了。
+    距离拉到 5 米以上不代表甩掉了。**进了屋就把门关上** —— 那一下就是 I 节那个安全窗口。
 
 ### 阶段 3：拿到武器之后
 
@@ -311,6 +369,13 @@
 - ❌ 在开阔街面奔跑拉怪（C / E：噪音半径极大，越跑越多）。
 - ❌ 把「墙外 0.8 米的直线距离」当贴身威胁（`lib.threats` 口径：只认 `targetsPlayer` /
   `meleeReachable` / 同屋）。慌了会朝墙里跑。
+- ❌ **在屋里、门已经关上、墙外僵尸全 `visible:false` 的时候还发任何「撤离 / 走远」的位移**
+  （I：第 62 代就是这么把 x 从 2134 推到 2139.45、`isOutside` 变回 true 的，
+  手上正在跑的 `transfer_item` 连着两次 `accepted:true` 都没落地）。
+  判据只调 `lib.threats.indoorSafe(raw)`，别自己拿 `distance` + `isOutside` 拍阈值。
+- ❌ 把 `accepted:true` 当成「东西已经进包」（I：动作可能还没落地就被 abort；回读 `inventory` 确认）。
+- ❌ **把 `minDamage 0.5` 的棘轮扳手 / `0.4` 的木锤当成「有武器了」**
+  （G：`maxDamage 1.0 / 0.9` 只是上限，判据线是 `minDamage ≥ 0.9`；拿到它们 guard 仍按空手处理）。
 - ❌ 不看 `doors.doors[].locked` 就发 `open`（F：unlock 异步落地，紧跟着的 open 会吃 409 locked）。
 - ❌ 在 `climbable:false` 的楼上指望翻窗（F：building 18 四扇窗全 false，唯一出口是那扇 exterior 门）。
 - ❌ 只把 livingroom 的台面抽屉翻完就出屋（F + G：kitchen / bathroom / laundry 与 **客厅货架 / 衣柜 / 车库**
@@ -362,6 +427,14 @@
   僵尸总量上百（第 62 代：59 起涨，E 方向 5 只 4.35 米 / S 方向 6 只 7.66 米全 `targetsPlayer`，
   `guard` 连发两次 `unarmed_exit_run`，`endurance 1.0 → 0.99`）。
   → 立刻停：这片场地**快照里没有可翻的东西**。换地方（找有 `containers[]` 的屋檐），不要再来一排。
+- **签名 7 · 进屋就被拽出去**（第 62 → 63 代新增）：`enter_building` 回报「状态确认室内、门已经关上」，
+  紧接着 `transfer_item` / 交互连着回 `accepted:true` 但 `inventory` 件数不变，
+  黑盒里出现「打断了一个正在进行的长动作 `unarmed_exit_run`」，`state.isOutside` 变回 `true`、
+  `x` 从 2134 跳到 2139.45，而 `nearestZombies` 的最近两只都是 `visible:false`。
+  → 这不是「搬不动」，是**反射把人推回街上**。第 63 代起判据在 `lib.threats.indoorSafe`：
+  室内且每只威胁都隔墙时反射不再发任何外出位移（`reason` = `indoor_walled_off_hold`）。
+  如果你看到这一签名仍然出现，先回读 `state.nearestZombies` 有没有一只 `visible:true` 且贴着
+  （≤ 1.7 米）或 `sameRoom:true` —— 那是有意保留的贴身档，不是 bug。
 
 ---
 
@@ -371,8 +444,12 @@
 | --- | --- | --- |
 | 手里算不算「有武器」 | `COMBAT_RULE.minDamage = 0.9`（只认 minDamage） | `lib/weapon.js` |
 | 这一下能砍多疼 | `lib.weapon.killPowerOf(item)` = minDamage（**不是** `meleeScore`） | `lib/weapon.js` |
+| 0.5 级的扳手 / 木锤 / 煎锅算不算武器 | **不算**：`minDamage 0.5 / 0.4` 不过 0.9 线，`usableForCombat` false，guard 仍按空手处理、仍会 `unarmed_exit_run`；只能当推倒踩头的辅助 | `lib/weapon.js` + 本文 G |
+| 真正过线的武器长什么样 | `minDamage ≥ 0.9`：消防斧 / 撬棍 / 杠铃 1.8 这一档 | `lib/weapon.js` + `knowledge/first_weapon.md` |
 | 某个房型出不出武器 | **翻到底**（含 `shelves` / `wardrobe` / `locker` / 车库）之后再判，不许用单件弱武器反推 | 本文 G + `knowledge/first_weapon.md` |
 | 该不该换目标房型 | 连续 2~3 栋**翻到底**的最高 `killPowerOf` < 0.9 → 按「消防局 → 车库/工具棚 → 另一类民居 → 废车场」加权 | 本文 G + H |
+| 屋里关门算不算安全 | `lib.threats.indoorSafe(raw)` / `indoorVerdict(raw)`：`isOutside === false` 且**每一只**威胁都隔墙（`visible:false`、`sameBuilding:false`、别的楼层；没有同屋 / 够得到 / 贴窗的） | `lib/threats.js`（贴线取自 `lib/reach.js`） |
+| 隔墙判据里的贴身线 | `lib.armReach()` / `lib.ARM_REACH` = 1.7 米（`visible:true` 且距离 ≤ 它就不算隔墙） | `lib/reach.js` |
 | 这片场地有没有可翻的东西 | `containers.count === 0` **且** `doors.count === 0` 持续多帧 = 没有，立刻换地方 | 本文 H + `knowledge/landmarks_day1.md` §六 |
 | 车里有没有东西 | `containers` 的 `includeVehicles` 恒为 `false`，只能用 `interact_invoke` 探菜单（`path` 从 **1** 起） | 本文 H |
 | 露天场地能待多久 | 以「最近 `exterior:true + locked:false` 入口格数 D」为单位；`D > 15` 不进场 | 本文 H |
@@ -439,6 +516,18 @@
 4. 等手里有 ≥ 0.9 的武器，才允许顺路回来用 `interact_invoke` 逐车探后备箱（`path` 从 1 起），
    而且那时也仍然按「最近入口格数 D ≤ 15」定停留预算。
 
+第五个现况（第 62 代，已经进屋、门也关上了，空手，站在 `hall`）：
+`state.isOutside === false`、`x/y = 2134/5909`、门在 (2133,5908)，
+`nearestZombies` 最近三只是 5.01 米 `visible:false`、5.93 米 `visible:false`、11.59 米 `visible:true`。
+
+1. **这一帧是安全窗口，不是撤离信号。** `lib.threats.indoorSafe(raw)` 为真（三只里没有一只同屋、
+   没有一只够得到、最近的两只都 `visible:false`）→ 反射不发任何外出位移（见 I 节）。
+2. 该做的是**连着把屋里的事做完**：`transfer_item` 拿货架上的武器 → 回读 `inventory` 确认落地 →
+   `equip_weapon`；需要包扎就当场包；技能自己也不要发 `nav_*` 长位移（那同样会 abort 搬运）。
+3. 回读武器时只认 `minDamage`：0.5 的扳手不算到手，继续翻剩下的容器（G 条）。
+4. 什么时候再出门：等墙外僵尸散了、或者必须换楼时，先 `door_toggle` 开门再 `nav_goto`，
+   别在屋里朝任何方向发长位移 —— 那会被门框吃掉，也可能把身体重新带到街上。
+
 ---
 
 ## 留给下一代核对的开口
@@ -463,7 +552,7 @@
   这是**判据的假阴性**，不是空手。下一代要想清楚：握上那一刻从哪个字段拿 minDamage 才可靠
   （容器里的 `weapon.minDamage`？还是换手时留一份读数？），别让守卫/战术因为缺字段判错。
 - **民居武器产出这条已经从「个案」升级成「错结论 + 反证」：** 现在唯一的准确说法是
-  「翻到底才判」，样本量仍然很小（第 53 代半栋楼 0.3 / 第 54 代同一栋客厅货架 1.8）。
+  「翻到底才判」，样本量仍然很小（第 53 代半栋楼 0.3 / 第 54 代同一栋客厅货架 1.8 / 第 62 代扳手 0.5）。
   下一代要把「每栋楼**翻到底**之后的最高 `killPowerOf`」当成常规遥测记下来
   （楼 id、房间列表、容器数、有没有 `shelves` / `wardrobe` / `locker`、最高 minDamage），
   凑到 5~10 栋才有资格谈「哪类房型出什么武器」。详见 `knowledge/first_weapon.md`。
@@ -473,3 +562,9 @@
   （不同车型可能顺序不同）。在补上之前，**废车场一律按 H(b) 的「有武器后顺路」处理**。
 - **露天场地的停留预算（D 单位）目前只有 1 个样本**（第 62 代：`D` 未点出、`sectors` W/SW/NW 9 格 `low_fence`）。
   下一代要把「进场前先点出最近 `exterior:true + locked:false` 的门并记 D」当成固定第一步，凑几组 D 值。
+- **室内安全窗口目前只有 1 个完整样本**（第 62 代：进屋关门后被 `unarmed_exit_run` 拽回街上，
+  `x` 2134 → 2139.45）。第 63 代改完之后要回读两件事：
+  ① 进屋关门后 `reason` 里是否出现 `indoor_walled_off_hold`（= 反射真的闭嘴了）；
+  ② `transfer_item` 之后 `inventory` 件数有没有真的涨（= 动作跑完了）。
+  另外要留意「窗玻璃被打破 / 门被撞开之后 `visible` 会不会重新变 true」——
+  如果会，`lib.threats` 那套判据天然就跟着放行撤离，不用改代码，但要在实测里确认一次。
