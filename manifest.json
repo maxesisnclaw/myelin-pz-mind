@@ -112,9 +112,9 @@
       "summary": "两个反射各自下发 bandage 且各自计数，导致 ISApplyBandage 永远被重启（progress 卡 0.1、health 100→69）。把「检测 currentActions 里已有 Bandage 动作」与「下发后至少 30 tick 冷却」合并成一个共享闸门，供 guard 与 tactics …"
     },
     "lib/stance.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第63代死因根因：被 3 只以上僵尸围住时 guard 每个快照都返回 interrupt:true 并下发一个全新的 combat_stance peel_retreat，每次都把上一个甩怪姿态重启，60Hz cerebellum 从未获得持续执行，身体在 (1977,6171) 冻结 18 秒，尸群 4→9 只把…"
+      "summary": "第 64 代死因：control.intent 已是 null（姿态早已熔断/失败），但 currentStance() 回退读 control.combat.stance 的残留值，stanceGate 因此永远返回 same=true，guard/tactics 一律 hands off，motion 又因 4.…"
     },
     "lib/metrics.js": {
       "version": 1,
