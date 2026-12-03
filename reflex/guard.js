@@ -1,5 +1,5 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 47 代：修掉「打↔逃」自锁死循环）。
+ * reflex/guard.js —— 贴脸保命反射（第 48 代：把 lib/ui.js 的 uiReflex 接回最前面）。
  *
  * ── 前几代修掉的账（保留，别回退）──────────────────────────────
  * 第 41 代：0.28–0.6 米连咬 5 秒，guard 每帧重发 nav_head 并 abort 自己的移动，
@@ -37,7 +37,7 @@
  * （mayTradeBlows 卡 70 血，cornered 卡 latch），只剩「发起一次走不动的逃跑」。
  * 站在四面墙里被咬，比挥斧头的期望损失大得多。
  *
- * 这一版的三处改动：
+ * 第 47 代的三处改动：
  *   1. 锁存持久化：guardEscapeBlocked 只在**真的挪动了**或接触解除时清零，
  *      绝不在下发姿态的那一帧自我清空（这就是死循环的引信）。
  *   2. 单一时间轴：cornered 只走 corneredPhase（打 2 秒 → 逃 2 秒），
@@ -45,8 +45,25 @@
  *   3. 无路可逃就还手：逃跑窗口里 lib.flee.escape 给不出方向时，
  *      不再返回空动作干耗，而是退回 clear_pocket 老实打（挥斧胜过站着挨咬）。
  *
+ * ── 第 48 代要修的账：lib/ui.js 写好了，没人调用，等于白写 ─────────────
+ * 观众看到屏幕上一直挂着 SurvivalGuide 弹窗没人关。lib/ui.js 早就有完整的
+ * uiReflex（解暂停 + 关阻塞弹窗 + 保护背包/快捷栏 HUD，多层证据合取），
+ * 但 guard 复位后没把它接回去。现在 step 的**第一件事**就是问 uiReflex：
+ *   ① 返回有效 action → 立刻 return { interrupt:true, reason:"ui_blocked", action }，
+ *      不再往下跑僵尸扫描和任何战斗/移动判定。理由很硬：暂停时引擎不推进时间，
+ *      弹窗挡着时右键菜单点不动 —— 这两件事下层的打与跑全是空转，抢了方向盘也没用。
+ *   ② 抛错、返回空、或 action 不是带 name 的对象 → **静默继续**，UI 这一层绝不
+ *      打断正常反射（一条绑错字段的弹窗不该让人站着被咬）。
+ *   ③ interrupt:true 是本代新增的语义，但没破坏原有约定：命中时本帧只下发 ui_action
+ *      （带外操作，不驱动机器人身体），同时清掉技能可能留下的阻塞动作；
+ *      未命中时这一层连一个字段都不写，下面所有 interrupt/action 语义逐字不变。
+ * 调用点放在 scan() 之前：命中时连那唯一一次僵尸循环都省掉，5ms 预算更宽。
+ * memo 在极少数缺失的情况下给 uiReflex 一份一次性账本，好让防抖计数一定落在
+ * lib/ui 自己的模块级兜底上 —— 否则丢了账本就会 4Hz 连发关窗。
+ *
  * ── 性能（5ms 硬预算）─────────────────────────────────────────
- * 整帧只扫一遍 nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 /
+ * UI 层：只在 raw.ui 有字段时扫一遍 windows（现场 9 条），命中即返回。
+ * 僵尸层：整帧只扫一遍 nearestZombies：一次循环同时算出 nearest / 2.5 米内只数 /
  * 1.3 米内只数 / 最近那只是否倒地或近战可达，不再反复调 hostilesWithin。
  * 帧账本全是常数级读写，没有循环、没有数组重建。
  *
@@ -338,8 +355,48 @@ function corneredPhase(memo, raw) {
   return "fight";
 }
 
+/**
+ * 第 48 代：UI 平面兜底 —— 本帧第一件事。
+ *
+ * 全部判定都委托给 lib.ui.uiReflex（解暂停 + 关阻塞弹窗 + 保护背包/快捷栏 HUD），
+ * 本函数只做三件收窄的事：
+ *   ① 找不到 lib.ui（旧桥 / 加载顺序异常）→ null，静默跳过；
+ *   ② 抛错 / 返回 null / 返回的对象里没有带 name 的 action → null，静默跳过
+ *      （一条绑错字段的弹窗不该让人站着被咬）；
+ *   ③ 拿到有效 action → 翻成 guard 的出口形状 { interrupt:true, reason:"ui_blocked", action }。
+ *      ui_action 是带外操作，不驱动机器人身体，所以抢这一帧不会顶掉任何路线。
+ * 除 uiReflex 自己的防抖账本（写在 memo 上，键名以 ui 开头，与 guard 的账本不撞）外，
+ * 这里不改任何状态。
+ */
+function uiInterrupt(raw, memo) {
+  if (typeof lib === "undefined" || !lib || !lib.ui) return null;
+  const reflex = lib.ui.uiReflex;
+  if (typeof reflex !== "function") return null;
+
+  let verdict = null;
+  try {
+    verdict = reflex(raw, memo);
+  } catch (error) {
+    return null; // 抛错一律降级为「这一帧不碰 UI」，绝不打断正常反射。
+  }
+  if (!verdict || typeof verdict !== "object") return null;
+
+  const action = verdict.action;
+  if (!action || typeof action !== "object") return null;
+  if (typeof action.name !== "string" || action.name === "") return null;
+
+  return { interrupt: true, reason: "ui_blocked", action: action };
+}
+
 export function step(view, raw, mem) {
+  // memo 缺失时给 lib.ui 一份一次性账本：它优先读 mem 再读模块级兜底，
+  // 这样防抖计数一定落在它自己那份兜底上，不会变成 4Hz 连发关窗。
   const memo = mem || {};
+
+  // ① 最高优先级：暂停 / 阻塞弹窗。放在僵尸扫描之前 —— 命中时本帧根本不需要知道僵尸在哪。
+  const uiBlocked = uiInterrupt(raw, memo);
+  if (uiBlocked !== null) return uiBlocked;
+
   const info = scan(raw, view);
 
   if (info.nearest < ARM_REACH) {

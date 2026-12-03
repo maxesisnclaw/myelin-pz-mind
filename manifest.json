@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 43,
+      "version": 44,
       "revertCount": 3,
-      "summary": "第 47 代死因黑盒定位：「退无可退就还手」的守卫标志在被下发战斗姿态的同一帧被清掉，导致 cornered 每两帧翻转一次，guard 在 combat_stance 与 nav_head 之间以约 0.5 秒周期互相 abort，人全程站在 0.49 米不动、被咬成 7 处伤。改成持久锁存 + 单一时间轴 + 无…"
+      "summary": "lib/ui.js 里完整的 uiReflex（解暂停 + 关阻塞弹窗 + 保护背包/快捷栏 HUD）在 guard 复位后没有被调用，观众看到 SurvivalGuide 弹窗一直挂在屏幕上。在 reflex/guard.js 的 step 最开头（僵尸扫描之前）接入：uiReflex 返回有效 action 时立…"
     },
     "reflex/tactics.js": {
       "version": 13,
