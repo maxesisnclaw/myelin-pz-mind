@@ -242,9 +242,9 @@
       "summary": "现场证据：control.armed=false、intent=null、paused=false 时 transfer_item 仍返回 ok:true 并真的把牛奶/干酪/烤肠/塔克饼搬进背包，而各技能里各抄一份的 bridgeDown 把 armed===false 当硬停，导致 fridge_grab 提前 …"
     },
     "skills/grab_bag.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "grab_bag 把 control.armed === false 当硬停判据（第 46 行附近直接 ctx.done 收队），而现场 armed 一直是 false 时 transfer_item / equip_weapon / interact_invoke 全部被接受并真的落地（黄油、剁肉刀都到手）。改为全…"
+      "summary": "钥匙圈（category=Container、capacity=1、canBeEquipped=null、挂在 base:belt）被旧判据 isCarrier 当成背包候选，整趟 wear_item 全撞 not_equippable，负重上限依旧 12。改为 reviewCarrier 四条硬线：有可读 capa…"
     },
     "skills/stock_dressings.js": {
       "version": 1,
