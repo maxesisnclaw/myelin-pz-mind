@@ -297,9 +297,9 @@
       "summary": "修正上一版第九节结尾误粘进去的一句乱码文字（俄文夹杂英文残句），把报账口径重写成干净的两条：N 是 equipped 真的由 true 变 false 的件数、M 是回读到的 Base.RippedSheets 新增条数，并强调不许拿背包布条总数或「发起过撕的动作」冒充。其余实测结论与 6 米安全线保持不变。"
     },
     "lib/reach.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 62 代实测：control.intent === null、leaseRemainingMs === 0（cerebellum 手上没有任何租约），而 control.combat 仍挂着 stance:\"clear_pocket\" / phaseName:\"peel\" / targetId:-1 的残留，最近…"
+      "summary": "第 63 代现场：march 连续 10 段报「被近距离战斗打断」，而 control.combat.stance=clear_pocket/finish、targetId=11413 在 47.84 米外根本不在 nearestZombies 里，armed=false、intent=null、lease=0。li…"
     },
     "knowledge/long_haul.md": {
       "version": 1,
