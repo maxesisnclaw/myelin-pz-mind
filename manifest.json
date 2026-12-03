@@ -52,9 +52,9 @@
       "summary": "旧逻辑在有导航意图时仍反复下发 nav_head{dist:12}，导致整代 nav_goto/nav_head 全部 nav_failed、位移方向与目标相反、永远进不了建筑。改为：存在活着的 intent/导航器移动/未完成 activeMove 时无条件 return null 并记录 anchor；只有身体真…"
     },
     "reflex/tactics.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "tactics.js 的血量/体力阈值此前被拉到与 guard 同级的 80/55，且 staminaFloor 手写 0.25 小数；统一改为 lib.healthPct/lib.endurancePct 的百分数阈值 65/35（tactics 管中距离，比 guard 贴脸标准宽），并用 lib.toRatio…"
+      "summary": "tactics_peel 写死 distance:22，peel_retreat 实测一次甩出 14~25 格；触发判据又只看「4.8m 内有僵尸追」，不看是否有活的导航意图，导致门口反复被抛走、整代下午进不了建筑。改为 distance 6，并在有导航租约（含 4s 宽限，覆盖分段导航的缝隙）且最近追击者 >3.0…"
     },
     "skills/combat_engage.js": {
       "version": 2,
