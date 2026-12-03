@@ -270,6 +270,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 53 代只翻了 kitchen/laundry 就写下「民居武器上限 0.3」的结论并已进知识库；第 54 代在同一栋出生屋（building 18）客厅货架 obj:2149,6092,0:2:0 上实测到杠铃 minDamage 1.8 并成功握上（Base.BarBell 15/15）。新增本文件把这条反驳…"
+    },
+    "knowledge/armed_vs_unarmed.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 54 代握着杠铃（minDamage 1.8，过 0.9 致死线）却在 0.42~0.82 米之间连发 nav_head、7 秒净位移 0，生命 100%→43.4%、8 处流血感染、击杀 0；原因是反射层「lethal 就跳过 peel」「挪不动 8 帧才还手」「2.5 米内只许一只」三条互锁，致死武器这张牌一…"
     }
   }
 }
