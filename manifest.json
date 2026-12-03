@@ -87,9 +87,9 @@
       "summary": "三处修复：1) spentBandages() 只挑 fullType 含 \"Blood\" 的绷带，现场脚上那条普通 Base.Bandage_LeftFoot 被漏掉，改为 equipped===true 且 clothing.bodyLocation 含 bandage 即候选，再用 bandageLife<=0…"
     },
     "skills/fill_water.js": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "lib/menu.js 的导出名统一加了 menu 前缀（扁平命名空间，不存在 lib.menu 子对象）。技能同步改成 lib.menuWorldTarget / lib.menuScan / lib.menuScore，并清掉已经失效的 sleepIfNone 参数。"
+      "summary": "fill_water 完全没有桥状态检查，也没有 armed 提示：游戏暂停时仍把 12 格 × 60 项探针全跑一遍并报「附近没找到能取水的世界物体」，把桥没在听写成没有水源。补上与 fridge_grab / grab_bag 一致的 lib.bridge 用法：出发前 bridgeDown 只认 control…"
     },
     "lib/menu.js": {
       "version": 4,
