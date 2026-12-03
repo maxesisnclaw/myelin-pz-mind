@@ -139,6 +139,27 @@ export const SKILL_META = {
   }
 };
 
+/* ══ 协程的 5ms 硬预算（第 58 代，崩在 execution exceeded 5 ms 之后画下的红线）══
+ *
+ * 协程里**每两个 yield 之间**就是一个同步片，软层只给它 5 毫秒；超了就从 #next
+ * 里抛出来，整条技能在半路当场死掉（本代实测：室内厨房、附近 10 个容器、
+ * 僵尸 5.6 米，params {tearWorn:true, tearWornRange:6} 跑到一半崩）。
+ *
+ * 所以规矩只有一条，写在这里给后面每一代看：
+ *   **任何圈数会随「容器数」或「物品数」增长的循环，都必须自带 yield 心跳。**
+ * 心跳就是一声空浮字 ctx.emit("", "act")：只打一个字、不碰身体、不花钱，
+ * 但它把 5ms 预算切成一段一段，让超时永远有出口。
+ *
+ * 本文件的具体用法：
+ *   · 扫容器：每 HEARTBEAT_BOXES 个容器让出一帧；
+ *   · 扫物品 / 背包候选：每 HEARTBEAT_ITEMS 件让出一帧；
+ *   · 排序（量级同样会随容器涨）单独占一片：先心跳，再排序；
+ *   · 等待异步落地（settle）一拍一次 yield，并且每一拍只取一次快照。
+ * 谁往这里加遍历，谁负责加心跳 —— 「一段不 yield 的长循环」已经把我们弄崩第三次了。
+ */
+const HEARTBEAT_BOXES = 4;
+const HEARTBEAT_ITEMS = 8;
+
 /** 「撕开衣服」「解除装备」「穿上」的菜单函数名稳定，索引每次都漂 —— 只认这三个名字。 */
 const TEAR_FN = "ISInventoryPaneContextMenu.OnNewCraft";
 const UNEQUIP_FN = "ISInventoryPaneContextMenu.onUnEquip";
@@ -269,6 +290,15 @@ function tileText(value) {
   return String(Math.round(number * 10) / 10);
 }
 
+/**
+ * 这一拍（这个逻辑步骤）的**唯一**快照。
+ * 第 58 代规矩：进来时取一次，把值当参数往下传；绝不在嵌套循环里反复调 ctx.raw() ——
+ * 每次取快照都要走一遍整包数据，叠在长循环里就是 5ms 预算的隐形缺口。
+ */
+function snapshotOf(ctx) {
+  return ctx.raw() || {};
+}
+
 /* ── 判据：什么算布、什么能撕（一律问 lib，本文件不另抄词表）──── */
 
 /** 这件东西能不能**现在**拿来包伤口（引擎承认的绷带 / 布条）。 */
@@ -365,7 +395,7 @@ function conditionOf(item) {
   return Number.isFinite(value) ? value : 999;
 }
 
-/* ── 快照读取：背包 / 容器 / 僵尸 ─────────────────────────────── */
+/* ── 快照读取：背包 / 容器 / 僵尸（全部只吃传进来的快照，不自己取）──── */
 
 function carriedList(raw) {
   return listOf(((raw || {}).inventory || {}).items);
@@ -501,19 +531,25 @@ function makeBudget() {
 }
 
 /**
- * 静默推进若干回合，直到 condition() 为真。只打空浮字、绝不碰身体
- * （搬运 / 撕布 / 脱衣这类异步动作进行中，任何下发身体的意图都会把它顶掉）。
+ * 静默推进若干回合，直到 condition(rawNow) 为真。
+ * 只打空浮字、绝不碰身体（搬运 / 撕布 / 脱衣这类异步动作进行中，
+ * 任何下发身体的意图都会把它顶掉）。
+ *
+ * 第 58 代重写（崩溃现场就在这一条路上）：**完全本地的生成器**，
+ * 不再委托 lib.waitUntil —— 也不指望别的模块替我们让帧。
+ * 每一拍：先 yield 一声空浮字把 5ms 预算切段，再取**这一拍唯一一次**快照，
+ * 把它当参数交给 condition（condition 自己不再调 ctx.raw()）。
+ * 开头那一次预检是为了保住旧语义：条件本来就成了就一帧都不白等。
  */
 function* settle(ctx, rounds, condition) {
   const total = Math.max(1, Math.round(numOf(rounds, 1)));
-  if (typeof lib.waitUntil === "function") {
-    return yield* lib.waitUntil(ctx, condition, total);
-  }
+  const check = typeof condition === "function" ? condition : null;
+  if (check && check(snapshotOf(ctx)) === true) return true;
   for (let index = 0; index < total; index += 1) {
-    if (typeof condition === "function" && condition()) return true;
     yield ctx.emit("", "act");
+    if (check && check(snapshotOf(ctx)) === true) return true;
   }
-  return typeof condition === "function" ? Boolean(condition()) : false;
+  return false;
 }
 
 /* ── 菜单：探针只读扫描 + 只点 fn 完全匹配的那一项 ────────────── */
@@ -677,16 +713,19 @@ function* findMenuIndex(ctx, target, budget, options, wanted) {
  *   · skippedThreat === true 表示动手前发现僵尸进了 6 米，这件主动放弃。
  *   · 验收口径（第 57 代）：背包里 Base.RippedSheets 件数变多，或者那件布整体消失。
  *     gained 是**真实新增的布条条数**（可能因为形态漂移回读到 0，这时不虚报 1）。
+ *
+ * 第 58 代：rawIn 是调用方这一圈已经取好的快照（一步一次，别再自己重复取）；
+ * 动手前那一次「最后看一眼僵尸」是紧随探针之后的独立步骤，才另取一次快照。
  */
-function* tearOne(ctx, item, options, budget) {
+function* tearOne(ctx, item, options, budget, rawIn) {
   const itemId = Number(item && item.id);
   if (!Number.isFinite(itemId) || itemId <= 0) {
     return { ok: false, gained: 0, reason: "这件布没有可用 id，撕不了" };
   }
-  const baseline = ctx.raw() || {};
+  const head = rawIn && typeof rawIn === "object" ? rawIn : snapshotOf(ctx);
   const before = {
     id: itemId,
-    strips: stripCount(baseline)
+    strips: stripCount(head)
   };
   const target = itemTarget(itemId);
 
@@ -702,7 +741,7 @@ function* tearOne(ctx, item, options, budget) {
   }
 
   // 动手前最后看一眼：僵尸进 6 米就这件不撕（每件撕之前都必须过这一关）。
-  const beforeTear = ctx.raw() || {};
+  const beforeTear = snapshotOf(ctx);
   if (threatNear(beforeTear)) {
     return {
       ok: false,
@@ -724,8 +763,7 @@ function* tearOne(ctx, item, options, budget) {
 
   let outcome = { ok: false, gained: 0 };
   const rounds = Math.max(12, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-  yield* settle(ctx, rounds, function () {
-    const rawNow = ctx.raw() || {};
+  yield* settle(ctx, rounds, function (rawNow) {
     const gained = Math.max(0, stripCount(rawNow) - before.strips);
     const gone = !hasItemId(rawNow, before.id);
     if (gained > 0 || gone) {
@@ -754,7 +792,7 @@ function* tearOne(ctx, item, options, budget) {
  *   state = "failed" 没能穿回去 —— 收尾必须如实说「身上少一件防护」。
  */
 function* wearBack(ctx, itemId, options, budget) {
-  const flag = equipFlagOf(ctx.raw() || {}, itemId);
+  const flag = equipFlagOf(snapshotOf(ctx), itemId);
   if (flag === null) return { ok: true, state: "gone", text: "那件已经撕没了，不用穿回" };
   if (flag === true) return { ok: true, state: "worn", text: "还穿在身上" };
 
@@ -770,8 +808,8 @@ function* wearBack(ctx, itemId, options, budget) {
     });
     if (result && result.ok === true) {
       const rounds = Math.max(6, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-      const done = yield* settle(ctx, rounds, function () {
-        return equipFlagOf(ctx.raw() || {}, itemId) === true;
+      const done = yield* settle(ctx, rounds, function (rawNow) {
+        return equipFlagOf(rawNow, itemId) === true;
       });
       if (done === true) return { ok: true, state: "worn", text: "已经穿回去（onWearItems）" };
     }
@@ -784,8 +822,8 @@ function* wearBack(ctx, itemId, options, budget) {
     return { ok: false, state: "failed", text: "没能穿回去（" + describeCallError(second) + "）" };
   }
   const rounds = Math.max(6, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-  const done = yield* settle(ctx, rounds, function () {
-    return equipFlagOf(ctx.raw() || {}, itemId) === true;
+  const done = yield* settle(ctx, rounds, function (rawNow) {
+    return equipFlagOf(rawNow, itemId) === true;
   });
   if (done === true) return { ok: true, state: "worn", text: "已经穿回去（wear_item 兜底）" };
   return { ok: false, state: "failed", text: "没能穿回去（回读 equipped 还是 false）" };
@@ -804,6 +842,8 @@ function* wearBack(ctx, itemId, options, budget) {
  *   removed     —— 这一趟真的把这件从身上脱下来了吗（收尾「脱了 N 件」里的 N）；
  *   gained      —— 真的回读到的布条新增条数；
  *   wornBack    —— "none"（没脱 / 撕成功不用穿）| "worn" | "gone" | "failed"。
+ *
+ * 第 58 代：每一步只取一次快照（head → 脱后 → 撕前），不再在同一步里反复调 ctx.raw()。
  */
 function* tearWornOne(ctx, item, options, budget) {
   const itemId = Number(item && item.id);
@@ -819,7 +859,8 @@ function* tearWornOne(ctx, item, options, budget) {
   let removed = false;
 
   // 一、还穿着就先脱 —— 只有 fn 完全等于 onUnEquip 才点它。
-  const wornNow = equipFlagOf(ctx.raw() || {}, itemId);
+  const head = snapshotOf(ctx);
+  const wornNow = equipFlagOf(head, itemId);
   if (wornNow === null) {
     return {
       ok: false, gained: 0, removed: false, wornBack: "none",
@@ -827,11 +868,10 @@ function* tearWornOne(ctx, item, options, budget) {
     };
   }
   if (wornNow === true) {
-    const rawBefore = ctx.raw() || {};
-    if (wornThreatNear(rawBefore, range)) {
+    if (wornThreatNear(head, range)) {
       return {
         ok: false, gained: 0, removed: false, wornBack: "none", skippedThreat: true,
-        reason: "最近僵尸 " + tileText(nearestZombie(rawBefore)) + " 米（不到 "
+        reason: "最近僵尸 " + tileText(nearestZombie(head)) + " 米（不到 "
           + tileText(clampNum(range, WORN_RETREAT_RANGE, WORN_RETREAT_RANGE, 40)) + " 米），不脱"
       };
     }
@@ -858,8 +898,8 @@ function* tearWornOne(ctx, item, options, budget) {
       };
     }
     const offRounds = Math.max(10, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-    const offDone = yield* settle(ctx, offRounds, function () {
-      return equipFlagOf(ctx.raw() || {}, itemId) === false;
+    const offDone = yield* settle(ctx, offRounds, function (rawNow) {
+      return equipFlagOf(rawNow, itemId) === false;
     });
     if (offDone !== true) {
       return {
@@ -871,7 +911,7 @@ function* tearWornOne(ctx, item, options, budget) {
   }
 
   // 二、脱完（或本来就脱着）之后：重新取基线、**重新探菜单**，绝不复用旧索引。
-  const beforeStrips = stripCount(ctx.raw() || {});
+  const beforeStrips = stripCount(snapshotOf(ctx));
   const tearEntry = yield* findMenuIndex(ctx, target, budget, options, TEAR_FN);
   if (!tearEntry) {
     const back = yield* wearBack(ctx, itemId, options, budget);
@@ -882,7 +922,7 @@ function* tearWornOne(ctx, item, options, budget) {
   }
 
   // 动手前最后确认一次僵尸距离：每件撕之前都必须过 6 米这一关。
-  const beforeTear = ctx.raw() || {};
+  const beforeTear = snapshotOf(ctx);
   if (wornThreatNear(beforeTear, range)) {
     const back = yield* wearBack(ctx, itemId, options, budget);
     return {
@@ -914,10 +954,9 @@ function* tearWornOne(ctx, item, options, budget) {
   // 三、回读验收：背包里 Base.RippedSheets 变多，或整件衣服消失。
   let outcome = { ok: false, gained: 0 };
   const rounds = Math.max(12, Math.round(numOf(options && options.confirmRounds, DEFAULT_CONFIRM)));
-  yield* settle(ctx, rounds, function () {
-    const rawNow = ctx.raw() || {};
+  yield* settle(ctx, rounds, function (rawNow) {
     const gained = Math.max(0, stripCount(rawNow) - beforeStrips);
-    const gone = !hasItemId(rawNow, beforeTear.id === undefined ? itemId : itemId);
+    const gone = !hasItemId(rawNow, itemId);
     if (gained > 0 || gone) {
       outcome = { ok: true, gained: gained };
       return true;
@@ -935,10 +974,17 @@ function* tearWornOne(ctx, item, options, budget) {
   };
 }
 
-/** 下一步该脱哪件：只挑引擎标了可撕、没护甲、不是鞋帽手套的那件，最不值钱的优先。 */
-function nextWornCandidate(raw, tried) {
+/**
+ * 下一步该脱哪件：只挑引擎标了可撕、没护甲、不是鞋帽手套的那件，最不值钱的优先。
+ *
+ * 第 58 代：生成器。圈数随背包件数增长，所以每 HEARTBEAT_ITEMS 件让出一帧。
+ */
+function* nextWornCandidate(ctx, raw, tried) {
   let pick = null;
+  let seen = 0;
   for (const item of carriedList(raw)) {
+    seen += 1;
+    if (seen % HEARTBEAT_ITEMS === 0) yield ctx.emit("", "act");
     if (!item) continue;
     if (item.equipped !== true) continue;
     if (isArmoredCloth(item)) continue;
@@ -970,10 +1016,16 @@ function nextWornCandidate(raw, tried) {
  * 下一件该撕的：非穿着、带引擎可撕标记、且不是现成敷料（现成敷料直接用，不撕）。
  * 已经试过的键一律跳过。
  * 注意：脱下来没撕成的那件会在这里被重新捡到（字段已变成 rippable），下一趟先撕它。
+ *
+ * 第 58 代：生成器。圈数随背包件数增长，所以每 HEARTBEAT_ITEMS 件让出一帧
+ * （命中「物品档」立即 break 的那条快路保留，不必等心跳）。
  */
-function nextTearCandidate(raw, tried) {
+function* nextTearCandidate(ctx, raw, tried) {
   let pick = null;
+  let seen = 0;
   for (const item of carriedList(raw)) {
+    seen += 1;
+    if (seen % HEARTBEAT_ITEMS === 0) yield ctx.emit("", "act");
     if (!item) continue;
     if (item.equipped === true) continue;
     if (isDressing(item)) continue;
@@ -993,16 +1045,28 @@ function nextTearCandidate(raw, tried) {
 /**
  * 半径内值得为它走一趟的布：能直接包伤口的敷料（排最前），以及布料档。
  * 药片 / 消毒水这类「医用但不是布」的不拿，只计个数，收尾如实说跳过几件。
+ *
+ * 第 58 代：生成器（崩溃现场就在这条路上）。10 个容器 × 每个最多 6 件，
+ * 再叠上 lootTier 与正则，一个人闷头扫完就是 5ms 没了。所以：
+ *   · 每 HEARTBEAT_BOXES 个容器让出一帧；
+ *   · 容器里的物品每 HEARTBEAT_ITEMS 件也让出一帧（容器可能塞了十几件）；
+ *   · 排序量级同样随容器涨，单独占一片：先心跳，再 sort。
  */
-function clothPool(raw, radius) {
+function* clothPool(ctx, raw, radius) {
   const rows = [];
   const skipped = { medicalNotCloth: 0 };
+  let boxSeen = 0;
   for (const box of boxList(raw)) {
+    boxSeen += 1;
+    if (boxSeen % HEARTBEAT_BOXES === 0) yield ctx.emit("", "act");
     if (!box) continue;
     if (box.explored === false) continue;
     const distance = numOf(box.distance, Infinity);
     if (distance > radius) continue;
+    let itemSeen = 0;
     for (const item of listOf(box.items)) {
+      itemSeen += 1;
+      if (itemSeen % HEARTBEAT_ITEMS === 0) yield ctx.emit("", "act");
       if (!item) continue;
       if (item.equipped === true) continue;
       const base = {
@@ -1024,6 +1088,8 @@ function clothPool(raw, radius) {
       if (tier === "medical") skipped.medicalNotCloth += 1;
     }
   }
+  // 排序不跟扫描挤同一片预算。
+  if (rows.length > 1) yield ctx.emit("", "act");
   rows.sort(function (left, right) {
     if (left.kind !== right.kind) return left.kind === "dressing" ? -1 : 1;
     return left.distance - right.distance;
@@ -1077,11 +1143,14 @@ function* takeFromBox(ctx, entry, options, budget) {
   const path = yield* approachBox(ctx, entry, budget);
   if (!path.ok) return path;
 
+  // 一步一次快照：拿这件东西之前同型几件，用来到手后验收。
   const plan = {
     id: itemId,
     fullType: String((entry.item && entry.item.fullType) || ""),
-    before: typeCount(carriedList(ctx.raw() || {}), entry.item && entry.item.fullType)
+    before: 0
   };
+  plan.before = typeCount(carriedList(snapshotOf(ctx)), plan.fullType);
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!budget.take()) return { ok: false, reason: "步数用完了" };
     yield ctx.call("transfer_item", {
@@ -1089,8 +1158,8 @@ function* takeFromBox(ctx, entry, options, budget) {
       from: entry.box.containerKey,
       to: "inventory"
     });
-    const landed = yield* settle(ctx, options.confirmRounds, function () {
-      return landedInPack(ctx.raw() || {}, plan);
+    const landed = yield* settle(ctx, options.confirmRounds, function (rawNow) {
+      return landedInPack(rawNow, plan);
     });
     if (landed === true) return { ok: true };
   }
@@ -1132,17 +1201,15 @@ export function* run(params, ctx) {
   let wornGuardNote = "";
   let fullNote = "";
 
-  const stock = function () {
-    return dressingCount(ctx.raw() || {});
-  };
-  const needLeft = function () {
-    return Math.max(0, options.need - stock());
+  /** 还差几条 —— 只吃传进来的快照（快照一步取一次，见文件顶部的 5ms 规矩）。 */
+  const needLeftOf = function (raw) {
+    return Math.max(0, options.need - dressingCount(raw));
   };
 
   // 一、清点：够了就一步都不走 —— 这是本技能唯一的提前收工理由。
   //     注意：这里**不看 injuries**，没伤口从来不是退出的理由。
-  const startRaw = ctx.raw() || {};
-  const startStock = stock();
+  let rawNow = snapshotOf(ctx);
+  const startStock = dressingCount(rawNow);
   if (startStock >= options.need) {
     return ctx.done(
       "已经备够：背包里有 " + startStock + " 条布（目标是 " + options.need + " 条），不用再找"
@@ -1156,9 +1223,10 @@ export function* run(params, ctx) {
 
   // 二、就地撕：背包里本来就有的可撕布料，不用走路、几乎无声。
   let roundsA = 0;
-  while (needLeft() > 0) {
+  while (needLeftOf(rawNow) > 0) {
     // 保险丝：每圈开头先让出一帧，同一帧绝不转第二圈。
     yield ctx.emit("", "act");
+    rawNow = snapshotOf(ctx); // 这一圈唯一的快照
     roundsA += 1;
     if (roundsA > MAX_ROUNDS) {
       notes.push("就地撕布轮数撞到上限 " + MAX_ROUNDS + "，先收工");
@@ -1166,19 +1234,19 @@ export function* run(params, ctx) {
     }
     if (budget.left() <= 0) break;
 
-    const nowRaw = ctx.raw() || {};
-    if (threatNear(nowRaw)) {
-      const metres = tileText(nearestZombie(nowRaw));
+    if (threatNear(rawNow)) {
+      const metres = tileText(nearestZombie(rawNow));
       retreatNote = "最近僵尸 " + metres + " 米（不到 " + RETREAT_RANGE + " 米），收队";
       yield ctx.emit("僵尸 " + metres + " 米，先不撕布", "warn");
       break;
     }
 
-    const pick = nextTearCandidate(nowRaw, triedTear);
+    const pick = yield* nextTearCandidate(ctx, rawNow, triedTear);
     if (!pick) break;
     triedTear.add(pick.key);
 
-    const torn = yield* tearOne(ctx, pick.item, options, budget);
+    const torn = yield* tearOne(ctx, pick.item, options, budget, rawNow);
+    rawNow = snapshotOf(ctx);
     if (torn.ok === true) {
       tornCount += 1;
       tornStrips += torn.gained;
@@ -1195,8 +1263,9 @@ export function* run(params, ctx) {
   }
 
   // 三、翻箱：半径内找医疗 / 布料档的货，走过去 → 搬进包 → 回读确认 → 能撕就撕。
-  if (needLeft() > 0 && budget.left() > 0) {
-    const poolInfo = clothPool(ctx.raw() || {}, options.radius);
+  if (needLeftOf(rawNow) > 0 && budget.left() > 0) {
+    rawNow = snapshotOf(ctx); // 翻箱这一步单独取一次快照
+    const poolInfo = yield* clothPool(ctx, rawNow, options.radius);
     const pool = poolInfo.rows;
     skippedMedical += poolInfo.skipped.medicalNotCloth;
     if (pool.length === 0) {
@@ -1208,27 +1277,27 @@ export function* run(params, ctx) {
     const boxTried = new Set();
     let roundsB = 0;
     for (const entry of pool) {
-      if (needLeft() <= 0) break;
       // 保险丝：每圈开头先让出一帧。
       yield ctx.emit("", "act");
+      rawNow = snapshotOf(ctx); // 这一圈唯一的快照
       roundsB += 1;
       if (roundsB > MAX_ROUNDS) {
         notes.push("翻箱轮数撞到上限 " + MAX_ROUNDS + "，先收工");
         break;
       }
       if (budget.left() <= 0) break;
+      if (needLeftOf(rawNow) <= 0) break;
       if (boxTried.has(entry.key)) continue;
       boxTried.add(entry.key);
 
       const name = nameOf(entry.item);
-      const nowRaw = ctx.raw() || {};
-      if (threatNear(nowRaw)) {
-        const metres = tileText(nearestZombie(nowRaw));
+      if (threatNear(rawNow)) {
+        const metres = tileText(nearestZombie(rawNow));
         retreatNote = "最近僵尸 " + metres + " 米（不到 " + RETREAT_RANGE + " 米），翻箱收队";
         yield ctx.emit("僵尸 " + metres + " 米，先不翻箱", "warn");
         break;
       }
-      const left = capacityLeft(nowRaw);
+      const left = capacityLeft(rawNow);
       if (left !== null && left < entry.weight - 1e-6) {
         fullNote = "背包只剩 " + tileText(left) + " 公斤空位，塞不下 " + name;
         notes.push(fullNote);
@@ -1236,6 +1305,7 @@ export function* run(params, ctx) {
       }
 
       const taken = yield* takeFromBox(ctx, entry, options, budget);
+      rawNow = snapshotOf(ctx);
       if (!taken || taken.ok !== true) {
         boxFails += 1;
         notes.push("没拿进包 " + name + "（" + String((taken && taken.reason) || "未知") + "）");
@@ -1248,8 +1318,8 @@ export function* run(params, ctx) {
       yield ctx.emit("从容器拿到 " + name, "gain");
 
       // 布条类的当场撕开；现成敷料直接用，不撕。
-      if (needLeft() <= 0) continue;
-      const inHand = itemById(ctx.raw() || {}, entry.item.id);
+      if (needLeftOf(rawNow) <= 0) continue;
+      const inHand = itemById(rawNow, entry.item && entry.item.id);
       if (!inHand) {
         notes.push("拿到手的 " + name + " 又不见了");
         continue;
@@ -1259,13 +1329,14 @@ export function* run(params, ctx) {
         notes.push(name + " 拿在手上，但引擎没标可撕（没有 rippable / rippableWorn）");
         continue;
       }
-      if (threatNear(ctx.raw() || {})) {
-        const metres = tileText(nearestZombie(ctx.raw() || {}));
+      if (threatNear(rawNow)) {
+        const metres = tileText(nearestZombie(rawNow));
         retreatNote = "最近僵尸 " + metres + " 米（不到 " + RETREAT_RANGE + " 米），收队";
         yield ctx.emit("僵尸 " + metres + " 米，先不撕 " + name, "warn");
         break;
       }
-      const torn = yield* tearOne(ctx, inHand, options, budget);
+      const torn = yield* tearOne(ctx, inHand, options, budget, rawNow);
+      rawNow = snapshotOf(ctx);
       if (torn.ok === true) {
         tornCount += 1;
         tornStrips += torn.gained;
@@ -1285,30 +1356,31 @@ export function* run(params, ctx) {
   //     只有 tearWorn = true 才走这一程；false 时这一段一步都不执行，行为与旧版一致。
   let roundsW = 0;
   if (options.tearWorn) {
-    while (needLeft() > 0 && budget.left() > 0) {
+    while (needLeftOf(rawNow) > 0 && budget.left() > 0) {
       // 保险丝：每圈开头先让出一帧。
       yield ctx.emit("", "act");
+      rawNow = snapshotOf(ctx); // 这一圈唯一的快照
       roundsW += 1;
       if (roundsW > MAX_WORN_ROUNDS) {
         notes.push("撕身上衣物轮数撞到上限 " + MAX_WORN_ROUNDS + "，先收工");
         break;
       }
 
-      const nowRaw = ctx.raw() || {};
-      if (wornThreatNear(nowRaw, options.tearWornRange)) {
-        const metres = tileText(nearestZombie(nowRaw));
+      if (wornThreatNear(rawNow, options.tearWornRange)) {
+        const metres = tileText(nearestZombie(rawNow));
         wornGuardNote = "最近僵尸 " + metres + " 米（不到 " + tileText(options.tearWornRange) + " 米），一件衣服都没脱";
         yield ctx.emit("僵尸 " + metres + " 米，不脱衣服", "warn");
         break;
       }
 
-      const pick = nextWornCandidate(nowRaw, triedWorn);
+      const pick = yield* nextWornCandidate(ctx, rawNow, triedWorn);
       if (!pick) break;
       triedWorn.add(pick.key);
 
       const name = nameOf(pick.item);
       yield ctx.emit("脱下 " + name + " 准备撕", "act");
       const worn = yield* tearWornOne(ctx, pick.item, options, budget);
+      rawNow = snapshotOf(ctx);
       if (worn.removed === true) wornRemoved += 1;
 
       if (worn.skippedThreat === true) {
@@ -1335,7 +1407,7 @@ export function* run(params, ctx) {
   }
 
   // 五、收尾：口径一个字都不许含糊。
-  const endRaw = ctx.raw() || {};
+  const endRaw = snapshotOf(ctx);
   const total = dressingCount(endRaw);
   const strips = stripCount(endRaw);
   const loose = looseFabricCount(endRaw);

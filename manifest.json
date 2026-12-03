@@ -247,9 +247,9 @@
       "summary": "钥匙圈（category=Container、capacity=1、canBeEquipped=null、挂在 base:belt）被旧判据 isCarrier 当成背包候选，整趟 wear_item 全撞 not_equippable，负重上限依旧 12。改为 reviewCarrier 四条硬线：有可读 capa…"
     },
     "skills/stock_dressings.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "按本代当场验证的证据链把 tearWorn 通路做成真能跑的实现：(1) 新增 params.tearWornRange（默认 6 米、下限硬卡 6 米），脱之前与点撕之前各查一次僵尸距离；但注意 tearWorn 本身早已存在，本代真正修的是四处会静默失效的缺口：wearBack 原来只调 wear_item 原语…"
+      "summary": "本代实测以 {tearWorn:true, tearWornRange:6} 运行时报 execution exceeded 5 ms（位置 #next）：协程在两个 yield 之间的同步片里做了随快照规模增长的活。(1) settle() 曾优先委托 lib.waitUntil-式等待，现改为完全本地生成器，每拍…"
     },
     "skills/stop_bleeding.js": {
       "version": 1,
