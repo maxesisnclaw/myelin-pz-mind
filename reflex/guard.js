@@ -80,8 +80,27 @@
 //      快照 intent 为空，只看「此刻」会在缝隙里误判成没人开车，然后又 peel。
 // 只要它在开车、且最近的 fightable 还在 1.2 米以外，guard 就 return { interrupt:false }，
 // 一点方向盘都不碰，让翻窗/进屋走完；只有真贴到 1.2 米（伸手就能被咬）才仍然强制 peel。
-// 这一条只影响 peel：canFight、包扎闸门、幻觉口袋三处一字未改，8 格内站立僵尸 > 3 不许开打的
-// 拥挤判据照旧生效 —— 「别打断导航」绝不能被读成「允许在尸群里站着不动」。
+//
+// ── 第 70 代补丁（本段）：让位闸只加在 peel 分支是不够的，canFight 也必须挂同一道 ──────
+// 现场实测（本代室外开阔地）：search_area 在 (2130,6064) → (2126,6053) → (2144,6038) 之间
+// 被 guard_fight / guard_peel 连续打断，每次都是「8 格内只有 1~3 只、但 15 只在周围」的地形。
+// control.events 的序列是标准的自激振荡：
+//   guard 判 canFight（packNear===1 且 8 格内 standing<=3）→ 下发 clear_pocket(interrupt:true)
+//   → cerebellum 一进场就报 fuse too_many:2 立刻 disengaging
+//   → search_area / 进屋导航恢复 → guard 下一帧又判 canFight …… 一秒级抖动，整代一次没进过楼。
+// 根因：上一段的让位闸写在 7b（peel 分支之前），而 canFight 在它之前就 return interrupt:true 了，
+// 所以「导航正在把角色带向门口/窗口」这件事对开打分支完全不可见。
+// 修法（两处，都只动 canFight）：
+//   1) canFight 分支开头同样问 lib.navDriving：在开车、且 nearestFightableDist 仍 > 1.2 米
+//      （NAV_PEEL_FLOOR）→ 直接 return { interrupt:false }，把方向盘让给正在跑的导航/进屋技能；
+//      只有贴到 1.2 米以内才仍然允许开打或撤退。「别打断导航」= 不许抢方向盘，
+//      不是「允许在尸群里站着不动」：真正贴脸的那只照样走下面的 clear_pocket / peel。
+//   2) canFight 再加一条成群判据：threats.chasingWithin(12.0) > 2 —— 12 格内有超过 2 只
+//      正在追我的僵尸，一律不许开打。追我的那几只才是真会咬到我的；单只可清，成群必走。
+//      这一条补的是 standingWithin 的盲点：远处明明有一串在追，只要它们刚好站在 8 格线外，
+//      旧判据就会放行开打，然后 cerebellum 报 too_many 撤退 —— 与第 69 代同样的振荡。
+// 严禁放宽的三条既有防线（包扎闸门 canBandageNow、幻觉口袋 phantom、peel 卡死 PEEL_STUCK_*）
+// 本次一字未改。
 //
 // ── 第 69 代最终死因：撤退握着身体却一步没挪，「无条件让位」把人锁死在尸群中央 ──────
 // 黑盒轨迹（最后 10 秒，位置与伤情逐帧）：
@@ -115,9 +134,16 @@ const PEEL_STUCK_MOVE = 1.0;
 const CROWD_RADIUS = 8.0;
 const CROWD_MAX = 3;
 
-// 第 70 代：导航在开车时的 peel 底线 —— 1.2 格是「它已经能咬到我」的距离（与
+// 第 70 代补丁：追人僵尸的成群阈值。12 格是「十几秒内就能贴上来」的量级；
+// 超过 2 只在追我，就不是「清一只」的局面，而是「边打边被包」。
+const CHASE_RADIUS = 12.0;
+const CHASE_MAX = 2;
+
+// 第 70 代：导航在开车时的让位底线 —— 1.2 格是「它已经能咬到我」的距离（与
 // lib.threats 的 CONTACT_DIST 同一个语义：伸手可及，过滤不能剔除）。比这更远就让导航赢。
-const NAV_PEEL_FLOOR = 1.2;
+// canFight 与 peel（7b）共用这一条线，两边必须是同一个数，否则又会出现
+// 「guard 允许开打、cerebellum 却在同距离上要求撤退」的振荡。
+const NAV_FLOOR = 1.2;
 
 // 上一次下发的 peel 出发位置与连续无效次数。模块级：guard 是常驻反射，跨快照要记住。
 const peelMemo = { x: null, y: null, ineffective: 0, frame: null, dir: null };
@@ -156,11 +182,36 @@ function countStandingWithin(threats, radius) {
   return count;
 }
 
+// 半径内「正在追我」的僵尸数（threats.chasing 已经排除了趴下/站不起来的）。
+// 拿不到数据时返回 Infinity：宁可放弃开打、走撤退，也不要在信息缺失时假定「没人追我」。
+function countChasingWithin(threats, radius) {
+  if (!threats || typeof threats !== "object") return Infinity;
+  if (typeof threats.chasingWithin === "function") {
+    const value = Number(threats.chasingWithin(radius));
+    return Number.isFinite(value) ? value : Infinity;
+  }
+  const chasing = Array.isArray(threats.chasing) ? threats.chasing : null;
+  if (chasing === null) return Infinity;
+  let count = 0;
+  for (let i = 0; i < chasing.length; i += 1) {
+    const entry = chasing[i];
+    const dist = Number(entry && entry.dist);
+    if (Number.isFinite(dist) && dist <= radius) count += 1;
+  }
+  return count;
+}
+
 // control.frame 是引擎给的单调帧号（4Hz 快照下每帧 +1），拿它当秒表用，
 // 比任何 tick 换算都稳，也不依赖 Date（沙盒禁用）。
 function frameOf(raw) {
   const value = Number(raw && raw.control && raw.control.frame);
   return Number.isFinite(value) ? value : null;
+}
+
+// 有没有人正在开车把角色带向某个坐标。getattr 保护：万一 lib.navdrive 没加载，
+// 退回旧行为（当作没人开车），绝不抛错打断整个反射链。
+function navDriving(raw) {
+  return typeof lib.navDriving === "function" ? lib.navDriving(raw) === true : false;
 }
 
 export function step(view, raw, mem) {
@@ -237,23 +288,36 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
-  // 只打「单只 + 身边不挤 + 状态良好 + 武器够用」。四项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
+  // 只打「单只 + 身边不挤 + 状态良好 + 武器够用」。任一条件不满足就走下面的 peel_retreat，成群绝不硬拼。
   //   packNear  —— fightable 的计数：1 只 = 这一轮真能打到/会自己上来的单只，2 只以上立刻撤。
   //   crowdNear —— 8 格内站立僵尸总数，> CROWD_MAX(3) 就一律不许开打（第 69 代振荡的根因，见文件头）。
   //                3 格内恰好 1 只只说明「这一秒只有它挤进来了」，它身后还排着十几只；
   //                cerebellum 的 too_many:2 一进场就会要求撤退，这时开打只是把方向盘抢来抢去。
+  //   chasers   —— 12 格内正在追我的僵尸数，> CHASE_MAX(2) 一律不许开打（第 70 代补丁）。
+  //                追我的才是真会咬到我的；「单只可清、成群必走」在这里数字化。
   // 带伤流血（bleedingStuck）时绝不开打：换血换死是这一代的实际死法之一。
   const weapon = lib.equippedMeleeWeapon(safeRaw);
   const crowdNear = countStandingWithin(threats, CROWD_RADIUS);
+  const chasers = countChasingWithin(threats, CHASE_RADIUS);
   const canFight =
     lib.isViableWeapon(weapon) &&
     packNear === 1 &&
     crowdNear <= CROWD_MAX &&
+    chasers <= CHASE_MAX &&
     hp >= 80 &&
     endurance >= 55 &&
     wounds.bleeding === 0;
 
+  // 导航是不是正在握着方向盘（翻窗 / 进门 / 走楼梯的最后几格）。每帧算一次，canFight 与 7b 共用。
+  const driving = navDriving(safeRaw);
+
   if (canFight) {
+    // 第 70 代补丁：导航在开车、最近的 fightable 还在 1.2 米以外 —— 一个方向盘都不许碰。
+    // 实测振荡：canFight → clear_pocket → cerebellum 报 fuse too_many:2 立刻 disengaging
+    // → search_area 恢复 → guard 又判 canFight，一秒级抖动，整代一次没进过楼。
+    // 贴到 1.2 米以内（伸手就能被咬）才继续往下走开打/撤退，一步也不省。
+    if (driving && nearDist > NAV_FLOOR) return { interrupt: false };
+
     // A clear_pocket already holding the body: hands off, let the cerebellum finish it.
     const fightGate = lib.stanceGate(safeRaw, "clear_pocket");
     if (fightGate.same || !fightGate.ready) return { interrupt: false };
@@ -330,9 +394,7 @@ export function step(view, raw, mem) {
   //     导航证据（覆盖分段导航之间的空快照）。只要它在开车，且最近的 fightable 还在 1.2 米以外，
   //     就一点都不碰方向盘 —— 翻窗 2 秒的动画比「被一只 2 米外的僵尸吓一跳」重要得多。
   //     贴到 1.2 米以内（伸手就能被咬）时仍然走下面的真撤退，一步也不省。
-  //     getattr 保护：万一 lib.navdrive 没加载，退回旧行为（宁可撤退），绝不抛错打断整个反射链。
-  const navDriving = typeof lib.navDriving === "function" ? lib.navDriving(safeRaw) === true : false;
-  if (navDriving && nearDist > NAV_PEEL_FLOOR) {
+  if (driving && nearDist > NAV_FLOOR) {
     return { interrupt: false };
   }
 
