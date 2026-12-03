@@ -267,9 +267,9 @@
       "summary": "第 53 代凭 kitchen/laundry 13 个容器写下「民居最高 minDamage 0.3」并进了知识库；第 54 代在同一栋 building 18 的客厅货架 obj:2149,6092,0:2:0 实测到杠铃 minDamage 1.8 并成功握上。本文件把结论改成可执行判断（翻到底再判、判据仍只认…"
     },
     "knowledge/first_weapon.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "第 53 代只翻了 kitchen/laundry 就写下「民居武器上限 0.3」的结论并已进知识库；第 54 代在同一栋出生屋（building 18）客厅货架 obj:2149,6092,0:2:0 上实测到杠铃 minDamage 1.8 并成功握上（Base.BarBell 15/15）。新增本文件把这条反驳…"
+      "summary": "本文把 building 18 客厅货架 obj:2149,6092,0:2:0 的杠铃写成可照抄锚点，下一世同 containerKey/type/sprite 上只剩软管 0.3、钢条 0.5、钳子 0.3，杠铃不在了。开篇补「跨世代不复现」铁证与四条判据，改正「可复查的锚点」的定位，并补空手开局优先顺序（过线武…"
     },
     "knowledge/armed_vs_unarmed.md": {
       "version": 1,
