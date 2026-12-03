@@ -12,9 +12,9 @@
       "summary": "几何、8向罗盘、昼夜时钟与伤情汇总"
     },
     "lib/items.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "weaponScore 原来耐久只占 35%，1/10 的圆头锤几乎和满耐久轮胎撬棍同分；改成 0.4+0.6*比例，并把「耐久 <20% = 不可用武器」统一成 lib 常量与判定，供感知与搜刮技能共用。"
+      "summary": "isCombatWeapon 用 minDamage>=0.5 且 maxDamage>=0.8 的绝对伤害硬卡，厨房刀(0.3/0.7, score≈0.396)和木桩(score≈0.296)全被判不可战，反射层每次只会 peel_retreat，zombieKills 永远是 0，占着房子的尸群清不掉。新增 i…"
     },
     "lib/menu.js": {
       "version": 1,
