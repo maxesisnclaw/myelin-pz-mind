@@ -1,5 +1,5 @@
 /**
- * skills/scavenge_run.js —— 空手开局的第一条完整链路：找楼 → 找门 → 进屋 → 翻柜子 → 出屋 → 再找楼。
+ * skills/scavenge_run.js —— 空手开局的第一条完整链路：找楼 → 找门 → 进屋 → 翻柜子 → 楼里走遍 → 出屋 → 再找楼。
  *
  * ── 为什么单独写这一条 ─────────────────────────────────────────
  * 新角色身上只有身份证和钥匙圈：空手、没吃没喝、负重上限 8 公斤。
@@ -17,9 +17,50 @@
  *      手里已经有家伙时，只有 lib.weapon.meleeScore 严格更高的候选才换，
  *      否则原样留在包里，并打一行浮字说清「手里 X 更强，不换 Y」；
  *      背包另走一路：穿上（wear_item），身上已背着包时只在严格更大的情况下才换（见下）；
- *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
+ *   6) 眼前这一片翻空了，**不立刻收工也不立刻报空楼**：在楼里按门 / 窗路标一个一个点走过去，
+ *      每到一个新区域重新读快照再翻（见下节）；真的走满预算点还没东西，才认「这栋楼是空的」；
+ *   7) 这栋楼走遍了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
  *
- * ══ 这一版修的账：五个档位里没有「背包」，最硬的瓶颈从来没进过候选池 ══
+ * ══ 这一版修的账：把「快照半径」当成「这栋楼有多少东西」══════════════
+ * 现场铁证：在学校附属的平房里 run 一趟，翻了 3 件就收工，还报「1 栋楼是空的」；
+ * 紧接着 sweep_area 走了 16 个点也一无所获，可真正的主楼在 20 格外
+ * —— 那里躺着大书包和食堂的食物。
+ *
+ * 根因不是「翻柜子」写错了，而是**「这栋楼有没有东西」这个判断本身没有依据**：
+ * lootPhase 只看 containers 快照里 lootRadius（默认 6 格）以内的本子，
+ * 而 containers 快照的半径本来就只有几格、也**不带房间名**。
+ * 站在一间厢房里，客厅、食堂、走廊一个都看不见 ——
+ * 于是「这一片没柜子」被当成了「这栋楼是空的」，收工和报告全建在这个误判上。
+ *
+ * 现在的规矩（判据只有一条：**快照半径不能当作建筑内容量的依据**）：
+ *
+ *   一、lootPhase 判「翻空了」仍然只看眼前，但那只说明「**这一片**翻空了」，
+ *       不再直接变成「这栋楼是空的」—— 它把控制权交回来，由调用方决定要不要往里走。
+ *
+ *   二、新增楼内逐点探索 explorePhase：一件都没搬成时**不立刻离屋**，
+ *       而是在楼里按路标一个点一个点走过去，每到一个新区域让下一轮重新读快照再翻：
+ *         · 路标优先用门（lib/doors.doorWays）：**门就是房间的边界**，
+ *           走到每一扇「还能过」的门跟前，就等于走到了它两侧房间的门口，
+ *           再读一次快照就有新视野（同一份 entryVerdict 判词，一个字都没绕开）；
+ *           被钉死 / 锁着又没对得上钥匙的门**不去够它**，只记成「这个方向看过了」；
+ *         · 一扇新门都没有时，才朝屋里最开阔的方向走一段（仍是 walkLeg，落地才重新判）；
+ *         · 一栋楼最多走 exploreLegs 个点（默认 4，硬上界 8），每个点占一个回合，
+ *           所以「一栋楼有多少房间」不会变成单个 resume 的工作量。
+ *
+ *   三、「这栋楼是空的」这句话从此有了门槛：**真的在楼里走满了预算点、
+ *       或者走到再没有一扇新门可去，而且一件都没拿到**，才记一栋空楼。
+ *       一处都没能往里走、或者没走满预算就收工的，单独记成「只翻了个角」，绝不冒充空楼。
+ *       「拿到 0 件」也不再等于空楼 —— 装不下（full）、意图被拒（lostHere）照样各归各的。
+ *
+ *   四、报告里「翻了几个柜子」改成**实际翻过的容器数**（拿到过东西的 + 亲眼看到是空的），
+ *       不再拿「估计出来的空柜子数」当战绩 —— 那个数以前还会把没进屋的算法也算进来。
+ *
+ *   五、顺手补掉一个同一性质的老坑：lootPhase 里的扫描索引是「一栋楼一份」，
+ *       以前**楼梯上下换了楼层也不换表**。used 涨满之后，新楼层的容器一本都登不进来，
+ *       于是上层永远是「空的」。现在按楼层（zone）判，换了楼层就换一份新索引
+ *       （档位记忆表照样共用，判过的货不用重判）。
+ *
+ * ══ 上一版修的账：五个档位里没有「背包」，最硬的瓶颈从来没进过候选池 ══
  * 现场铁证：一趟跑完报「搜了 2 栋楼、看过 185 件、拿了 8 件（武器 3、食物 3、饮料 2）」，
  * 背包一件都没拿 —— gradeOf 的判定链里没有任何一条命中「category=Container 且 item.bag 存在」，
  * 背包在判档那一步就是 null，候选池里压根没出现过它。
@@ -59,7 +100,7 @@
  * 还有一个连带的好处：背包把 maxWeight 抬起来之后，run 每一轮都回读一次上限，
  * 同一趟里新腾出来的负重立刻能用（预算跟着重算），不必等下一趟。
  *
- * ══ 上一版修的账：用「更差的武器」把好武器换下来 ══════════════════
+ * ══ 更早那一版修的账：用「更差的武器」把好武器换下来 ══════════════
  * 现场铁证：人手里握着擀面杖（maxDamage 0.5 / minDamage 0.2 / maxRange 1.1，
  * 平均伤害 0.5），技能却把架子上「开罐器 (老式)」（maxDamage 0.4 / minDamage 0.3，
  * 平均约 0.4）当成武器握上了 —— 一换，能打的换成了打不疼的。
@@ -110,7 +151,7 @@
  *   ⑤ deadDirsOf / pickScoutDir 每段路都遍历 sectors 再排序（8 条，有界但重复）。
  *   ⑥ mergeRejected 每个 rejected 都调 lib.asList，每次都是新数组。
  *
- * 所以这一版不是「把常数调小」，而是**把上面这几段从热路径里彻底搬走**：
+ * 所以那一版不是「把常数调小」，而是**把上面这几段从热路径里彻底搬走**：
  *
  *   一、**扫描表住在内存里，不再每回合重建**。`newLootIndex()` 一次性分配
  *       INDEX_BOX_CAP 个槽位、每个槽位 INDEX_ITEM_CAP 格，全部是定长数组 ——
@@ -131,17 +172,19 @@
  *
  * 单次 resume 的工作量硬上界（逐项，这就是「怎么证明它不会再被打断」）：
  *   · resyncLoot 修表：≤ INDEX_BOX_CAP 个容器 + 每个容器 ≤ INDEX_ITEM_CAP 次登记，
- *     每 SCAN_BOXES_PER_RESUME 个容器让出一次 → 每个 resume ≤ 4 个容器；
- *   · takeTargets 挑目标：≤ INDEX_BOX_CAP 个容器 × INDEX_ITEM_CAP 件，
+ *     每 SCAN_BOXES_PER_RESUME 个容器让出一次 → 每个 resume ≤ 8 个容器；
+ *   · takeTargets / collectTargets 挑目标：≤ INDEX_BOX_CAP 个容器 × INDEX_ITEM_CAP 件，
  *     每 SCAN_ITEMS_PER_RESUME 件让出一次，且凑够 TARGETS_PER_RESUME 个候选就提前结束；
  *   · threatOf：≤ ZOMBIE_CAP 只僵尸，仅供本技能用（lib.threats.scan 是不带上限、自带 ttl 的另一份）；
  *   · deadDirsOf / pickScoutDir：sectors 只有 8 条，排序 8 条，且每 DIRS_PER_RESUME 条让出一次；
- *   · huntEntrance / leaveBuilding / lootPhase 的 while：每个都带回合硬上限
- *     （attempt ≤ MAX_LEGS_CAP、pass < EXIT_PASSES、rounds ≤ MAX_LOOT_ROUNDS），
+ *   · huntEntrance / explorePhase / leaveBuilding / lootPhase 的 while：每个都带回合硬上限
+ *     （attempt ≤ MAX_LEGS_CAP、exploreLegs ≤ EXPLORE_LEGS_CAP、pass < EXIT_PASSES、
+ *      rounds ≤ MAX_LOOT_ROUNDS、一栋楼的 pass < MAX_PHASE_ROUNDS），
  *     而且循环体里每一步都 yield 过（ctx.call / waitUntil / emit），所以 B 类无界危险也没了；
+ *   · waysOf：读一帧 doors 快照（≤ DOOR_WAY_CAP 条），一次熵几十微秒；
+ *   · visibleBoxesOf：读一帧 containers 快照（≤ INDEX_BOX_CAP 条），一次几微秒；
  *   · mergeRejected：读进来的一律 isArray 判断，**不再复制成新数组**，每条只记一笔。
  * 判据一个都没改：拿什么、什么算饮料、门窗能不能过，全跟上一版逐字一致。
- * 改的只是「什么时候干活、干多少就停一下」。
  *
  * ── 更早那一版修的账：一次 next() 里干了太多活 ─────────────────
  * 现场：人在出生屋 laundry（第 0 层，10 个容器、负重 8.91/12），
@@ -154,7 +197,7 @@
  * ── 另一条同类账：循环里的「continue」也要算工作量 ────────────────
  * leaveBuilding 的窗 / 门候选表里，判词不过的分支是 mergeVerdict + continue，中间没有 yield。
  * 它是有界的（EXIT_CANDIDATES / EXIT_DOOR_LIMIT / EXIT_PASSES 三道闸），
- * 所以留着不动 —— 但**任何新增的「逐候选重算」都必须像 scanBest 一样先算清上界**，
+ * 所以留着不动 —— 但**任何新增的「逐候选重算」都必须像 collectTargets 一样先算清上界**，
  * 没上界的循环一律不许写进这个文件。
  *
  * ── 更早那一版修的账：进出两段用了两把尺子 ─────────────────────
@@ -190,12 +233,14 @@
  *
  * ── 这一版修的账：在已经搜空的屋子里原地收工 ────────────────────
  * 根因是 loot 循环一遇到 pick === null 就 break 到收尾 ——「在屋内」和「继续侦察」被压成同一件事。
- * 现在的规矩：离屋（leaveBuilding）→ 确认 isOutside → 再找楼（huntEntrance），
- * 总进屋次数封顶 maxBuildings；失败兜底如实 ctx.done，不许死循环，也不许假装搜完了。
+ * 现在的规矩：楼里走遍（explorePhase）→ 离屋（leaveBuilding）→ 确认 isOutside →
+ * 再找楼（huntEntrance），总进屋次数封顶 maxBuildings；失败兜底如实 ctx.done，
+ * 不许死循环，也不许假装搜完了。
  *
  * ── 为什么要「走一段再回读」────────────────────────────────────
  * doors 快照半径只有 5 格，站在空地上就等于瞎的。所以每段走 8~10 格、
  * 方向按 sectors 挑、每段结束回读 doors，连续几段都扫不到才放弃。
+ * 楼里也一样：容器快照只有几格，所以要按门（房间边界）一个点一个点走过去，落地再读。
  *
  * ── 两条硬规矩 ───────────────────────────────────────────────
  * 一、**每一步都回读快照**：raw 每秒刷 4 次，容器会空、门会关、僵尸会动。
@@ -219,11 +264,23 @@
 export const SKILL_META = {
   name: "scavenge_run",
   description:
-    "Find a building, get inside, empty the containers within a few tiles by priority: " +
-    "wearable backpack > melee weapon > food > drink > bandage / gauze / tearable clothing — then " +
-    "walk back outside (climb the nearest usable window, or step out through a door and verify " +
-    "isOutside) and go find the next building instead of finishing on the spot. The enter → empty → " +
-    "leave → scout loop repeats but the number of buildings entered is capped by maxBuildings. " +
+    "Find a building, get inside, empty the containers around you by priority: wearable backpack > " +
+    "melee weapon > food > drink > bandage / gauze / tearable clothing — then, instead of calling the " +
+    "building empty when only the few tiles of the container snapshot are clear, walk the building room by " +
+    "room and loot again at every new spot. The container snapshot has a radius of a handful of tiles and " +
+    "carries no room names, so a single frame can never answer 'does this building have anything': the " +
+    "room boundaries come from doors and windows instead (lib/doors.doorWays), and each exploration point " +
+    "is the next passable door / window in the building, or a short walk towards the open side when no new " +
+    "door is in view. One point per pass, at most exploreLegs points per building (hard cap 8), so the " +
+    "number of rooms never becomes the work of a single resume. Barricaded doors and doors that are locked " +
+    "without a matching carried key are never walked to and never unlocked. A building is only reported " +
+    "empty after the walk budget has actually been spent inside it (or after there is no new door left to " +
+    "walk to) with nothing picked up; a building that could not be walked through, or where the budget was " +
+    "not spent, is reported separately as 'only one corner looked at' and never masquerades as empty. " +
+    "The final report counts the containers actually flipped through (ones something was taken from plus " +
+    "ones seen truly empty), not an estimate of empty furniture. " +
+    "After the building has been walked through it leaves — climbs the nearest usable window, or steps out " +
+    "through a door and verifies isOutside — and goes to find the next building, capped by maxBuildings. " +
     "A backpack outranks every weapon because it raises the carry limit itself: something counts as " +
     "a backpack only through lib.loot.isBackpack, which judges by bag capacity, so a key ring shackle " +
     "(capacity 1, weightReduction 85) or a capacity-4 pouch never qualifies. A backpack is a container " +
@@ -232,33 +289,34 @@ export const SKILL_META = {
     "state.maxWeight actually moved. When a bag is already worn the new one is worn only if the shared " +
     "rule (lib.weapon.compareUpgrade) says it is strictly better, compared on the capacity of the bag " +
     "actually worn (read from the equipped inventory item, which carries bag.capacity); equal, smaller " +
-    "or unreadable ones stay in the pack with one line saying which is bigger, and a bag that will not " +
-    "go on is simply kept. Every door or window, on the way in and on the way out, is chosen by lib/doors " +
-    "(pickEntries / entryVerdict): barricaded entries and doors that are locked without a matching carried " +
-    "key are never walked to and never unlocked, windows are climbed with climb_window, doors are opened " +
-    "with door_toggle, and the final report spells out whether the way was blocked by 'locked without a " +
-    "key' or by 'everything boarded up'. When the 5-tile door snapshot has no usable entry, it scouts " +
-    "first: walk 8-10 tiles in the most open direction, re-read the doors after every leg, and only give " +
-    "up after maxLegs legs. Whether the bridge still takes orders is decided only by lib/bridge. " +
-    "Container scanning is incremental in every stage: the loot index lives in memory (size-fixed, " +
-    "allocated once per phase, never rebuilt per round), each container keeps its own cursor so a " +
-    "floor that has been emptied is not re-walked, grading is memoised by container + item name, and " +
-    "the resync / target collection loops yield every few containers, so a single resume stays far " +
-    "below the 5 ms sandbox budget no matter how much furniture stands around. A melee weapon found " +
-    "in a container is only equipped when lib.weapon.meleeScore(candidate) is strictly greater than " +
-    "meleeScore(state.equippedWeapon) — with nothing in hand it is gripped as usual, otherwise the " +
-    "weaker find stays in the pack and one line spells out which one in hand is stronger, so a can " +
-    "opener never replaces a rolling pin. Both sides must also expose the same damage fields before " +
-    "the two scores are compared at all: the flat equippedWeapon snapshot sometimes omits minDamage, " +
-    "and comparing a candidate that has it against a held weapon that does not would flip the " +
-    "comparison around, so a half-specified pair is left untouched instead of guessed. " +
-    "maxLegs / maxBuildings / maxTakes / lootRadius are all clamped to hard caps. Aborts at once if " +
-    "any zombie targets the player or is within melee reach. Poisonous or tainted fluids (bleach, " +
-    "hair dye) are never taken as drink, while milk (fluid only, no food field) is a proper drink.",
+    "or unreadable ones stay in the pack with one line saying which is bigger. Every door or window, on " +
+    "the way in and on the way out, is chosen by lib/doors (pickEntries / entryVerdict): windows are " +
+    "climbed with climb_window, doors are opened with door_toggle, and the final report spells out " +
+    "whether the way was blocked by 'locked without a key' or by 'everything boarded up'. When the 5-tile " +
+    "door snapshot has no usable entry, it scouts first: walk 8-10 tiles in the most open direction, " +
+    "re-read the doors after every leg, and only give up after maxLegs legs. Whether the bridge still " +
+    "takes orders is decided only by lib/bridge. Container scanning is incremental in every stage: the " +
+    "loot index lives in memory (size-fixed, allocated once per phase, never rebuilt per round), and it is " +
+    "re-allocated when the floor changes (stairs) so a lower floor's containers never block the upper one, " +
+    "each container keeps its own cursor so a floor that has been emptied is not re-walked, grading is " +
+    "memoised by container + item name, and the resync / target collection loops yield every few " +
+    "containers, so a single resume stays far below the 5 ms sandbox budget no matter how much furniture " +
+    "stands around. A melee weapon found in a container is only equipped when " +
+    "lib.weapon.meleeScore(candidate) is strictly greater than meleeScore(state.equippedWeapon) — with " +
+    "nothing in hand it is gripped as usual, otherwise the weaker find stays in the pack and one line " +
+    "spells out which one in hand is stronger, so a can opener never replaces a rolling pin. Both sides " +
+    "must also expose the same damage fields before the two scores are compared at all: the flat " +
+    "equippedWeapon snapshot sometimes omits minDamage, and comparing a candidate that has it against a " +
+    "held weapon that does not would flip the comparison around, so a half-specified pair is left " +
+    "untouched instead of guessed. maxLegs / maxBuildings / maxTakes / lootRadius / exploreLegs are all " +
+    "clamped to hard caps. Aborts at once if any zombie targets the player or is within melee reach. " +
+    "Poisonous or tainted fluids (bleach, hair dye) are never taken as drink, while milk (fluid only, " +
+    "no food field) is a proper drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
     maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5, hard cap 12)",
     maxBuildings: "hard cap on how many buildings may be entered in one run (default 3, hard cap 6), so the enter → empty → leave → scout loop cannot circle forever",
+    exploreLegs: "how many places to walk to inside one building before calling it empty (default 4, hard cap 8): each point is the next passable door / window in the building, or a short walk towards the open side when no new door is in view",
     lootRadius: "only take from containers within this many tiles inside (default 6, floor 4, hard cap 12)",
     maxTakes: "stop after this many pick-ups across the whole run (default 8, hard cap 60)",
     maxWeightRatio: "stop looting at this fraction of carrying capacity (default 0.85)",
@@ -293,6 +351,31 @@ const DEFAULT_MAX_BUILDINGS = 3;
  */
 const SCORE_EPS = 1e-6;
 
+/* ── 楼内逐点探索（这一版新增）：一栋楼走几个点、每点怎么算到了 ────── */
+
+/**
+ * 一栋楼里默认走几个探索点。
+ * 4 个点的量级：学校那种一间正房 + 两三个偏屋，够把每间都踏一脚；
+ * 而每个点只占一个回合，不会把「这栋楼有多大」变成单个 resume 的工作量。
+ */
+const DEFAULT_EXPLORE_LEGS = 4;
+/** 探索点数的硬上界：谁传个 99 进来，楼里也只走 8 个点。 */
+const EXPLORE_LEGS_CAP = 8;
+/** 一次最多看几扇门当路标（doors 快照本来只有几十条，这只是防御性上界）。 */
+const EXPLORE_WAY_CAP = 16;
+/** 走到门跟前等身体落位最多几个回合。 */
+const MOVE_ROUNDS = 10;
+/** 离门多近算「到了」（格）。 */
+const DOOR_ARRIVE = 2;
+/**
+ * 门口的「这块区域已经在看眼里了」阈值（格）。
+ * 门就在脚边的时候走过去什么新东西也看不到（approach 停在门这一侧），
+ * 所以近于这个距离的门不算「一个新区域」，不去白占一个探索点。
+ */
+const ZONE_SEEN_NEAR = 3;
+/** 楼内探索连续这么多处走不动，就认「这栋楼走遍了」。 */
+const EXPLORE_STALL_LIMIT = 2;
+
 /* ── 增量账本：一次 resume 里最多干多少活（全部是硬上界）───────────── */
 
 /**
@@ -325,8 +408,11 @@ const MAX_LOOT_RADIUS_CAP = 12;
 const MAX_LOOT_ROUNDS = 140;
 /** 一个地点最多换几轮「同步扫描表」：防止快照一直变导致拿不到答案。 */
 const MAX_INDEX_ROUNDS = 200;
-/** 一个地点最多进几次「挑目标」：防止每轮都只拿一件导致回合数被拖长。 */
-const MAX_PHASE_ROUNDS = 24;
+/**
+ * 一栋楼最多进几次「翻柜子 / 走一个探索点」。
+ * 这一版探索点也走这个回合，所以从 24 抬到 40：拿满 8 件 + 走满 8 个点也装得下。
+ */
+const MAX_PHASE_ROUNDS = 40;
 /** 本技能自己看僵尸的上限（lib.threats.scan 是不带上限、自带 ttl 的另一份，别混）。 */
 const ZOMBIE_CAP = 24;
 /** sectors 只有 8 条方位，但仍然给一条防御性硬上界。 */
@@ -458,6 +544,11 @@ function squareOf(value) {
   const y = Number(value.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x: x, y: y };
+}
+
+/** 一个格子作为「这个区域已经看过了」的键。 */
+function zoneKeyOf(x, y) {
+  return Math.round(num(x, 0)) + "," + Math.round(num(y, 0));
 }
 
 /** 方位字母 → 中文；优先用 lib.flee 里唯一的一份。 */
@@ -1032,7 +1123,8 @@ function upgradeOf(item, heldRaw, scoreOf, detailedOf) {
  * 返回最近的一只（distance 取不到就是 Infinity），一只都没有返回 null。
  *
  * 循环只走到第一只「够急」的就记下最近的那只，全长带 ZOMBIE_CAP 硬上界 ——
- * 本技能在 lootPhase / huntEntrance 的每一回合都会叫它，不能是「僵尸列表有多长就多贵」。
+ * 本技能在 lootPhase / huntEntrance / explorePhase 的每一回合都会叫它，
+ * 不能是「僵尸列表有多长就多贵」。
  */
 function threatOf(raw) {
   const zombies = ((raw || {}).state || {}).nearestZombies;
@@ -1090,6 +1182,64 @@ function entrances(raw, maxDist, floor) {
     rejected: rowsOf(picked && picked.rejected),
     total: num(counts.total, 0)
   };
+}
+
+/**
+ * 同层的门 / 窗路标 —— 楼内逐点探索唯一的方向依据。
+ *
+ * 为什么是门：containers 快照既没有房间名、半径又只有几格，
+ * 站在厢房里看不见正房；而**门就是房间的边界**，走到一扇门跟前，
+ * 就等于走到了它两侧房间的门口，再读一次快照就有新视野。
+ *
+ * 判据全部来自 lib/doors.doorWays（内部仍是 entryVerdict 那一份，一个字都不另立）：
+ * 能过的在前、按距离排；被钉死 / 锁着没对得上钥匙的 passable 为 false，调用方不去够它。
+ * 取不到 doorWays（加载顺序踩空）时退回 pickEntries 的 list —— 那里面全是能过的门。
+ */
+function waysOf(raw, maxDist, floor) {
+  const shared = doorsOf();
+  if (shared && typeof shared.doorWays === "function") {
+    const rows = shared.doorWays(raw, { maxDist: maxDist, z: floor, limit: EXPLORE_WAY_CAP });
+    return rowsOf(rows);
+  }
+  const picked = entrances(raw, maxDist, floor);
+  const out = [];
+  for (const row of picked.list) {
+    const kind = kindOf(row);
+    out.push({
+      objectKey: row.objectKey,
+      kind: kind,
+      x: Number(row.x),
+      y: Number(row.y),
+      z: Number(row.z),
+      distance: Number(row.distance),
+      passable: true,
+      reason: kind === "" ? "other" : kind,
+      keyed: false
+    });
+  }
+  return out;
+}
+
+/**
+ * 快照里这一眼能看见几本容器（半径内、同层）。
+ * 同步、有硬上界（≤ INDEX_BOX_CAP 条），只用来给「这一片到底有没有柜子」一个读数 ——
+ * **绝不用它判断整栋楼的内容量**（那正是这一版修的误判）。
+ */
+function visibleBoxesOf(raw, radius, floor) {
+  const list = (raw || {}).containers ? (raw.containers || {}).containers : null;
+  if (!Array.isArray(list)) return 0;
+  const stop = Math.min(list.length, INDEX_BOX_CAP);
+  let count = 0;
+  for (let index = 0; index < stop; index += 1) {
+    const box = list[index];
+    if (!box) continue;
+    const distance = Number(box.distance);
+    if (Number.isFinite(distance) && distance > radius) continue;
+    const z = Number(box.z);
+    if (Number.isFinite(z) && z !== floor) continue;
+    count += 1;
+  }
+  return count;
 }
 
 /** 快照里这一扇门 / 窗的当前状态；找不到就返回 null（门可能已经不在视野里）。 */
@@ -1253,7 +1403,7 @@ function* deadDirsOf(ctx, raw) {
  *   净空大的加分（撞不到墙）、扇区里有实心墙 / 门 / 窗的再加一笔（那边有楼）、
  *   这条道上的僵尸扣分、已经走过的方位扣分、正对面（刚走过来的方向）额外扣分、
  *   刚证明入口全不通的那一侧也扣分。
- * 离屋时「在店里换一片视野」也复用它（传空的 memory）。
+ * 离屋时「在店里换一片视野」也复用它（传空的 memory）；楼内探索也复用它（传本楼的方位账）。
  * 8 条方位、每 4 条让出一次；排序只在最后对 ≤ 8 行的表做一次。
  */
 function* pickScoutDir(ctx, raw, memory) {
@@ -1748,6 +1898,125 @@ function* leaveBuilding(ctx, options) {
   return { ok: false, how: "none", notes: notes, verdicts: verdicts };
 }
 
+/**
+ * ══ 楼内逐点探索：一栋楼走几个点，「这栋楼是不是空的」唯一的地面依据 ══
+ *
+ * ── 为什么非要有这一段 ───────────────────────────────────────────
+ * 现场：在学校附属的平房里 run 一趟翻了 3 件就报「1 栋楼是空的」，
+ * 而真正的主楼在 20 格外还躺着大书包和食堂食物。
+ * 根因：containers 快照半径只有几格、也不带房间名，于是「这一片没柜子」被当成了「这栋楼没东西」。
+ *
+ * ── 现在一个「探索点」是什么 ────────────────────────────────────
+ * ① 走到下一扇**还没走进去过、而且能过**的门 / 窗跟前（路标来自 lib/doors.doorWays）：
+ *    门就是房间边界，到了门口再读快照就换了一片视野。
+ *    被钉死 / 锁着没对得上钥匙的门**不去够它**（只记成这个方向看过了）——
+ *    判据一个字都没绕开，那是 lib/doors 的活。
+ *    已经在脚边（≤ ZONE_SEEN_NEAR 格）的门不算新区域：approach 停在门这一侧，
+ *    走过去看不到任何新东西，白占一个点。
+ * ② 一扇新门都没有时，才朝屋里最开阔的方向走一段（walkLeg，8~10 格，落地才重新判）。
+ *
+ * 每调用一次最多走一个点，然后返回；调用方（run）重新读快照、重新翻柜子。
+ * 所以「一栋楼有多少房间」= 若干个回合，永远不会变成单个 resume 的工作量。
+ *
+ * 返回：
+ *   { ok:true,  via:"door"|"window"|"leg" }  走到了一个新区域（预算减一）
+ *   { ok:false, reason:"budget" }            这栋楼的探索点已经走满
+ *   { ok:false, reason:"nogate" }            视野里没有新门，也走不出去
+ *   { ok:false, reason:"stalled" }           这一处推不动
+ *   { ok:false, reason:"unreachable" }       这扇门够不到
+ *   { ok:false, reason:"outside" }           走一段走出来了（人已经在楼外）
+ *   { ok:false, lost:true, code }            桥根本不接指令（调用方单独计数，不算楼的事）
+ */
+function* explorePhase(ctx, cfg) {
+  const options = cfg || {};
+  const visited = options.visited && typeof options.visited === "object" ? options.visited : {};
+  const dirVisited = options.dirVisited && typeof options.dirVisited === "object" ? options.dirVisited : {};
+  const legsLeft = Math.max(0, Math.round(num(options.legsLeft, DEFAULT_EXPLORE_LEGS)));
+  if (legsLeft <= 0) return { ok: false, reason: "budget", moved: 0 };
+
+  const raw = ctx.raw() || {};
+  const floor = floorOf(raw, 0);
+  const radius = Math.max(EXIT_RADIUS, num(options.maxDist, EXIT_RADIUS));
+  const ways = waysOf(raw, radius, floor);
+
+  // ① 挑第一个「还没走进去过、而且能过」的门 / 窗。
+  let target = null;
+  let blocked = 0;
+  let nearby = 0;
+  for (let index = 0; index < ways.length; index += 1) {
+    const way = ways[index];
+    if (!way) continue;
+    const key = zoneKeyOf(way.x, way.y);
+    if (visited[key] === true) continue;
+    if (way.passable !== true) {
+      // 走不通的门：只记成这个方向看过了，绝不去够它（判据说走过去也没用）。
+      visited[key] = true;
+      blocked += 1;
+      continue;
+    }
+    if (Number(way.distance) <= ZONE_SEEN_NEAR) {
+      // 就在脚边：它属于「我现在正看着的这一片」，走过去看不到新东西。
+      nearby += 1;
+      continue;
+    }
+    target = way;
+    break;
+  }
+
+  if (target !== null) {
+    visited[zoneKeyOf(target.x, target.y)] = true;
+    const kind = String(target.kind || "");
+    const what = kind === "window" ? "窗" : "门";
+    const z = Number.isFinite(Number(target.z)) ? Number(target.z) : floor;
+    const approach = yield ctx.call("nav_approach", {
+      x: Number(target.x),
+      y: Number(target.y),
+      z: z
+    });
+    if (!approach || approach.ok !== true) {
+      if (isIntentLost(approach, ctx.raw() || {})) {
+        return { ok: false, lost: true, code: resultText(approach), moved: 0 };
+      }
+      yield ctx.emit("那扇" + what + "够不到，换一处看", "warn");
+      return { ok: false, reason: "unreachable", moved: 0 };
+    }
+    // 「到了」用「离那扇门多近」判，不用位移量判：
+    // 门就在一两格外的情形下位移量为 0，量位移会把「已经站在门口」误判成「走不动」。
+    const arrived = yield* lib.waitUntil(
+      ctx,
+      () => {
+        const here = posOf(ctx.raw() || {});
+        return lib.distanceBetween(here, { x: Number(target.x), y: Number(target.y) }) <= DOOR_ARRIVE;
+      },
+      MOVE_ROUNDS
+    );
+    if (!arrived) {
+      yield ctx.emit("走不到那扇" + what + "跟前，换一处看", "warn");
+      return { ok: false, reason: "stalled", moved: 0 };
+    }
+    yield ctx.emit("走到" + what + "这边，重新看一遍屋里", "act");
+    return { ok: true, moved: 0, via: kind === "window" ? "window" : "door" };
+  }
+
+  if (blocked > 0) {
+    yield ctx.emit(blocked + " 扇门走不通，换个方向往屋里挪", "act");
+  } else if (nearby > 0) {
+    yield ctx.emit("门都在眼前这一片，往屋里深处挪一段", "act");
+  }
+
+  // ② 视野里没有一扇能走的新门：朝最开阔的方向走一段，换个区域再读快照。
+  //    走的仍是 walkLeg（落地才重新判），所以不会「一口气走完整栋楼」。
+  const dir = yield* pickScoutDir(ctx, raw, { visited: dirVisited });
+  if (dir === null) return { ok: false, reason: "nogate", moved: 0 };
+  const leg = yield* walkLeg(ctx, dir, raw);
+  if (leg && leg.lost === true) return { ok: false, lost: true, code: leg.code, moved: 0 };
+  if (!leg || leg.moved < MIN_LEG_PROGRESS) return { ok: false, reason: "stalled", moved: leg ? leg.moved : 0 };
+  if (!insideOf(ctx.raw() || {})) return { ok: false, reason: "outside", moved: leg.moved };
+  dirVisited[dir] = num(dirVisited[dir], 0) + 1;
+  yield ctx.emit("往" + dirText(dir) + "走了 " + Math.round(leg.moved) + " 格，换个区域看看", "act");
+  return { ok: true, moved: leg.moved, via: "leg" };
+}
+
 /* ══ 常驻扫描表：一次分配，之后只刷新字段 ══════════════════════════
  *
  * ── 为什么还要再一层「扫描表」────────────────────────────────
@@ -1760,13 +2029,17 @@ function* leaveBuilding(ctx, options) {
  *
  * 现在这张表是**每个地点分配一次**的定长数组：
  *   · 分配量只跟「进来时容器数」有关（≤ INDEX_BOX_CAP），跟回合数无关；
- *   · 每本容器带自己的游标（missed / reachRound / candKey / keyKnown / walked），
+ *   · 每本容器带自己的游标（missed / reachRound / candKey / keyKnown），
  *     翻到底的箱子从此退出后续回合，第二回合开始真的只看新的箱子；
  *   · 名字键（candKey）让同名容器共享判档结果 —— 厨房 14 个罐头架其实是同几种货；
  *   · 判档结果再走一趟共用的 grade memo，跨楼层、跨楼栋都认。
  * 三者的组合才是「单次 resume 有硬上界」的证明：每回合的活是
  * 「≤ INDEX_BOX_CAP 个下标的字段读取 + ≤ TARGETS_PER_RESUME 本新容器的逐件判档」，
  * 后面那一项每 SCAN_ITEMS_PER_RESUME 件就让出一次。
+ *
+ * 第 44 代补的一刀：**这张表跟着楼层走**（见 lootPhase 的 zone 判定）。
+ * 以前它是「一栋楼一份」，楼梯上下换了层也不换表，used 涨满之后新层一本也登不进来；
+ * 现在换了楼层就换一份新表（档位记忆表照样共用），上层不会永远是空的。
  */
 
 /** 一本容器的槽位：{ key, candKey, x, y, z, row, items[...], itemCount, distance, pending, keyKnown, missed, reachRound }。 */
@@ -1933,7 +2206,8 @@ function* refreshEntrances(ctx, idx, maxDist, floor) {
  *   · 每 SCAN_ITEMS_PER_RESUME 件让出一次；凑够 TARGETS_PER_RESUME 个候选就提前收手。
  * 返回 { out, allReached, viewed }：
  *   out       这一轮挑出来的候选，已经按分数排好（降序）；
- *   allReached 视野内**每一本都翻到底了**（这是「屋里没东西」的唯一判据，不是「第一轮没挑到」）；
+ *   allReached 视野内**每一本都翻到底了**（这是「这一片没东西」的判据，
+ *              不是「这栋楼没东西」的判据 —— 后者要楼里走遍才算，见 explorePhase）；
  *   viewed    这一轮看了几本（0 表示视野里一本容器都没有）。
  */
 function* collectTargets(ctx, idx, cfg) {
@@ -1943,6 +2217,7 @@ function* collectTargets(ctx, idx, cfg) {
   const budget = Number.isFinite(Number(cfg.budget)) ? Number(cfg.budget) : carried;
   const maxWeight = Number.isFinite(Number(cfg.maxWeight)) ? Number(cfg.maxWeight) : carried;
   const bad = cfg.badBoxes || {};
+  const seenBoxes = cfg.seenBoxes || null;
   const stats = cfg.stats || { seen: 0, unfit: 0, empty: 0 };
   const memo = idx.grades;
   const perContainer = idx.takes && idx.takes.perContainer ? idx.takes.perContainer : {};
@@ -2032,6 +2307,8 @@ function* collectTargets(ctx, idx, cfg) {
         if (emptyNow && bad[key] !== true) {
           bad[key] = true;
           stats.empty += 1;
+          // 亲眼看到是空的：这一本算「真的翻过」（报告只认这个数，不认估出来的空柜子）。
+          if (seenBoxes) seenBoxes[key] = true;
         }
       } else {
         allReached = false;
@@ -2245,22 +2522,29 @@ function* swapBagIfBetter(ctx, item, itemId, name, after) {
 }
 
 /**
- * 屋里翻柜子这一段（一个地点一轮）。只负责「把这一栋能拿的拿完」，不负责收工。
+ * 屋里翻柜子这一段（一个地点一轮）。只负责「把眼前这一片能拿的拿完」，不负责收工，
+ * 也不负责判断「这栋楼是不是空的」—— 那是 explorePhase + run 的活。
  *
  * 每一回合的活是「同步扫描表 → 挑这一轮的候选 → 走过去 → 搬一件」，
  * 四步各自都是增量协程；回合数另有 maxRounds 硬上界。
- * 「屋里没东西了」的判据从「pick === null」换成了「视野内每一本都翻到底」——
- * 后者才不会被第一轮的 miss 骗到（见文件头第一条账）。
+ * 它交回的 allReached 只说明「**视野内**每一本都翻到底了」，调用方拿它决定要不要往楼里走，
+ * 绝不许把它直接当成「这栋楼是空的」（那正是这一版修的误判）。
+ *
+ * 另外两条：
+ *   · 换了楼层（zone 变了）就换一份新扫描表 —— 不然上一层一本也登不进来，永远是空的；
+ *   · seenBoxes 记「实际翻过的容器」（拿到过东西的 + 亲眼看到空的），报告只认这个数。
  */
 function* lootPhase(ctx, cfg) {
   const abortOnThreat = cfg.abortOnThreat;
-  const idx = cfg.idx || newLootIndex(cfg.grades);
+  let idx = cfg.idx || newLootIndex(cfg.grades);
+  let zone = String(cfg.zone === undefined || cfg.zone === null ? "" : cfg.zone);
   const maxTakes = MAX_TAKES_CAP;
   const stopTakes = Math.max(1, Math.min(MAX_TAKES_CAP, Math.round(num(cfg.maxTakes, 8))));
   const maxWeight = num(cfg.maxWeight, 8);
   const budget = Number.isFinite(Number(cfg.budget)) ? Number(cfg.budget) : maxWeight;
   const takes = cfg.takes || {};
   const badBoxes = cfg.badBoxes || {};
+  const seenBoxes = cfg.seenBoxes || null;
   const lost = cfg.lost && typeof cfg.lost === "object" ? cfg.lost : { count: 0, code: "" };
   const already = Math.max(0, Math.round(num(cfg.taken, 0)));
   const stats = { seen: 0, unfit: 0, empty: 0, work: 0, calls: 0, rounds: 0 };
@@ -2323,6 +2607,15 @@ function* lootPhase(ctx, cfg) {
 
     const floorNow = finiteOf(num(state.z, 0));
 
+    // 换了楼层（楼梯上下）：这不是同一片屋子了 —— 扫描索引换一份新的。
+    // 不换的话，上一层的容器账会一直拖在身上（used 涨满之后新楼层一本也登不进来，上层就永远是空的）。
+    const zoneKey = String(floorNow);
+    if (zone === "") zone = zoneKey;
+    else if (zoneKey !== zone) {
+      idx = newLootIndex(idx.grades || cfg.grades);
+      zone = zoneKey;
+    }
+
     // ① 同步扫描表（协程，每 SCAN_BOXES_PER_RESUME 本让出一次）。
     yield* syncBoxes(ctx, idx, cfg.lootRadius, floorNow);
 
@@ -2333,13 +2626,14 @@ function* lootPhase(ctx, cfg) {
       budget: budget,
       maxWeight: maxWeight,
       badBoxes: badBoxes,
+      seenBoxes: seenBoxes,
       floor: floorNow,
       stats: stats,
       round: rounds
     });
 
     if (round.out.length === 0) {
-      // 视野内每一本都翻到底了 → 这栋楼没货了，交给调用方去离屋。
+      // 视野内每一本都翻到底了 → **这一片**没东西了，交给调用方去楼里走（或离屋）。
       if (round.allReached) break;
       // 这一轮没收获、负重也没涨：连着两轮都是这样就是死循环（能挑的都挑过了），必须收。
       if (Math.abs(carried - lastCarried) < 1e-6) noGrowth += 1;
@@ -2440,8 +2734,9 @@ function* lootPhase(ctx, cfg) {
       taken += 1;
       takes[pick.grade] = num(takes[pick.grade], 0) + 1;
       selected[takeKey] = true;
-      // 这本容器已经给了东西：这一趟不再回头（下一件去别的箱子找）。
+      // 这本容器已经给了东西：这一趟不再回头（下一件去别的箱子找），并记成「真的翻过」。
       if (idx.takes && idx.takes.perContainer) idx.takes.perContainer[boxKey] = true;
+      if (seenBoxes) seenBoxes[boxKey] = true;
       yield ctx.emit("+1 " + name + (label ? "（" + label + "）" : ""), "gain");
 
       // 捡到背包：穿上（wear_item），身上已背着包时只在严格更大的情况下才换。
@@ -2483,6 +2778,7 @@ function* lootPhase(ctx, cfg) {
     carried: carried,
     rounds: rounds,
     stats: stats,
+    idx: idx,
     aborted: aborted,
     threat: threat,
     full: full,
@@ -2501,6 +2797,7 @@ export function* run(params, ctx) {
   const maxBuildings = Math.max(1, Math.min(MAX_BUILDINGS_CAP, Math.round(num(options.maxBuildings, DEFAULT_MAX_BUILDINGS))));
   const lootRadius = Math.max(4, Math.min(MAX_LOOT_RADIUS_CAP, num(options.lootRadius, DEFAULT_LOOT_RADIUS)));
   const maxTakes = Math.max(1, Math.min(MAX_TAKES_CAP, Math.round(num(options.maxTakes, 8))));
+  const exploreLegs = Math.max(1, Math.min(EXPLORE_LEGS_CAP, Math.round(num(options.exploreLegs, DEFAULT_EXPLORE_LEGS))));
   const ratio = lib.clamp(num(options.maxWeightRatio, 0.85), 0.1, 1);
   const abortOnThreat = options.abortOnThreat !== false;
 
@@ -2514,25 +2811,47 @@ export function* run(params, ctx) {
 
   const takes = { bag: 0, weapon: 0, food: 0, water: 0, medical: 0 };
   const badBoxes = {};
+  /** 实际翻过的容器：拿到过东西的 + 亲眼看到是空的。报告里的「翻过几个柜子」只认这个。 */
+  const seenBoxes = {};
   /** 全趟共用的档位记忆表：同一件东西（按容器 + 名字）一趟只跑一遍 gradeOf 的正则。 */
   const grades = newGradeMemo();
-  /** 当前这个地点的扫描索引：进屋就换一份新的，出屋再换一份 —— 表不会跨楼累积。 */
+  /** 当前这个地点的扫描索引：进屋就换一份新的，换楼层也换一份 —— 表不会跨楼累积。 */
   let index = newLootIndex(grades);
   /** 整个技能共用一份「意图被拒」的账：丢了第几次、最后一次的原文。 */
   const lost = { count: 0, code: "" };
   let taken = 0;
   let buildings = 0;
   let emptyBuildings = 0;
+  let shallowBuildings = 0;
   let emptyBoxes = 0;
   let seen = 0;
   let unfit = 0;
   let roundsTotal = 0;
   let workTotal = 0;
+  let zonesTotal = 0;
   let legsLast = 0;
   let walkedLast = 0;
   let huntFailed = false;
   let huntVerdicts = {};
   let phaseRounds = 0;
+
+  /**
+   * 「搜了几栋楼」那句话 —— 空楼与「只翻了个角」必须分开说：
+   * 只有真的在楼里走满了预算点（或再没有一扇新门可去）却什么都没拿到，才算空。
+   */
+  const buildingText = (count) => {
+    const tags = [];
+    if (emptyBuildings > 0) tags.push(emptyBuildings + " 栋走遍了确实空");
+    if (shallowBuildings > 0) tags.push(shallowBuildings + " 栋只翻了个角");
+    return "搜了 " + count + " 栋楼" + (tags.length > 0 ? "（" + tags.join("，") + "）" : "");
+  };
+
+  /** 报告里「实际翻过几个柜子」那一句。 */
+  const flippedText = () => {
+    const flipped = Object.keys(seenBoxes).length;
+    if (flipped <= 0) return "";
+    return "翻过 " + flipped + " 个柜子" + (emptyBoxes > 0 ? "（其中 " + emptyBoxes + " 个是空的）" : "");
+  };
 
   // 出发前先看桥：只有游戏暂停（control.paused）才算硬停。
   // armed = false 只说明 cerebellum 没抓着方向盘 —— 一次性意图照样被接受。
@@ -2550,6 +2869,10 @@ export function* run(params, ctx) {
   }
 
   while (buildings < maxBuildings) {
+    // 这一栋楼的「已经走进去过的区域」和「已经走过的方位」——换楼就清空。
+    const visitedZones = {};
+    const dirTallies = {};
+
     if (!insideOf(ctx.raw() || {})) {
       // 不在屋里：先找楼。只有确认在室外才会走到这里（离屋那一步负责验收）。
       const hunt = yield* huntEntrance(ctx, {
@@ -2584,20 +2907,28 @@ export function* run(params, ctx) {
         const byWindow = kindOf(hunt.used) === "window";
         yield ctx.emit(byWindow ? "翻窗进屋，开始翻柜子" : "从门进屋，开始翻柜子", "act");
       } else {
-        yield ctx.emit("已经在屋里，直接翻柜子", "act");
+        yield ctx.emit("已经在屋里，从眼前这片开始翻", "act");
       }
     } else {
       // 本来就在屋里：这也算进了第 buildings + 1 栋楼。
       buildings += 1;
       index = newLootIndex(grades);
-      if (buildings === 1) yield ctx.emit("已经在屋里，直接翻柜子", "act");
+      if (buildings === 1) yield ctx.emit("已经在屋里，从眼前这片开始翻", "act");
     }
 
-    // 一个地点最多进 MAX_PHASE_ROUNDS 次「翻柜子」：每次搬成一件就换一轮，
-    // 这样单次 resume 只做一件搬运，同时又不会被「搬不成」卡成死循环。
+    // ── 这一栋楼的账：从进门那一刻起算，「这栋空不空」只认下面这几个数 ──
+    const takenAtStart = taken;
+    const lostAtStart = num(lost.count, 0);
+    let newZones = 0;          // 楼里真正走进去过的新区域（探索点）
+    let fullHere = false;      // 因为背不动而收手（不是楼里没东西）
+    let leftTheBuilding = false;
+    let exploreExhausted = false; // 楼里的路走遍了（预算用完 / 再没有新门可去）
+    let exploreStalls = 0;
+
     phaseRounds = 0;
     for (let pass = 0; pass < MAX_PHASE_ROUNDS; pass += 1) {
       phaseRounds += 1;
+      const zoneNow = String(floorOf(ctx.raw() || {}, 0));
       const loot = yield* lootPhase(ctx, {
         abortOnThreat: abortOnThreat,
         lootRadius: lootRadius,
@@ -2608,10 +2939,14 @@ export function* run(params, ctx) {
         taken: taken,
         takes: takes,
         badBoxes: badBoxes,
+        seenBoxes: seenBoxes,
         lost: lost,
         grades: grades,
-        idx: index
+        idx: index,
+        zone: zoneNow
       });
+      // lootPhase 可能在楼梯上换了楼层、换了一份新扫描表：把它交回来接着用。
+      index = loot.idx || index;
 
       taken += loot.taken;
       carried = loot.carried;
@@ -2620,6 +2955,7 @@ export function* run(params, ctx) {
       emptyBoxes += num(loot.stats && loot.stats.empty, 0);
       seen += num(loot.stats && loot.stats.seen, 0);
       unfit += num(loot.stats && loot.stats.unfit, 0);
+      if (loot.full === true) fullHere = true;
 
       // 背包穿上之后负重上限会变：当场回读，后面的软预算 / 硬线 / 收工判据全按新的算，
       // 同一趟里新腾出来的负重立刻能用（不必等到下一趟）。
@@ -2640,14 +2976,73 @@ export function* run(params, ctx) {
         return ctx.done(lostText(lost, ctx.raw()));
       }
 
-      // 这栋楼一件没拿到、又不是因为背不动、也没有被「意图被拒」搅过：才记成「空楼」。
-      // 只记一次（第一次 pass 收工时），后面的 pass 不再重复计数。
-      if (pass === 0) {
-        if (loot.taken === 0 && loot.full !== true && num(loot.lostHere, 0) === 0) emptyBuildings += 1;
+      // 搬成东西了：接着在这片屋里翻（同一个区域，不用走）。
+      if (loot.taken > 0) continue;
+
+      // 一件都没搬成 = **这一片**翻空了。人还在楼里吗？
+      if (!insideOf(ctx.raw() || {})) {
+        leftTheBuilding = true;
+        break;
       }
 
-      if (loot.taken > 0) continue; // 搬成了东西，接着在这栋楼里翻
-      break;                        // 这一轮什么都没搬成（翻空了 / 装不下 / 够不到）
+      /* ══ 楼内逐点探索：绝不把「这一片没柜子」当成「这栋楼是空的」══════
+       * 这一步是这一版的核心：containers 快照只有几格、也不带房间名，
+       * 所以「楼里还有没有东西」只能靠在楼里实际走一遍来回答。
+       * 每调用一次 explorePhase 最多走一个点（到下一扇能过的门跟前，或朝开阔处走一段），
+       * 然后回到这里重新读快照、重新翻柜子。 */
+      const walk = yield* explorePhase(ctx, {
+        visited: visitedZones,
+        dirVisited: dirTallies,
+        legsLeft: exploreLegs - newZones,
+        maxDist: Math.max(maxDist, EXIT_RADIUS)
+      });
+
+      if (walk && walk.lost === true) {
+        // 桥根本不接指令：这不算「楼里没东西」，也不算「走不动」，单独计数。
+        recordLost(lost, walk.code);
+        yield ctx.emit("指令被拒，这不算楼里没东西", "warn");
+        if (lost.count >= LOST_LIMIT) return ctx.done(lostText(lost, ctx.raw()));
+        exploreStalls += 1;
+        if (exploreStalls >= EXPLORE_STALL_LIMIT) {
+          exploreExhausted = true;
+          break;
+        }
+        continue;
+      }
+
+      if (walk && walk.ok === true) {
+        newZones += 1;
+        zonesTotal += 1;
+        exploreStalls = 0;
+        continue; // 到了新区域：下一轮重新读快照再翻
+      }
+
+      const why = String((walk && walk.reason) || "stalled");
+      if (why === "budget" || why === "nogate") {
+        exploreExhausted = true;
+        break;
+      }
+      if (why === "outside") {
+        // 走一段走到了楼外：这一栋到此为止（leaveBuilding 会看到已经在外头）。
+        leftTheBuilding = true;
+        break;
+      }
+      // unreachable / stalled：这一处走不进去，换下一处；连续两处推不动就认走遍了。
+      exploreStalls += 1;
+      if (exploreStalls >= EXPLORE_STALL_LIMIT) {
+        exploreExhausted = true;
+        break;
+      }
+    }
+
+    // ── 这栋楼算不算空：「走遍了还没东西」才算，绝不拿快照半径当判据 ──
+    const tookHere = taken - takenAtStart;
+    const lostHere = num(lost.count, 0) - lostAtStart;
+    if (tookHere === 0 && fullHere !== true && lostHere === 0 && !leftTheBuilding && phaseRounds > 0) {
+      const walkedBudget = newZones >= exploreLegs;
+      const nothingLeftToSee = newZones > 0 && exploreExhausted;
+      if (walkedBudget || nothingLeftToSee) emptyBuildings += 1;
+      else shallowBuildings += 1;
     }
 
     // 拿够了 / 背不动了 / 进屋次数到顶：到此为止。
@@ -2655,7 +3050,7 @@ export function* run(params, ctx) {
     if (carried >= maxWeight - 1e-6) break;
     if (buildings >= maxBuildings) break;
 
-    // 屋里已经翻空 —— 先离屋，再决定要不要接着找下一栋。这一步不许跳过。
+    // 这一栋走遍了 —— 先离屋，再决定要不要接着找下一栋。这一步不许跳过。
     if (!insideOf(ctx.raw() || {})) {
       legsLast = 0;
       walkedLast = 0;
@@ -2671,12 +3066,13 @@ export function* run(params, ctx) {
       const here = posOf(ctx.raw() || {});
       const detail = takenText(takes);
       const got = detail !== "" ? "，拿走 " + taken + " 件（" + detail + "）" : "";
+      const flipped = flippedText() !== "" ? "，" + flippedText() : "";
       const lostNote = lost.count > 0 ? "，意图丢失 " + lost.count + " 次" : "";
       // 到底是哪一种进不去，原样交给观众：门锁着没钥匙该换楼，门窗全被钉死等撬棍。
       const why = failureText(exit.verdicts || {});
       const tail = why !== "" ? "被堵在屋里出不去（" + why + "）" : "被堵在屋里出不去";
       return ctx.done(
-        "搜了 " + buildings + " 栋楼（" + emptyBuildings + " 栋是空的）" + got + lostNote + "，" + tail +
+        buildingText(buildings) + got + flipped + lostNote + "，" + tail +
           "，人在 (" + Math.round(here.x) + ", " + Math.round(here.y) + ")"
       );
     }
@@ -2698,13 +3094,13 @@ export function* run(params, ctx) {
     return ctx.done(where + "没能进屋" + (why !== "" ? "：" + why : "，没扫到能进的门窗") + lostNote);
   }
 
-  const searched = buildings > 0
-    ? "搜了 " + buildings + " 栋楼（其中 " + emptyBuildings + " 栋是空的）"
-    : "一栋楼都没进";
+  const searched = buildings > 0 ? buildingText(buildings) : "一栋楼都没进";
   const parts = [searched];
+  if (zonesTotal > 0) parts.push("楼里走了 " + zonesTotal + " 个点");
   if (roundsTotal > 0) parts.push("翻了 " + roundsTotal + " 轮");
   parts.push(took);
-  if (emptyBoxes > 0) parts.push(emptyBoxes + " 个柜子是空的");
+  const flipped = flippedText();
+  if (flipped !== "") parts.push(flipped);
   if (seen > 0 && unfit >= seen) parts.push("看到 " + seen + " 件但都装不下");
   if (armed(ctx.raw() || {})) parts.push("手上有家伙");
   // 背上有没有包、负重上限动没动，如实写出来 —— 这是这一趟最该看的那两个数。
