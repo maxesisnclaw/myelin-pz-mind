@@ -1,13 +1,27 @@
 export const SKILL_META = {
   name: "enter_and_clear",
   description:
-    "Enter the nearest accessible building via door or unlocked window, immediately close exterior doors behind you to break zombie line of sight, optionally pull curtains, and clear up to clearUpTo indoor zombies if armed.",
+    "Enter the nearest accessible building via door or unlocked window, immediately close exterior doors behind you to break zombie line of sight, optionally pull curtains, and clear up to clearUpTo indoor zombies when the weapon is enough for that many.",
   params: {
     closeDoor: "close open exterior doors after entering (default true)",
     closeCurtains: "pull open curtains after entering (default false)",
     clearUpTo: "fight at most this many indoor zombies if armed (default 2)",
   },
 };
+
+// 清怪判据按「数量 × 武器等级」分级，别再用一条绝对伤害线一刀切：
+//   室内 <= 1 只 —— isViableWeapon 够用（锉刀 0.4/0.8、score≈0.55 也能上），空手只在没僵尸时放行；
+//   室内 >= 2 只 —— 必须是 isCombatWeapon（优质武器，能放心打多只）。
+// 之前一律用 isCombatWeapon，导致屋里只有 1 只僵尸、手里能打的工具也会直接 peel_retreat 放弃整栋楼。
+// 门槛本体留在 lib/items.js，这里只决定「哪一档用哪条线」。
+function canClearWith(weapon, indoorCount) {
+  if (indoorCount <= 0) return true;
+  if (indoorCount <= 1) {
+    if (!weapon) return false;
+    return lib.isViableWeapon(weapon);
+  }
+  return lib.isCombatWeapon(weapon);
+}
 
 export function* run(params, ctx) {
   const opts = params || {};
@@ -88,14 +102,15 @@ export function* run(params, ctx) {
     const state = raw.state || {};
     const hp = lib.numOf(state.bodyHealth, 100);
     const endurance = lib.numOf(state.endurance, 1);
-    if (indoorCount <= clearUpTo && lib.isCombatWeapon(weapon) && hp >= 65 && endurance >= 0.35) {
-      yield ctx.emit("清理室内 " + indoorCount + " 只僵尸", "warn");
+    const weaponLabel = weapon && weapon.name ? weapon.name : "空手";
+    if (indoorCount <= clearUpTo && canClearWith(weapon, indoorCount) && hp >= 65 && endurance >= 0.35) {
+      yield ctx.emit("室内 " + indoorCount + " 只僵尸，用 " + weaponLabel + " 清理", "warn");
       yield ctx.call("combat_stance", { stance: "clear_pocket", params: { maxEngaged: clearUpTo, staminaFloor: 0.25 } });
     } else {
       yield ctx.emit("室内有 " + indoorCount + " 只僵尸，先撤出", "warn");
       const esc = lib.pickEscapeDir(raw, null);
       yield ctx.call("combat_stance", { stance: "peel_retreat", params: { dir: esc, distance: 20 } });
-      return ctx.done("屋内有 " + indoorCount + " 只僵尸不宜硬拼，已安全撤离");
+      return ctx.done("屋内有 " + indoorCount + " 只僵尸，手上 " + weaponLabel + " 或状态不足以硬拼，已安全撤离");
     }
   }
 

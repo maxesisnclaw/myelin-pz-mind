@@ -67,9 +67,9 @@
       "summary": "探针校验安全饮食，过滤腐烂/生肉/毒物"
     },
     "skills/enter_and_clear.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "门窗进屋、随手关外门拉窗帘与受控室内清怪"
+      "summary": "旧判据一律要求 isCombatWeapon（minDamage>=0.5），手里锉刀(min 0.4/max 0.8)明明能打却被判不可战，室内仅 1 只僵尸也直接 peel_retreat 放弃整栋楼。改为按数量分级：<=1 只用 isViableWeapon(score>=0.33)，>=2 只才要求 isCo…"
     },
     "skills/fill_water.js": {
       "version": 1,
