@@ -1,5 +1,43 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 62 代：流血加急时不许打断「做布」这只手）。
+ * reflex/guard.js —— 贴脸保命反射（第 63 代：门一关就算安全，不许把人从屋里拽出去）。
+ *
+ * ── ★★ 第 63 代：**人在屋里、门关着、威胁全在墙外 → 不发任何撤离** ──────────
+ * 现场铁证（第 62 代逐帧，照抄黑盒）：
+ *   (1) enter_building 回「门在 (2133,5908)，站在 (2134,5909)，状态确认室内，房间 hall，
+ *       门已经关上，僵尸视线被墙体截断」——人真的进屋、真的把门关上了；
+ *   (2) 紧接着 transfer_item 连发两次都回 accepted:true，物品始终没落地
+ *       （inventory 从 7 件变 8 件，只多了原本就在包里的辣酱罐头）——动作落地前被 abort；
+ *   (3) 黑盒紧接着是「打断了一个正在进行的长动作 unarmed_exit_run」，
+ *       state.isOutside 变回 true、x 从 2134 变成 2139.45 —— **反射把人拽回了街上**；
+ *   (4) 那一帧 state.nearestZombies 最近三只：
+ *       5.01 米 visible:false targetsPlayer:false sameBuilding:false sameRoom:false ← 墙外失明
+ *       5.93 米 visible:false                                                    ← 墙外失明
+ *       11.59 米 visible:true targetsPlayer:true                                  ← 还在 11 米外
+ *
+ * 病因：撤离分支只问「最近距离是不是落在 1.7~5 米」，从来不问「我在不在屋里、
+ * 这几米中间有没有墙」。而门一关视线就断，这是这个世界里**唯一**能让空手角色
+ * 重新拿到安全窗口的机制（手册：绕转角 / 穿灌木 / 进屋关门拉窗帘才切得断追踪）。
+ * 把它堵掉 = 角色永远在街上被追、永远翻不了一个柜子、永远拿不到第一把武器
+ * —— 这就是「进屋拿不到东西」的根因：不是搬不动，是手还没落地就被推回街上。
+ *
+ * 取舍（写死，别再讨论）：
+ *   · 判据**不在本文件里另写一份** —— 一律问 lib.threats.indoorSafe(raw)
+ *     （第 63 代新出口，口径是 visible / sameBuilding / sameRoom / meleeReachable，
+ *      贴身线只从 lib/reach 取）；本文件只负责「什么时候问」。
+ *   · 命中时只返回 keepStance（interrupt:false + action:null）＝「这一帧我什么都不发」，
+ *     方向盘交给技能：进楼翻柜子、搬东西、包扎全靠这个窗口。
+ *   · **贴身那一档一寸不让**：本判定排在贴身圈分支**之后**，并且自己先挡掉
+ *     info.nearest < ARM_REACH；只要有一只 visible:true 且距离 <= ARM_REACH、
+ *     或 sameRoom / meleeReachable，lib.threats 就判不安全 —— 下面的推搡 /
+ *     grab_fight / 撤离逻辑逐字不变、立刻生效。
+ *   · 取不到 lib.indoorSafe 时返回 false（老路照走）：缺数据不许假装安全。
+ *   · unarmedExitStep 里另加一道同样的前置闸 —— 那一支专门负责「走到它看不见的地方」，
+ *     在屋里发它就是把刚关上的门重新推开。
+ *
+ * ── 顺带修掉一个会在 4Hz 里抛异常的空引用（第 63 代）──────────────────────
+ * criticalCraftStep 的浮字里用了 metresText(...)，而本文件从来没有定义过它 ——
+ * 只在「流血加急 + 没干净敷料 + 手上真在做布 + 除节流外」的那一帧会抛 ReferenceError，
+ * 正好是第 62 代最需要它闭嘴的那条路径。这次补上唯一一份实现（见 metresText）。
  *
  * ── ★★ 第 62 代：本代被咬死的真根因（逐帧铁证，照抄黑盒轨迹）──────────
  * 那一代最后 20 秒，人从 100% 掉到 0，伤口从 0 处长到 6 处。轨迹里的关键三行：
@@ -106,6 +144,7 @@
  *     · 其余一切 → 「继续持有姿态」，什么都不发
  * 二、**血流成河时，包扎优先于拉开距离。**（第 62 代再往前一步：**没布时，做布优先**）
  * 三、**只有咬伤时守 6 米这条线**（第 60 代）。
+ * 四、**屋里关门就是安全**（第 63 代）：室内 + 威胁全部隔墙 = 不许发任何外出位移。
  *
  * ── 保留的硬规则（别回退）────────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
@@ -223,6 +262,19 @@ const UNARMED_EXIT_GAP_FRAMES = 4;
 const UNARMED_EXIT_RUN = "unarmed_exit_run";
 const UNARMED_EXIT_WALK = "unarmed_exit_walk";
 
+/* ── ★★ 第 63 代：室内安全窗口（门一关视线就断）────────────────────── */
+
+/**
+ * 「室内 + 威胁全部隔墙」时写进 reason 的唯一标记。
+ * 黑盒靠它核对：出现 indoor_walled_off_hold 就是 guard **主动闭嘴**，
+ * 把方向盘让给技能去翻柜子 / 搬东西 / 包扎；出现 indoor_walled_off_exit_blocked
+ * 就是「本来会发 unarmed_exit_run，被这道闸挡下来了」。
+ */
+const INDOOR_HOLD_REASON = "indoor_walled_off_hold";
+const INDOOR_BLOCK_REASON = "indoor_walled_off_exit_blocked";
+/** 同一条浮字的重发间隔（4Hz → 2 秒一条），避免每帧刷。 */
+const INDOOR_HOLD_LOG_FRAMES = 8;
+
 /* ── ★★ 第 62 代：流血加急时，「做布」这只手不许被打断 ────────────── */
 
 /**
@@ -269,6 +321,20 @@ function runningCraftAction(raw) {
     if (CRAFT_ACTION_HINT.test(label)) return label;
   }
   return "";
+}
+
+/**
+ * 距离写成一格小数，只给浮字与账本用；量不到返回空串。
+ *
+ * ★ 第 63 代补：criticalCraftStep 从第 62 代起就在调 metresText(...)，
+ *   而本文件从来没有定义过它 —— 只有在「流血加急 + 没干净敷料 + 手上真在做布 +
+ *   已过浮字节流」的那一帧才会抛 ReferenceError，而那正是第 62 代最需要
+ *   guard 闭嘴的一条路径。现在这里只放唯一一份实现。
+ */
+function metresText(distance) {
+  const number = Number(distance);
+  if (!Number.isFinite(number)) return "";
+  return (Math.round(number * 10) / 10).toFixed(1);
 }
 
 /**
@@ -436,6 +502,68 @@ function fleeApi() {
     return { unarmedExit: nested.unarmedExit };
   }
   return { unarmedExit: null };
+}
+
+/**
+ * ★★ 第 63 代：这一帧算不算「人在室内，而且所有威胁都被墙挡着」。
+ *
+ * **判据只有一份，住在 lib/threats.indoorSafe(raw)**；本文件绝不另写一份肉眼判断
+ * （口径逐条写在 lib/threats.js 的 walledOffZombie：meleeReachable / sameRoom /
+ *  楼层不同 / sameBuilding / visible / 贴身线 —— 贴身线还是从 lib/reach 取）。
+ *
+ * 取用顺序：扁平 lib.indoorSafe → 退一步 lib.threats.indoorSafe；
+ * 两处都取不到、或调用抛错 → 返回 **false**（缺数据不许假装安全，老路撤离照走）。
+ */
+function indoorSafeOf(raw) {
+  const ns = typeof lib !== "undefined" && lib ? lib : null;
+  if (ns === null) return false;
+  if (typeof ns.indoorSafe === "function") {
+    try {
+      return ns.indoorSafe(raw) === true;
+    } catch (error) {
+      return false;
+    }
+  }
+  const nested = ns.threats && typeof ns.threats === "object" ? ns.threats : null;
+  if (nested !== null && typeof nested.indoorSafe === "function") {
+    try {
+      return nested.indoorSafe(raw) === true;
+    } catch (error) {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * ★★ 第 63 代的唯一出口：**室内安全窗口。**
+ *
+ * 现场证据与取舍写在文件头「第 63 代」那一节，这里只写判据顺序：
+ *   一、`info.nearest` 必须是真数字（说不清就不抢方向盘）；
+ *   二、`info.nearest >= ARM_REACH` —— 贴身圈归下面那一段处理，
+ *      这一档一寸不让（推搡 / grab_fight / 撤离逐字不变）；
+ *   三、`lib.threats.indoorSafe(raw) === true` —— 人在室内、而且**每一只**僵尸
+ *      都被墙挡着（visible:false / sameBuilding:false / 别的楼层，且没有一只
+ *      同屋、够得到、或贴着窗）；
+ *   四、浮字节流 INDOOR_HOLD_LOG_FRAMES，避免每帧刷同一条。
+ *
+ * 生效时返回 keepStance（interrupt:false + action:null）＝ 这一帧什么都不发：
+ * 门一关视线就断，这是世界里唯一能让空手角色重新拿到安全窗口的机制，
+ * 而进屋翻柜子、搬货架上的武器、撕布包扎，全都发生在这一帧之后。
+ */
+function indoorHoldStep(memo, raw, info) {
+  if (!Number.isFinite(info.nearest)) return null;
+  if (info.nearest < ARM_REACH) return null;          // 贴身圈：让下面的保命分支接手
+  if (!indoorSafeOf(raw)) return null;
+
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+  const last = Number(memo.guardIndoorHoldFrame);
+  const fresh = Number.isFinite(last) && now - last < INDOOR_HOLD_LOG_FRAMES;
+  memo.guardIndoorHoldFrame = now;
+  if (fresh) return keepStance(INDOOR_HOLD_REASON);
+
+  return keepStance(INDOOR_HOLD_REASON + "_" + metresText(info.nearest) + "m");
 }
 
 /**
@@ -880,6 +1008,7 @@ function stanceAction(memo, raw, reason) {
  * ★ 第 62 代：criticalCraftStep 也走这条出口 —— 它会返回 interrupt:false，
  *   于是**不会**打断正在跑的长动作（撕布 / 包扎）。这是本代修 bug 的关键：
  *   keepStance 的语义是「我什么都不发」，不是「我发一个空的姿态」。
+ * ★ 第 63 代：indoorHoldStep 走同一条出口 —— 门一关，技能拿方向盘去翻柜子。
  */
 function keepStance(reason) {
   return { interrupt: false, reason: reason, action: null };
@@ -1088,13 +1217,30 @@ function unarmedShoveStep(memo, raw, info, lethal) {
  * 并把 memo.guardFleeFrame 写成**帧号**（与 tactics 的让路闸共用同一把尺子）。
  *
  * ★ 第 62 代：调用点前面加了 criticalCraftStep —— 流血加急且手上正在做布时，
- *   这里根本不会被问到（那一支先 return keepStance 了）。本函数本身一个字没改。
+ *   这里根本不会被问到（那一支先 return keepStance 了）。
+ * ★★ 第 63 代：**门口多了一道闸** —— 室内且威胁全部隔墙时一律不发（见下面那两行）。
+ *   现场铁证：进屋关门之后紧接着的一次 unarmed_exit_run 把人从 x=2134 推回 x=2139.45、
+ *   isOutside 变回 true，正在跑的 transfer_item 被 abort（连发两次都只回 accepted）。
+ *   这一支叫「走到它看不见的地方」，可人已经在它看不见的地方了 ——
+ *   在屋里发它只会把刚关上的门重新推开，把唯一的安全窗口摔了。
  */
 function unarmedExitStep(memo, raw, info, lethal) {
   if (lethal) return null;
   if (!Number.isFinite(info.nearest)) return null;
   if (info.nearest < ARM_REACH) return null;      // 贴身圈内 nav_head 净位移为 0
   if (info.nearest > FLEE_LINE) return null;      // 5 米外归 reflex/motion
+
+  /* ★★ 第 63 代：室内 + 威胁全隔墙 → 不许发「走到它看不见的地方」（它已经看不见我了）。 */
+  if (indoorSafeOf(raw)) {
+    const frame = frameOf(raw);
+    const now = Number.isFinite(frame) ? frame : 0;
+    const last = Number(memo.guardIndoorBlockFrame);
+    memo.guardIndoorBlockFrame = now;
+    if (!(Number.isFinite(last) && now - last < INDOOR_HOLD_LOG_FRAMES)) {
+      return keepStance(INDOOR_BLOCK_REASON + "_" + metresText(info.nearest) + "m");
+    }
+    return null;
+  }
 
   const api = fleeApi();
   if (api.unarmedExit === null) return null;      // 取不到判据 → 退回上一代的老路
@@ -1433,6 +1579,31 @@ export function step(view, raw, mem) {
   const biteTreat = biteTreatStep(memo, view, raw, info);
   if (biteTreat !== null) return biteTreat;
 
+  /* ════════════════════════════════════════════════════════════════
+   * ★★★ 第 63 代：**室内 + 威胁全部隔墙 → 什么都不发，把方向盘交给技能。**
+   *
+   * 现场铁证（逐帧）：
+   *   (1) enter_building 成功：「门在 (2133,5908)，站在 (2134,5909)，状态确认室内，
+   *       房间 hall，门已经关上，僵尸视线被墙体截断」；
+   *   (2) 紧接着 transfer_item 连发两次都回 accepted:true，物品始终没落地
+   *       （inventory 7 → 8 件，只多了原本就在包里的辣酱罐头）——动作落地前被 abort；
+   *   (3) 黑盒紧接着是「打断了一个正在进行的长动作 unarmed_exit_run」，
+   *       isOutside 变回 true、x 从 2134 变成 2139.45 —— 人被拽回室外；
+   *   (4) 那一帧最近三只：5.01 米 visible:false、5.93 米 visible:false（都在墙外失明）、
+   *       11.59 米 visible:true targetsPlayer:true（还在 11 米外）。
+   *
+   * 取舍写死：门一关视线就断，这是世界里**唯一**能让空手角色重新拿到安全窗口的
+   * 机制。判据只有一份，住在 lib.threats.indoorSafe（visible / sameBuilding /
+   * sameRoom / meleeReachable，贴身线从 lib/reach 取），本文件只负责「什么时候问」。
+   *
+   * **贴身那一档一寸不让**：本判定排在贴身圈分支**之后**，并且自己先挡掉
+   * info.nearest < ARM_REACH；只要有一只 visible:true 且距离 <= ARM_REACH、或
+   * sameRoom / meleeReachable，lib.threats 就判不安全 —— 上面的推搡 / grab_fight /
+   * 撤离逻辑会先一步接手，逐字不变。
+   * ════════════════════════════════════════════════════════════════ */
+  const indoorHold = indoorHoldStep(memo, raw, info);
+  if (indoorHold !== null) return indoorHold;
+
   // 1.7~5 米：撤离。空手时这一段改走「走到它看不见的地方」（第 61 代）。
   if (info.nearest <= FLEE_LINE) {
     // 握着上膛的枪、僵尸正好落在枪的交战带里 → 别拿撤离命令顶掉开火（第 57 代）。
@@ -1446,6 +1617,7 @@ export function step(view, raw, mem) {
     }
 
     // ★★ 第 61 代：空手 → 一次 16~20 格走到它看不见的地方（耐力 > 0.35 才跑）。
+    // ★★ 第 63 代：室内且威胁全隔墙时 unarmedExitStep 自带一道闸，不发这一支。
     const unarmedExit = unarmedExitStep(memo, raw, info, lethal);
     if (unarmedExit !== null) return unarmedExit;
 
@@ -1498,6 +1670,17 @@ export const CONSTANTS = {
   UNARMED_EXIT_GAP_FRAMES: UNARMED_EXIT_GAP_FRAMES,
   UNARMED_EXIT_RUN: UNARMED_EXIT_RUN,
   UNARMED_EXIT_WALK: UNARMED_EXIT_WALK,
+  /**
+   * ★★ 第 63 代：**室内安全窗口**（门一关视线就断）。
+   * 黑盒对账：reason 里出现 indoor_walled_off_hold_Nm 就是 guard 主动闭嘴，
+   * 把方向盘让给进楼翻柜子 / 搬东西 / 包扎；
+   * 出现 indoor_walled_off_exit_blocked_Nm 就是「本来会发 unarmed_exit_run、
+   * 被这道闸挡下来了」（现场：x 2134 → 2139.45 那一笔）。
+   */
+  INDOOR_SAFE_WINDOW: true,
+  INDOOR_HOLD_REASON: INDOOR_HOLD_REASON,
+  INDOOR_BLOCK_REASON: INDOOR_BLOCK_REASON,
+  INDOOR_HOLD_LOG_FRAMES: INDOOR_HOLD_LOG_FRAMES,
   /** 第 59 代：失血加急的三条线 —— 黑盒对账用。 */
   TREAT_URGENT_WOUNDS: TREAT_URGENT_WOUNDS,
   TREAT_URGENT_HEALTH: TREAT_URGENT_HEALTH,
