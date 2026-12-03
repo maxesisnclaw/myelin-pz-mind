@@ -18,8 +18,8 @@
  * 判据只有一处：barefootNow()。所有赤脚相关的分岔都只读它，谁都不许自己再判第二次。
  *
  * ── 本版修的账：背包里「有水」只许有一个口径（第 34 代）────────────────
- * 现场：扫街一趟报「水 3 件」，其中两件是漂白剂（Base.Bleach）和染发剂
- * （Base.HairDyeCommon），两件都标着 fluid.poisonous = true。lib/value.js 早就把
+ * 现场：扫街一趟报「水 3 件」，其中两件是漂白剂（Base.Bleach）和
+ * 染发剂（Base.HairDyeCommon），两件都标着 fluid.poisonous = true。lib/value.js 早就把
  * 毒液判死了（isToxicFluid），但**本文件里还留着第二套判据**：supplyOf 里一句
  * `Number(fluid.amount) > 0` 就算「有水」，毒液、脏水一概不看。后果是渴了照样派
  * eat_drink，技能上桌一清点才发现能喝的 0 件 —— 白跑一趟，最坏是把漂白剂当水喝。
@@ -54,6 +54,26 @@
  *      没有改任何常量数值，没有改四条老硬闸门，没有新增每帧遍历
  *      （healthStrict 只是几次字段读取）。
  *
+ * ── 本版修的账：血量**单位**也只剩一个口径（第 39 代）──────────────────
+ * 第 35 代把「假 0」堵住了，但那条链的最后一级仍然写着一句「有数字就用」——
+ * 而这两个字段的单位根本不是一回事。现场铁证：
+ *   · state.bodyHealth = 100 —— 0–100 的**点数**刻度（0 就是死）；
+ *   · state.health     = 1   —— 0–1 的**比例**刻度。
+ * 平时 bodyHealth 在，这条链第一级就命中，看不出来。可只要 bodyHealth 整个字段
+ * 缺失、只剩 state.health = 0.62，链的最后一级就把「0.62 分的血」当成「0.62 血」：
+ *   · lowHealth（≤ 40）→ 真；
+ *   · ESCAPE_OVERRIDE_HEALTH（≤ 15）→ 真（僵尸伸手可及时就去抢一具正在挥砍的身体）；
+ *   · panicHealth（≤ 25）→ 真（连吃喝都不做）。
+ * 也就是「六成血」被读成「快死了」，全套逃生 / 抢身体的例外被一个比例值误触。
+ * 更糟的是这已经是**第三次同源缺陷**：reflex/tactics 第 20 代的 healthOf、
+ * 本文件第 35 代的 healthStrict，两处各有一份逐字相同的取值链。
+ * → 一、取值链与单位消歧**只留一份**：lib/value.js 的 `healthPointsOf(raw, view)`。
+ *      规则写在那里（v > 0 且 v ≤ 1 → 乘 100；v > 1 → 原样点数；v === 0 → 仍是 0）；
+ *   二、healthStrict 现在只做转交（三行），**本文件不再持有第二份链**：
+ *      lib 缺一块时返回 null（「不知道」）—— 缺数据只许保守，绝不许在这里再抄一份；
+ *   三、本帧行为一个数值都没变：现场 bodyHealth = 100 走第一档，结果仍是 100；
+ *      阈值常量、逃生例外、抢身体例外、四条老硬闸门一个字都没动。
+ *
  * ── 底线清单（每条都是现场真出过事的）──────────────────────────────
  *  1) 僵尸贴身 → 立刻跑，方向/落点/开关全部取自 lib.flee（扁平导出：lib.action）。
  *  2) 跑不动（撤离刚被驳回） → 换成脱身姿态，别拿同一个动作反复撞墙。
@@ -64,6 +84,8 @@
  *  6) 血量见底时，「离僵尸远点」高于一切——前提是撤离真的走得成。
  *     第 35 代：这里的「血量见底」必须是一个真数字；health 为 null（不知道）时
  *     这一条不成立 —— 缺数据不许冒充濒死，也不许冒充健康。
+ *     第 39 代：这个真数字的单位是 **0–100 点数**（healthStrict 保证），
+ *     绝不会是 0–1 的比例值。
  *  7) 饥渴见底且有供应 → 自己吃喝（曾经饿到 0.25、渴到 0.24 而毫无反应）。
  *     「有供应」只认 lib/value 的 isEdibleFood / isDrinkItem —— 见上面那一节。
  *  8) 敷料快失效 → 换绷带（绷带寿命掉到 0 伤口会重新敞开）。
@@ -134,9 +156,11 @@
  *     鞋在脚上（shoesCondition > 0）时，找鞋这件事在 guard 里等于不存在。
  * 31) **供给判据只有一份**（第 34 代）：能不能吃 / 能不能喝一律问 lib/value，
  *     本文件不许再写 `fluid.amount > 0` 这种「液体 = 水」的默认值。
- * 32) **血量判据也只有一份**（第 35 代）：凡是拿 health 做比较的地方一律走
+ * 32) **血量判据也只有一份**（第 35 代 / 第 39 代）：凡是拿 health 做比较的地方一律走
  *     healthStrict(view, raw)，null 表示「不知道」，只许按「不濒死、不逃」处理，
  *     绝不许把任何逃生 / 抢身体的例外放宽一格。
+ *     第 39 代起这份判据的**实现**也搬到 lib/value.healthPointsOf —— 取值链与单位消歧
+ *     全仓只有一份（0–100 点数口径），本文件只转交，不再持有第二份链。
  *
  * ── 鞋子完好时（默认情形）guard 做什么、不做什么 ────────────────────
  *   做：跑药、包扎、吃喝、搜刮、撤离、近战保护、落地保护、搜刮让位，一条都不少。
@@ -200,7 +224,7 @@
  *           ② 本地兜底保留，但必须带毒液判断（localToxicFluid）；
  *           ③ equipped === true 的仍排除；
  *           ④ supplyOf 改成按需调用：饥渴数值没过线的帧一次库存遍历都不做。
- * 第 35 代（本次）：**血量读不到就被当成 0 血** —— 这是 tactics 第 20 代那条
+ * 第 35 代：**血量读不到就被当成 0 血** —— 这是 tactics 第 20 代那条
  *         `Number(null) === 0` 的同一个病，只是换了文件、换了入口：
  *         stepInner 开头一句 `Number(vitals.health)`，而投影层的 vitals.health
  *         是 lib.roundNumber(state.bodyHealth) 算出来的，roundNumber(null) === 0；
@@ -217,6 +241,22 @@
  *           ④ healthDropping / noteHealth 自带 isFinite 闸门，一个字没动；
  *              常量数值、四条老硬闸门、meleeGate / pinned / 止血 / 补给 / 赤脚兜底
  *              的语义全部原样。
+ * 第 39 代（本次）：**血量的单位被搞混了 —— 0–1 的比例值被当成了 0–100 的点数**。
+ *         现场铁证：state.bodyHealth = 100（点数刻度）、state.health = 1（比例刻度）。
+ *         第 35 代与 tactics 第 20 代都把链的最后一级写成「有数字就用」，
+ *         于是 bodyHealth 一整个字段缺失、只剩 state.health = 0.62 时，
+ *         「六成血」被读成「0.62 血」：lowHealth(≤ 40) 真、panicHealth(≤ 25) 真、
+ *         ESCAPE_OVERRIDE_HEALTH(≤ 15) 也真 —— 全套逃生 / 抢身体的例外集体误触。
+ *         这是第三次同源缺陷（tactics 第 20 代、本文件第 35 代、本次），
+ *         病根就是「同一份链抄了两份，谁都没写单位」。
+ *         → ① 取值链与单位消歧合并到 lib/value.healthPointsOf(raw, view)，全仓一份：
+ *              v > 0 且 v ≤ 1 → 乘 100；v > 1 → 原样点数；v === 0 → 仍是 0；
+ *              全取不到 → null；
+ *           ② 本文件 healthStrict 改成三行转交，**不再持有第二份链**；
+ *              lib 缺一块时返回 null（不知道），绝不在这里再抄一份；
+ *           ③ 本帧行为零变化：现场 bodyHealth = 100 走第一档，结果仍是 100；
+ *           ④ 阈值常量、四条老硬闸门、逃生 / 抢身体 / 近战让路 / 止血 / 补给 /
+ *              赤脚兜底一个字都没动。
  */
 
 /** 一只有多远才算可以停下来包扎 / 找敷料。 */
@@ -297,7 +337,7 @@ const FRAME_MS = 250;
 
 /** 血量观测窗口：这么久之内血量有下降，才算伤口真的还在掉血。 */
 const HEALTH_DROP_WINDOW_MS = 10000;
-/** 血量下降多少才算「在掉血」。血量按 0.1 粒度走，任何可见下降都算。 */
+/** 血量下降多少才算「在掉血」。血量是 0–100 点数刻度，0.05 点已经是可见变化。 */
 const HEALTH_DROP_EPS = 0.05;
 /** 血量样本保留多久（比观测窗口略长，够 prune 就行）。 */
 const HEALTH_HISTORY_MS = 12000;
@@ -334,7 +374,7 @@ const PUTROID_RETRY_MS = 30000;
  * 这套参数只在「鞋磨穿（shoesCondition ≤ 0）或脱落（null）」之后才会被读到；
  * 鞋在脚上（本世代默认）时 find_shoes 一次都不会被排进待办。
  * 历史依据（磨穿之后的现场）：这栋楼三处容器（货架、垃圾桶）翻遍只有一双厚袜，没有鞋；
- * 穿上 Base.Socks_Heavy 之后 barefoot 仍是 true —— 袜子不填鞋槽。
+ * 穿上 Base.Socks_Heavy（base:socks）之后 barefoot 仍是 true —— 袜子不填鞋槽。
  *   · SHOE_SEARCH_RADIUS = 40 —— 传给 find_shoes 的容器搜索半径（格）；
  *   · SHOE_RETRY_MS = 60000 —— 60 秒最多派一次，绝不 4Hz 重派；
  *   · SHOE_QUIET_RANGE = 8 —— 真实威胁进 8 米内就先跑，不谈找鞋。
@@ -1152,36 +1192,29 @@ function surroundedCount(raw) {
 }
 
 /**
- * 血量：感知层投影优先，取不到退回原始 state；只认真正的 number。
+ * 血量：**唯一实现在 lib/value.healthPointsOf（第 39 代）**，本文件只转交。
  *
- * ── 第 35 代：投影层给出的 **0** 必须由 raw 背书才采信 ────────────────
- * perception/view.js 里 `vitals.health = lib.roundNumber(state.bodyHealth)`，
- * 而 roundNumber(null) === 0 —— 原始数据一缺 bodyHealth，投影层给出的正是一个
- * 完美的「血 0」，而且 Number.isFinite(0) 为真，本文件所有 isFinite 保护集体失效。
- * 所以两个投影字段都加一条：值为 0 时不下结论，继续往 raw 里核。
- * raw 里真有 0 就采信 0（那是真的濒死），raw 里一个血量字段都没有就返回 null。
+ * ── 为什么这里不能自己写 ────────────────────────────────────
+ * 这条链的历史是一部同源缺陷史：
+ *   · reflex/tactics 第 20 代：`Number(vitals.health) || 0` 把缺数据读成 0 血；
+ *   · 本文件第 35 代：投影层 roundNumber(null) === 0 造出的假 0，只能回头核 raw；
+ *   · **第 39 代**：两处链的最后一级都直接 `state.health`，可它的单位是 0–1 比例，
+ *     而 state.bodyHealth 是 0–100 点数（现场铁证：bodyHealth = 100、health = 1）。
+ *     bodyHealth 一整个字段缺失、只剩 state.health = 0.62 时，
+ *     「六成血」被读成「0.62 血」，lowHealth / panicHealth / ESCAPE_OVERRIDE_HEALTH
+ *     三条线同时误触 —— 逃生与抢身体的例外被一个比例值骗开。
+ * 三次都是同一句话：**同一份取值链抄了两份，谁都没写单位**。
+ * 所以第 39 代把链和单位消歧一起搬进 lib（v > 0 且 v ≤ 1 → 乘 100；
+ * v > 1 → 原样点数；v === 0 → 仍是 0），这里只剩转交：
+ *   · 返回值的单位永远是 **0–100 点数**；
+ *   · 返回 null 的语义永远是「不知道」，绝不是「0 血」
+ *     （所有用到它的地方都显式写了 health !== null，缺数据只许保守、不许冒充濒死）。
  *
- * 取值顺序（逐级回退）：
- *   1) signals.vitals.health       —— 非 0 时直接采信；
- *   2) signals.vitals.bodyHealth   —— 同上（投影层若另给了一份原始字段）；
- *   3) raw.state.bodyHealth        —— 有数字就采信（包括真 0）；
- *   4) raw.state.health            —— 同上；
- *   5) 全取不到 → null（=「不知道」，绝不是 0 血）。
- * 口径与 reflex/tactics.js 第 20 代的 healthOf 一致：**本文件唯一的血量判据**。
+ * lib 缺一块时返回 null —— 缺数据宁可说「不知道」，也绝不在这里再抄第二份链。
  */
 function healthStrict(view, raw) {
-  const vitals = vitalsOf(view);
-
-  const fromView = strictNumber(vitals.health);
-  if (fromView !== null && fromView !== 0) return fromView;
-
-  const fromViewBody = strictNumber(vitals.bodyHealth);
-  if (fromViewBody !== null && fromViewBody !== 0) return fromViewBody;
-
-  const state = (raw || {}).state || {};
-  const body = strictNumber(state.bodyHealth);
-  if (body !== null) return body;
-  return strictNumber(state.health);
+  if (typeof lib.healthPointsOf === "function") return lib.healthPointsOf(raw, view);
+  return null;
 }
 
 /**
@@ -1666,6 +1699,8 @@ function woundLosingBlood(view, raw) {
 /**
  * 最近 10 秒内血量有没有真的下降（回升、持平都不算）。
  * 第 35 代：这个闸门本来就在，health 为 null 时 Number.isFinite 直接把它关掉，一个字没动。
+ * 第 39 代：进来的 health 单位已经是 0–100 点数（healthStrict 保证），
+ * HEALTH_DROP_EPS 仍然是 0.05 点 —— 常量一个数值都没改。
  */
 function healthDropping(mem, clock, health) {
   if (!Number.isFinite(health)) return false;
@@ -2222,6 +2257,7 @@ function dressingSearchFresh(searchAt, clock) {
  *   bandaged !== true，且满足 bleeding / bleedingTime > 0 / woundInfected / infected /
  *   局部 health ≤ PUTROID_LOW_HEALTH 之一。
  * 注意：这一条**与有没有鞋无关** —— 穿着鞋也一样会被咬伤、抓伤（本世代默认有鞋）。
+ * 局部 health 是**部位自己的 0–100 刻度**，与身上那张总表是两回事，不经过 healthStrict。
  */
 function isPutridWound(wound) {
   if (!wound) return false;
@@ -2306,6 +2342,8 @@ function stepInner(view, raw, mem) {
   // lib.roundNumber(state.bodyHealth) 算出来的，原始字段一缺就变成一个假 0
   // （roundNumber(null) === 0），Number.isFinite(0) 还是真 —— 旧写法就是这个入口。
   // healthStrict 取不到任何真数字时返回 null，含义是「不知道」，不是「0 血」。
+  // 第 39 代：它的实现已搬到 lib/value.healthPointsOf，返回值的单位永远是 0–100 点数
+  // —— 0–1 的比例值（state.health = 0.62）会先乘 100，绝不会被当成「0.62 血」。
   const health = healthStrict(view, raw);
   const rejected = recentlyRejected(raw);
   const rawTick = Number((raw || {}).tick);
@@ -2383,6 +2421,7 @@ function stepInner(view, raw, mem) {
   // 0) 唯一允许「抢回身体去逃跑」的情形：僵尸真的够得到，且血已经掉到要命的程度。
   //    第 35 代：health === null（不知道）时这个例外**不成立** ——
   //    缺数据绝不放行去抢一具正在挥砍的身体。
+  //    第 39 代：这个 health 的单位是 0–100 点数，比例值早已换算过，门槛一个字没动。
   if (melee && health !== null && health <= ESCAPE_OVERRIDE_HEALTH) {
     clearTreatHold(mem);
     return finish(fleeResult(raw, rejected, "critical_melee_escape"));
@@ -2423,6 +2462,7 @@ function stepInner(view, raw, mem) {
   // 第 35 代：lowHealth 只认真数字。health 为 null（不知道）时一律按「不濒死、不逃」
   // 处理 —— 这条链的出口就是 low_health_escape（硬闸门，冷却都不吃），
   // 一个缺数据的假 0 曾经让它每帧全速逃离。
+  // 第 39 代：这里的 health 已经是 0–100 点数，0.62 这种比例值不会再冒充濒死。
   const lowHealth = health !== null && health <= CRITICAL_HEALTH;
   const cooling = coolingNow(mem, clock, "searchCooldownUntil");
 
@@ -2487,6 +2527,7 @@ function stepInner(view, raw, mem) {
   // 2) 血见底时，跑比什么都重要 —— 前提是这条撤离令真的能落地。（硬闸门，未动。）
   //    第 35 代：这条闸门的入口只有 lowHealth，它已经显式要求 health !== null，
   //    所以「血量未知」这一帧绝不会伪造出一条 low_health_escape。
+  //    第 39 代：lowHealth 用的是 0–100 点数，闸门本身一个字没动。
   if (lowHealth && nearest < 12) {
     return finish(fleeResult(raw, rejected, "low_health_escape"));
   }

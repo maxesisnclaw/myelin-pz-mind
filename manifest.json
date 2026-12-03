@@ -12,9 +12,9 @@
       "summary": "第 38 代的收尾清理：上一版在 controlText 里给 faulted 那一行多包了一层 `bridge.faulted === true &&` 的重复判据（该分支已由外层 if 保证），输出与原先一字不差。这里把它还原成落地版原样，让本次改动只包含「可走方向的有效净空折算」，不留无关噪音。"
     },
     "reflex/guard.js": {
-      "version": 34,
+      "version": 35,
       "revertCount": 3,
-      "summary": "stepInner 开头 Number(vitals.health) 把 perception 用 roundNumber(state.bodyHealth) 生成的假 0 当成真 0（roundNumber(null) === 0），穿过全部 isFinite 保护，导致 low_health_escape 每帧逃…"
+      "summary": "第 39 代：healthStrict 的取值链最后一级直接采信 raw.state.health，但那是 0–1 比例、bodyHealth 才是 0–100 点数（现场 bodyHealth=100、health=1）；bodyHealth 一缺失只剩 health=0.62 时会把「六成血」读成「0.62 血」…"
     },
     "reflex/tactics.js": {
       "version": 10,
