@@ -315,6 +315,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "现场实测：地标 id 与坐标逐字稳定，但方位与距离随站位漂移；同一 containerKey / type / sprite 的货架两世出物完全不同（杠铃→软管）。把「坐标+房型+容器type+档位」写成跨世代唯一可复用项，并给出空手开局优先顺序（过线武器 minDamage>=0.9 → 大书包 → 食物水），同时…"
+    },
+    "skills/enter_building.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "现场实测门一关上，nearestZombies 里所有僵尸立刻 visible:false / targetsPlayer:false，进屋+关门是当前最便宜的安全屋；但仓里没有专门做这一件事的技能（entrance_hunt 只负责找，secure_room 只管关附近的门，都不负责「进屋并封好」）。新技能按 do…"
     }
   }
 }
