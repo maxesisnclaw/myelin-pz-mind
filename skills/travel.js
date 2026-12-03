@@ -2,11 +2,13 @@ export const SKILL_META = {
   name: "travel",
   description:
     "Walk quietly (run:false) to target coordinates or along a heading, dodging zombies via sector clearance " +
-    "and delegating close packs to 60Hz peel_retreat before resuming. Indoors (including upper floors) it first " +
-    "runs a leave-building flow: nav_goto to the nearest exterior door/climbable window opening (stairs handled " +
-    "by the navigator), open or climb it, step outside, verify isOutside. Two nav_head legs with <2 tiles of real " +
-    "displacement while still indoors also force that flow instead of spinning. stopNearBuilding:true stops once " +
-    "another building's door/window is reachable, after skipLegs.",
+    "and delegating close packs to 60Hz peel_retreat before resuming. Every combat stance goes through " +
+    "lib.requestStance (the skill-side gate): a false answer is NOT a failure, it just means someone already " +
+    "holds the stance or the switch window has not elapsed, so the walk carries on. Indoors (including upper " +
+    "floors) it first runs a leave-building flow: nav_goto to the nearest exterior door/climbable window " +
+    "opening (stairs handled by the navigator), open or climb it, step outside, verify isOutside. Two nav_head " +
+    "legs with <2 tiles of real displacement while still indoors also force that flow instead of spinning. " +
+    "stopNearBuilding:true stops once another building's door/window is reachable, after skipLegs.",
   params: {
     targetX: "destination tile X",
     targetY: "destination tile Y",
@@ -67,6 +69,23 @@ function outwardTile(fromX, fromY, exit) {
 
 function isOutsideNow(ctx) {
   return lib.playerPos(ctx.raw() || {}).isOutside === true;
+}
+
+// 姿态只有一把钥匙：lib.requestStance。技能层绝不直接 yield combat_stance —— 第 65 代实测里
+// travel 直接下发 peel_retreat，494ms 就被 preempted、8ms 后又被 clear_pocket 顶掉，整段赶路原地抽搐。
+// 它返回 false 不是失败，只代表「同一个姿态已经在跑 / 有别的战斗姿态握着身体 / 距上次切换不足 2.5 秒」。
+// 这时：身体还被战斗姿态占着 → 别用 nav_head 抢方向盘，静等一两帧；身体是空的 → 照常赶路。
+function* peelIfAllowed(ctx, raw, dir, distance, label) {
+  const sent = yield* lib.requestStance(ctx, raw, "peel_retreat", { dir, distance });
+  if (sent) {
+    if (label) yield ctx.emit(label, "warn");
+    return true;
+  }
+  if (lib.combatLive(ctx.raw() || {})) {
+    yield* lib.waitQuiet(ctx, 2);
+    return false;
+  }
+  return false;
 }
 
 // 离楼子流程：门口格 nav_goto（楼梯交给导航器）→ 开门/翻窗 → 迈到室外 → 校验 isOutside。
@@ -145,10 +164,9 @@ function* leaveBuilding(ctx, targetX, targetY) {
 
     const escBase = lib.playerPos(ctx.raw() || {});
     const escDir = lib.pickEscapeDir(ctx.raw() || {}, lib.dirBetween(escBase.x, escBase.y, targetX, targetY));
-    yield ctx.emit("门口走不通，交给自动脱离找出口", "warn");
-    yield ctx.call("combat_stance", { stance: "peel_retreat", params: { dir: escDir, distance: 18 } });
-    if (isOutsideNow(ctx)) return { ok: true, via: "自动脱离找到出口" };
-    lastReason = lastReason + "；自动脱离也没能带出建筑";
+    const peelled = yield* peelIfAllowed(ctx, ctx.raw() || {}, escDir, 18, "门口走不通，交给自动脱离找出口");
+    if (isOutsideNow(ctx)) return { ok: true, via: peelled ? "自动脱离找到出口" : "已到室外" };
+    lastReason = lastReason + (peelled ? "；自动脱离也没能带出建筑" : "；自动脱离没拿到节奏（姿态闸门未放行）");
   }
 
   return { ok: false, reason: lastReason };
@@ -233,10 +251,18 @@ export function* run(params, ctx) {
       }
       const prefDir = lib.dirBetween(nowX, nowY, targetX, targetY);
       const escapeDir = lib.pickEscapeDir(raw, prefDir);
-      peels += 1;
-      yield ctx.emit("遇怪，先甩开再赶路", "warn");
-      yield ctx.call("combat_stance", { stance: "peel_retreat", params: { dir: escapeDir, distance: 22 } });
-      continue;
+      // 闸门返回 false 不是失败：同一姿态在跑 / 别人握着身体 / 切换窗口没到，都不该重下发去顶掉它。
+      const sent = yield* peelIfAllowed(ctx, raw, escapeDir, 22, "遇怪，先甩开再赶路");
+      if (sent) {
+        peels += 1;
+        continue;
+      }
+      if (lib.combatLive(ctx.raw() || {})) {
+        // 战斗姿态正握着身体：本轮不抢方向盘，让 60Hz 层跑完再继续赶路。
+        continue;
+      }
+      // 身体是空的、闸门只是说「还没到点」：照常走这一段，反射层会在需要时接手。
+      yield ctx.emit("姿态闸门暂不放行，先步行拉开", "act");
     }
 
     let walkDir = lib.pickTravelDir(raw, targetX, targetY);

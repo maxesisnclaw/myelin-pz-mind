@@ -92,9 +92,9 @@
       "summary": "安全屋封门拉窗帘、进卧室找床并静默睡到天亮"
     },
     "skills/travel.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 65 代实测：二楼卧室调用 travel 走 14 段净位移只有 5 格，因为技能无条件 yield nav_head，而上层窗 locked:true + climbable:false 翻不出去。新增 leaveBuilding 子流程（exitCandidates 排序 → nav_goto 到门口格让导航…"
+      "summary": "travel.js 里两处（离楼兜底与途中遇怪）直接 yield combat_stance，绕过了 lib.requestStance，导致第 65 代实测中 peel_retreat 494ms 被 preempt、8ms 后又被 clear_pocket 顶掉、整段赶路原地抽搐。改为统一走 lib.reques…"
     },
     "knowledge/engine_facts.md": {
       "version": 3,
