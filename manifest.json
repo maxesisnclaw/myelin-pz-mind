@@ -37,9 +37,9 @@
       "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
     },
     "reflex/guard.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第63代死因：guard 每个快照都返回 interrupt:true 并下发全新 peel_retreat，把上一个姿态重启，身体冻结 18 秒被咬死。guard_fight / guard_peel 下发前先过 lib.stanceGate：same（姿态已在跑）或 !ready（换姿态不足约 2.5s）就 re…"
+      "summary": "guard 里 hp = numOf(state.bodyHealth,100) 与 endurance = numOf(state.endurance,1) 混着两套量纲和 60/0.30 阈值比较；改为 lib.healthPct / lib.endurancePct（统一 0..100），阈值同步为 60 / …"
     },
     "reflex/idle.js": {
       "version": 1,

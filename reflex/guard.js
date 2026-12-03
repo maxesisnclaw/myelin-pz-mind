@@ -9,6 +9,12 @@
 // (interrupt:true), each one preempting the previous one, and the body froze on (1977,6171) for 18s
 // while the pack around it went 4 -> 9. Every combat_stance below therefore goes through
 // lib.stanceGate: already running -> hands off, less than ~2.5s since the last switch -> hands off.
+//
+// Vitals are unit-normalised: guard used to read numOf(state.bodyHealth, 100), and the moment it was
+// pointed at state.health (0..1) every full-health character looked like 1% and "can fight" died.
+// All health/endurance reads go through lib.metrics and come out as 0..100 percent — see the header
+// of lib/metrics.js for the whole story. Stance params stay 0..1 ratios on purpose: they belong to
+// the cerebellum, not to these thresholds.
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -24,9 +30,8 @@ export function step(view, raw, mem) {
     if (threats.nearestStandingDist > 4.0) return { interrupt: false };
   }
 
-  const state = safeRaw.state || {};
-  const hp = lib.numOf(state.bodyHealth, 100);
-  const endurance = lib.numOf(state.endurance, 1);
+  const hp = lib.healthPct(safeRaw);
+  const endurance = lib.endurancePct(safeRaw);
   const wounds = lib.woundSummary(safeRaw);
 
   // 3. Bleeding: only when the shared gate is open (no bandage animation running, cooldown elapsed).
@@ -60,7 +65,7 @@ export function step(view, raw, mem) {
   }
 
   const weapon = lib.equippedMeleeWeapon(safeRaw);
-  const canFight = lib.isCombatWeapon(weapon) && packNear === 1 && hp >= 60 && endurance >= 0.30 && wounds.bleeding === 0;
+  const canFight = lib.isCombatWeapon(weapon) && packNear === 1 && hp >= 60 && endurance >= 30 && wounds.bleeding === 0;
 
   if (canFight) {
     // A clear_pocket already holding the body: hands off, let the cerebellum finish it.
