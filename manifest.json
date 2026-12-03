@@ -37,9 +37,9 @@
       "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
     },
     "reflex/guard.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "canFight 用 isCombatWeapon 卡绝对伤害，厨房刀永远判不可战，反射层只会 peel_retreat，zombieKills 恒为 0。改判 lib.isViableWeapon，但把战斗条件收紧到只打单只：standingWithin(3.0)===1、healthPct>=80、enduran…"
+      "summary": "修正第65代死循环：僵尸1.72m、targetsPlayer:false、武器reach 1.1，guard每快照都下发clear_pocket（必然0挥砍、phase idle空转）并反复打断loot_building。在close-quarters判定之后、canFight之前插入 lib.pocketUnre…"
     },
     "reflex/idle.js": {
       "version": 2,

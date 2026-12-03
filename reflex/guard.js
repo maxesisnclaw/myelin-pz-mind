@@ -20,6 +20,8 @@
 // 门槛低到厨房刀能过，否则永远只会撤退、zombieKills 永远是 0、占楼的尸群永远清不掉。
 // 但放宽的只是「武器」，不是「局面」：只打单只、血量体力达标、不流血，stance 固定 maxEngaged:1。
 // 成堆、状态一般、带伤流血 —— 照样 peel_retreat。
+//
+// 第 65 代死循环（见下面第 6 段）：够不着又不来 = 不是口袋，是背景。见 lib.pocketUnreachable。
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -66,6 +68,20 @@ export function step(view, raw, mem) {
   const nearDist = threats.nearestStandingDist;
   const packNear = threats.standingWithin(3.0);
   if (nearDist > 2.2 && packNear < 2) {
+    return { interrupt: false };
+  }
+
+  // 6. 幻影口袋：够不着，又不上前来。
+  //    第 65 代实测——小学门厅搜柜，僵尸 3987 停在 1.72m、targetsPlayer:false、visible:false；
+  //    管钳 weaponReach 只有 1.1。guard 每 250ms 快照都看到「2.2m 内有站立僵尸」，每轮下发一次
+  //    clear_pocket，而 cerebellum 对着打不到又不靠近的目标只会空转（phase 0 idle、targetId -1、
+  //    swings 0）。每次下发都是一次 interrupt，正在跑的 loot_building 被连续打断 3 次，柜子永远
+  //    搜不完。这种目标不会自己走进 reach，等它没有意义、为它开打必然 0 挥砍，所以这里不下发，
+  //    直接把方向盘让给正在跑的技能。
+  //    边界写清楚：混进任何一只 targetsPlayer:true（会自己走进 reach，届时正常开打）或者够得着的，
+  //    phantom 就是 false，下面的战斗/撤退逻辑一字不改。只有「够不着且不追」才让出。
+  const phantom = lib.pocketUnreachable(threats, lib.meleeReachOf(safeRaw), 3.0);
+  if (phantom.phantom) {
     return { interrupt: false };
   }
 
