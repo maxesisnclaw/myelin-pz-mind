@@ -255,6 +255,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "bandage 原语只认成品绷带（回 untreatedForLackOfBandages），而现场唯一还剩的布是 rippableWorn:\"RipClothing\" 的穿戴衣物与 rippable:\"RipSheets\" 的窗帘布。新增 stop_bleeding：先下一次 bandage，之后只要它报缺敷料就挑…"
+    },
+    "knowledge/backpack.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "把现场实测的背包机制（capacity 15 / weightReduction 70、maxWeight 恒为 12、塞进 inv:<id> 后 inventoryWeight 12.27→9.61）写成跨世代攻略，纠正「背包抬高负重上限」的错误认知，并记下 transfer_item 异步落地与 item_not…"
     }
   }
 }
