@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 37,
+      "version": 38,
       "revertCount": 3,
-      "summary": "第 41 代死因：僵尸贴到 0.28–0.6 米连咬 5 秒，guard 每帧都发同一条「走开 6 格」nav_head，还把自己正在跑的移动 abort 掉重发（轨迹里 6 次 abort/begin 交替），身体一步没挪、一刀没还手，7 处流血从 90% 掉到 0%。修法：贴脸且有武器时改用 combat_sta…"
+      "summary": "第 43 代黑盒轨迹：僵尸 3.1→1.7→1.07 米逼近时 tactics 给的是 run:false 步行 8 格（拉不开），随后 guard 打断切 clear_pocket，身体在 0.4~0.5 米原地站了 5 秒，伤口 1→7 处含 Neck，生命 55%→8% 倒地。规则改为：血量<=70 或有感染伤…"
     },
     "reflex/tactics.js": {
       "version": 12,
