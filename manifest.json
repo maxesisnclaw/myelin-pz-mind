@@ -42,9 +42,9 @@
       "summary": "guard 的 2.2m/3.0m 触发线原本用 activeThreats.standing，内含隔墙、隔壁房间、不同楼层的僵尸，导致室内被墙外影子反复夺权下发 clear_pocket。改为 nearestFightableDist 与 fightableWithin(3.0)（fightable = melee…"
     },
     "reflex/idle.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 64/65 代死因之一是流血时没有干净敷料。让 idle 反射在「室内隔墙安全 + 干净敷料 0 + 身上有 rippableWorn 衣物」时自己走游戏右键菜单（interact_invoke，路径沿用 skills/first_aid.js 已验证的先脱再撕）撕布条；因反射拿不到菜单回执，用「命中过的槽位缓存…"
+      "summary": "让 lib.isEveningRush 真正驱动身体：idle 反射在 15:30 后、角色室外、且没有任何活的导航/战斗租约（含 4s 宽限，覆盖技能分段导航的缝隙）、附近无站立僵尸时，下发一步 nav_head{dist:5}，方向由 lib.pickShelterDir 在 sectors 里按 wall/so…"
     },
     "reflex/motion.js": {
       "version": 2,
