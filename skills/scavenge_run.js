@@ -35,7 +35,17 @@
  *     所以同一行调用对「候选」和「手头那件」都成立；本文件不抄任何伤害公式；
  *   · 候选分数**严格高于**手头那件才切（差值在 1e-6 以内当相等，不折腾）；
  *   · 手头根本没武器（equippedWeapon 为空）时照常握 —— 空手开局那一把必须先握上；
- *   · 打平或更低就跳过，并打一行浮字说明「手里 X 更强（a > b），不换 Y」，两侧分数一起报出来。
+ *   · 打平或更低就跳过，并打一行浮字说明「手里 X 更强（a 比 b），不换 Y」，两侧分数一起报出来。
+ *
+ * ── 紧随其后补的第二个坑：两侧的尺子不是一把 ─────────────────────
+ * 上面改完立刻回读现场：state.equippedWeapon 是扁平形态，
+ * **只有 maxDamage: 0.5、根本没有 minDamage 字段**（快照没带全），
+ * 而容器里的候选带着完整的 weapon{maxDamage: 0.4, minDamage: 0.3}。
+ * 这时 meleeScore 对两边算的就是两把不同的尺子：手头 (0.5 + 0) / 2 = 0.25，
+ * 候选 (0.4 + 0.3) / 2 = 0.35 —— 比较结果反而是「开罐器更强」，降级照样复发。
+ * 所以比分数之前先对齐口径：用「这一侧到底有没有 minDamage 这个数」判一次
+ * （只判字段在不在，不碰任何伤害公式），一有一没有就不比 ——
+ * 宁可留着手里那件，也不凭缺失的数据换手，并打一行浮字说明原因。
  * 捡还是照旧捡（开罐器当工具、当备用都是正经东西），只是**不许再往上换**。
  *
  * ══ 更早那一版修的账：第二条热路径 —— 每一回合从头重建整张扫描表 ══════
@@ -188,10 +198,13 @@ export const SKILL_META = {
     "in a container is only equipped when lib.weapon.meleeScore(candidate) is strictly greater than " +
     "meleeScore(state.equippedWeapon) — with nothing in hand it is gripped as usual, otherwise the " +
     "weaker find stays in the pack and one line spells out which one in hand is stronger, so a can " +
-    "opener never replaces a rolling pin. maxLegs / maxBuildings / maxTakes / lootRadius are all " +
-    "clamped to hard caps. Aborts at once if any zombie targets the player or is within melee reach. " +
-    "Poisonous or tainted fluids (bleach, hair dye) are never taken as drink, while milk (fluid only, " +
-    "no food field) is a proper drink.",
+    "opener never replaces a rolling pin. Both sides must also expose the same damage fields before " +
+    "the two scores are compared at all: the flat equippedWeapon snapshot sometimes omits minDamage, " +
+    "and comparing a candidate that has it against a held weapon that does not would flip the " +
+    "comparison around, so a half-specified pair is left untouched instead of guessed. " +
+    "maxLegs / maxBuildings / maxTakes / lootRadius are all clamped to hard caps. Aborts at once if " +
+    "any zombie targets the player or is within melee reach. Poisonous or tainted fluids (bleach, " +
+    "hair dye) are never taken as drink, while milk (fluid only, no food field) is a proper drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
     maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5, hard cap 12)",
@@ -789,13 +802,30 @@ function meleeScoreOf(item) {
   return num(weapon.meleeScore(item), 0);
 }
 
-/** 手里现在那把武器：{ name, score }；空手返回 null。 */
+/**
+ * 这一侧到底有没有 minDamage 这个数（只判字段在不在，不碰任何伤害公式）。
+ *
+ * 为什么必须判：现场回读 state.equippedWeapon 是扁平形态、**只有 maxDamage 没有 minDamage**，
+ * 而容器里的候选带着完整的 weapon{maxDamage, minDamage}。这时 meleeScore 对两边
+ * 算的是两把不同的尺子（手头 (0.5+0)/2 = 0.25、候选 (0.4+0.3)/2 = 0.35），
+ * 一比就会把开罐器判成「更强」。所以两侧口径不一致时干脆不比。
+ */
+function hasMinDamage(item) {
+  if (!item || typeof item !== "object") return false;
+  const nested = item.weapon && typeof item.weapon === "object" ? item.weapon : null;
+  if (nested && nested.minDamage !== undefined && nested.minDamage !== null) return true;
+  return item.minDamage !== undefined && item.minDamage !== null;
+}
+
+/** 手里现在那把武器：{ raw, name, score, detailed }；空手返回 null。 */
 function heldWeaponOf(raw) {
   const held = ((raw || {}).state || {}).equippedWeapon;
   if (!held) return null;
   return {
+    raw: held,
     name: String(held.name || held.fullType || "手里的家伙"),
-    score: meleeScoreOf(held)
+    score: meleeScoreOf(held),
+    detailed: hasMinDamage(held)
   };
 }
 
@@ -1848,29 +1878,44 @@ function* equipNow(ctx, itemId, name) {
  *   · 手里空着 → 照常握上（空手开局那一把必须先握上）；
  *   · 手里有家伙 → 只有候选的 lib.weapon.meleeScore **严格高于**手头那件才换，
  *     否则留在包里，并打一行浮字说清「手里 X 更强，不换 Y」，两侧分数一起报出来。
- * 现场这笔账：握着擀面杖（均伤 0.5）却被换成了开罐器 (老式)（约 0.4）——
+ *
+ * 一笔现场的账：握着擀面杖（均伤 0.5）却被换成了开罐器 (老式)（约 0.4）——
  * 根因是旧代码只看 armed()（= usableForCombat，minDamage ≥ 0.9），擀面杖永远过不了，
  * 于是「没武装」恒真，每捡到一件带武器数据的破烂都重握一次，越换越烂。
+ *
+ * 第二笔账（同一现场回读后发现）：两侧的数据齐全度还可能不一样，
+ * state.equippedWeapon 可能没有 minDamage 而候选有 —— 那样 meleeScore 就是两把尺子，
+ * 一比就把开罐器判成更强。所以比分数之前先对齐口径，不齐就不换（见 hasMinDamage）。
+ *
+ * 分数一律走 meleeScoreOf（= lib.weapon.meleeScore），本文件不抄任何伤害公式。
  */
 function* swapWeaponIfBetter(ctx, item, itemId, name, after) {
   const held = heldWeaponOf(after);
   const gain = meleeScoreOf(item);
-  const current = held ? held.score : 0;
 
+  // 手里空着：照常握上，这一条永远有效。
   if (held === null) {
     const got = yield* equipNow(ctx, itemId, name);
     if (!got) yield ctx.emit("握不住 " + name, "warn");
     return;
   }
-  if (gain > current + SCORE_EPS) {
-    yield ctx.emit("换上 " + name + "（比 " + held.name + " 强）", "act");
+
+  // 两侧口径不一致（一侧有 minDamage、另一侧没有）：分数不可比，保守不换。
+  if (held.detailed !== hasMinDamage(item)) {
+    yield ctx.emit("手里 " + held.name + " 的伤害数据不全，不凭猜换成 " + name, "act");
+    return;
+  }
+
+  if (gain > held.score + SCORE_EPS) {
+    yield ctx.emit("换上 " + name + "（" + gain.toFixed(2) + " > " + held.score.toFixed(2) + "）", "act");
     const got = yield* equipNow(ctx, itemId, name);
     if (!got) yield ctx.emit("握不住 " + name, "warn");
     return;
   }
+
   // 候选不比手里的强（打平也算）：不换，一句话说清谁更强。
   yield ctx.emit(
-    "手里 " + held.name + " 更强（" + current.toFixed(2) + " > " + gain.toFixed(2) + "），不换 " + name,
+    "手里 " + held.name + " 更强（" + held.score.toFixed(2) + " > " + gain.toFixed(2) + "），不换 " + name,
     "act"
   );
 }
@@ -2067,7 +2112,7 @@ function* lootPhase(ctx, cfg) {
 
       // 捡到能打的近战武器：**先比分数再决定要不要换手**，绝不许把更好的换下来。
       // 判据只认 lib.weapon.meleeScore（候选和 state.equippedWeapon 走同一个函数），
-      // 手头空着才无条件握上；打平或更差就留在包里，并说清手里那把更强。
+      // 手头空着才无条件握上；打平、更差、或两侧数据不齐就留在包里，并说清为什么。
       if (pick.grade === "weapon") {
         yield* swapWeaponIfBetter(ctx, pick.item, itemId, name, after);
       }

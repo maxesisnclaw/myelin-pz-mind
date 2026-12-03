@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "修武器降级 bug：lootPhase 原来只要 pick.grade === \"weapon\" 且 armed() 为假就 equipNow，而 armed() 走 usableForCombat（minDamage ≥ 0.9），擀面杖(0.2)恒判未武装，于是把均伤 0.4 的开罐器(老式)握上、换掉了均伤 0…"
+      "summary": "接上一版补第二个坑：回读现场发现 state.equippedWeapon 是扁平形态且可能不带 minDamage（只有 maxDamage），而容器候选带完整 weapon{maxDamage,minDamage}，直接比 meleeScore 等于用两把不同的尺子（手头 0.25 vs 候选 0.35），降级仍…"
     },
     "skills/enter_and_loot.js": {
       "version": 3,
