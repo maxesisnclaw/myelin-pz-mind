@@ -22,9 +22,9 @@
       "summary": "静默等待帧与右键菜单只读探针调用"
     },
     "lib/threats.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 66 代死因：activeThreats 的室内过滤把「同一栋楼、隔壁房间、隔着门」的僵尸从 standing 里剔掉，房间显示 0 站立僵尸，于是 guard 在 0.5m 外的尸群旁边开始 6 秒缠绷带动画，4 只僵尸贴到 0.5m 连咬 4 口致死。新增 pressureOf（同层原始最近距离，不做室内过滤…"
+      "summary": "第 70 代死因：室外 bandageThreat 只要求「同层最近原始距离 > 4.0」就判 safe，角色在开阔地被 6 只 targetsPlayer 僵尸追着（最近 6.0m）时 guard 连下两次 bandage，6 秒动画期间被追上咬穿（bitten+infected，health 100→92）。室外…"
     },
     "lib/ui.js": {
       "version": 1,
