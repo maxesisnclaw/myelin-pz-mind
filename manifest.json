@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 56,
+      "version": 57,
       "revertCount": 3,
-      "summary": "第 57 代最后 8 秒有两条铁证：(1) [-8.6s] 距离 1.56 米时 guard 发 nav_head run:true，半秒后距离崩到 0.39 米——因为 PEEL_HOLD_DIST 原来等于 CONTACT_DIST(1.3)，1.3~1.7 米是个空洞，peel 不接手只能发 nav_head，…"
+      "summary": "第 55 代实测：两块名字像布的布料被 guard 本地兜底正则算成「有敷料 2 件」，同一帧 bandage{emergency:true} 回 queued:[] + untreatedForLackOfBandages，一帧没包上，7 处流血流到死。原来的 hasCleanDressing 还走错了命名空间（l…"
     },
     "reflex/tactics.js": {
       "version": 17,

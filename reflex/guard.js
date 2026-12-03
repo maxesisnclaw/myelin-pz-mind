@@ -1,7 +1,28 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 58 代：把 1.3~1.7 米这段空洞补上，并让上膛的枪不被撤离命令顶掉）。
+ * reflex/guard.js —— 贴脸保命反射（第 59 代：把「有没有绷带」这件事唯一化，本地不再留第二份词表）。
  *
- * ── 第 57 代的血账（本次改的两笔，都有逐帧铁证）───────────────────
+ * ── 第 59 代：**本地那张词表就是第 55 代血债的最后一根引线**────────────
+ * 第 55 代实测：背包里两块「名字像布」的布料被本地兜底正则数成「有敷料 2 件」，
+ * 而同一帧 bandage{emergency:true} 回的是
+ *   {"queued":[],"untreatedForLackOfBandages":["Torso_Upper"],"emergency":true}
+ * ——`queued` 是空的，**引擎一帧都没包上**，之后 7 处流血一路流到死。
+ * lib/dressing 那边早就把口径收窄成「只认引擎承认的绷带类」
+ * （medical.canBandage 或 Bandage / RippedSheets / Sterilized / Gauze），
+ * 可 guard 本地还留着半张自己的名单：只要 lib 给出的数是 0，旧代码就接着用本地正则
+ * 再去数一遍，**等于给 lib 的 0 补了一票**。补票补死过一次，不许再有第二次。
+ *
+ * 现在这里只做三件事：
+ *   ① 主路径问 lib.carriedDressingCount —— 注意 lib 是**扁平命名空间**，
+ *      这个函数直接挂在 lib 上，不是 lib.dressing.xxx（旧代码就是在这里摸了个空）；
+ *   ② 只要 lib 给得出数，就以它为终审：0 就是 0，本地绝不补票；
+ *   ③ 万一取不到（老桥 / 加载顺序），才用一张**与 lib 逐字相同**的词表兜底 ——
+ *      它是 lib 的一个薄壳子，谁往这层壳子里加词，就是在重犯第 55 代。
+ * 于是 bleeding_safe_to_treat 这一支**不会**因为找不到 lib 而永远不触发：
+ * 手里有真绷带时 bandage 照发；只有布候选时保持安静，等技能把它们撕成布条。
+ *
+ * ── 第 58 代（保留）：把 1.3~1.7 米这段空洞补上，并让上膛的枪不被撤离命令顶掉 ──
+ *
+ * 第 57 代的血账（这两笔都有逐帧铁证）───────────────────────────────
  * 那一代手上握着**已上膛的 JS-2000 霰弹枪 + 25 发子弹**，被单只僵尸咬到 27% 而死，
  * 一枪没放，击杀数 0。最后 8 秒：
  *   [-12.1s] guard -> nav_head NE8 run:false  → 距离 3.58 → 2.71（2 秒只拉开 0.87m，被追平）
@@ -23,7 +44,7 @@
  *     第 57 代在 1.56 米上发的是 run:true。冲刺贴身净位移为 0 这条已经实证三遍
  *     （第 54/55/57 代），所以只要进了 1.3 米就一律步行 —— 省下的耐力留给真正的脱离。
  *
- * 三、**新增：上膛的枪在场时，别拿撤离命令去顶它。**
+ * 三、**上膛的枪在场时，别拿撤离命令去顶它。**
  *     这是第 57 代「有枪一枪没放」的直接原因：枪是 ranged，
  *     lib/weapon 的 killPowerOf 对 ranged 永远返回 0（口径正确，别动），
  *     所以 canKillHeld 拿枪恒 false → guard 把「握着上膛霰弹枪」当空手，
@@ -105,6 +126,19 @@ const LOW_ENDURANCE_TAG = "low_endurance_walk";
 const GRAB_WALK_TAG = "grab_walk";
 /** 握着上膛的枪、僵尸落在枪的交战带里 → 把方向盘让给上层技能。 */
 const GUN_ENGAGE_REASON = "gun_hold_fire_band";
+
+/**
+ * ★ 第 59 代：本地唯一允许出现的敷料名单，**与 lib/dressing 的
+ * BANDAGE_TYPE_HINT / DIRTY_HINT / BANDAGE_SLOT_HINT 逐字相同**。
+ *
+ * 它只在这张网的最后一层用（lib 的函数取不到的时候）。
+ * 想在这里加一个词之前，先回去读文件头第 55 / 59 代那两笔账：
+ * 「名字像布」不等于「引擎会拿它包伤口」，加错一个词就是 7 处流血流到死。
+ */
+const BANDAGE_HINT_FALLBACK =
+  /bandage|bandaid|band-aid|adhesive|gauze|ripped_?sheets?|sterilized|绷带|创可贴|纱布|布条/i;
+const DIRTY_HINT_FALLBACK = /dirty|soiled|血污|脏/i;
+const BANDAGE_SLOT_FALLBACK = /bandage/i;
 
 /** 整帧唯一一次僵尸扫描：nearest / 贴身圈计数 / 最近那只的细节。 */
 function scan(raw, view) {
@@ -272,24 +306,75 @@ function hasBleeding(view) {
   return Array.isArray(wounds) && wounds.some((w) => w && w.bleeding === true && w.bandaged !== true);
 }
 
-/**
- * 包里有没有引擎真正认的绷带（Bandage / RippedSheets 这类）。
- * 口径转给 lib/dressing —— 第 55 代的账：抹布 Base.DishCloth 遥测算「有敷料」，
- * bandage 原语却回 untreatedForLackOfBandages，一帧都没包上。
- */
-function hasCleanDressing(raw) {
-  if (typeof lib !== "undefined" && lib && lib.dressing
-    && typeof lib.dressing.carriedDressingCount === "function") {
-    if (lib.dressing.carriedDressingCount(raw) > 0) return true;
+/** 调一次 lib 的计数函数：拿不到数就返回 null（**绝不当成 0**）。 */
+function countVia(fn, raw) {
+  if (typeof fn !== "function") return null;
+  try {
+    const value = Number(fn(raw));
+    return Number.isFinite(value) ? value : null;
+  } catch (error) {
+    return null;
   }
+}
+
+/**
+ * lib 口径的「手里有几件真绷带」；lib 取不到时返回 null。
+ *
+ * ★ 第 59 代：lib 是**扁平命名空间**，carriedDressingCount 直接挂在 lib 上。
+ *   旧代码摸的是 lib.dressing.carriedDressingCount —— 那一路永远摸空，
+ *   于是每一帧都掉到本地正则，把 lib 已经收窄的口径又放宽回去。
+ */
+function libDressingCount(raw) {
+  if (typeof lib === "undefined" || !lib) return null;
+  const flat = countVia(lib.carriedDressingCount, raw);
+  if (flat !== null) return flat;
+  // 兼容路径：万一哪一代把它挂成 lib.dressing.*（同样只认这一个名字）。
+  const nested = lib.dressing && typeof lib.dressing === "object" ? lib.dressing : null;
+  return nested === null ? null : countVia(nested.carriedDressingCount, raw);
+}
+
+/**
+ * 兜底：一张与 lib/dressing **逐字相同**的词表，外加它那两条排除
+ * （缠在身上的贴图不算、用光的不算）。只在 libDressingCount 返回 null 时才会走到。
+ */
+function fallbackDressingCount(raw) {
   const items = Array.isArray(raw && raw.inventory && raw.inventory.items) ? raw.inventory.items : [];
+  let count = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
-    const text = String((item && (item.fullType || item.name)) || "");
-    // 抹布 / 洗碗布**不再**算绷带（第 55 代实测引擎不收）。
-    if (/Bandage|RippedSheets|Sterilized/i.test(text) && !/Dirty/i.test(text)) return true;
+    if (!item) continue;
+    // 穿在身上 / 缠在身上的贴图不是能用的绷带（第 20 代）。
+    if (item.equipped === true) continue;
+    const slot = String((item.clothing && item.clothing.bodyLocation) || "");
+    if (BANDAGE_SLOT_FALLBACK.test(slot)) continue;
+    // 用光的不是敷料（drainable.usesLeft <= 0）；字段缺失一律按没用过算。
+    const drainable = item.drainable;
+    if (drainable && typeof drainable === "object") {
+      const left = Number(drainable.usesLeft);
+      if (Number.isFinite(left) && left <= 0) continue;
+    }
+    const text = String(item.fullType || "") + " " + String(item.name || "");
+    const engineSays = Boolean(item.medical && item.medical.canBandage === true);
+    if (!engineSays && !BANDAGE_HINT_FALLBACK.test(text)) continue;
+    if (DIRTY_HINT_FALLBACK.test(text)) continue;
+    count += 1;
   }
-  return false;
+  return count;
+}
+
+/**
+ * 包里有没有**引擎真的会消耗**的干净绷带。
+ *
+ * 唯一口径在 lib/dressing.carriedDressingCount，这里只是它的一个薄壳子：
+ *   · lib 给得出数 → 就是它。0 就是 0，本地**绝不补票**（第 55 代就是这么补死的：
+ *     两块布被本地正则数成「有敷料 2 件」，bandage 一帧都没包上，7 处流血流到死）；
+ *   · lib 取不到 → 才用逐字相同的那张词表兜底，保证有真绷带时 bandage 照样会发，
+ *     只有布候选时保持安静（布得先撕成布条才算数）。
+ */
+function hasCleanDressing(raw) {
+  const counted = libDressingCount(raw);
+  if (counted !== null) return counted > 0;
+  return fallbackDressingCount(raw) > 0;
 }
 
 /** 非贴身还手：血量够、伤口干净、武器真能打死东西、只一只、且已在近战距离。 */
@@ -856,6 +941,9 @@ export function step(view, raw, mem) {
     memo.guardShoveNext = 0;
   }
 
+  // ★ 第 59 代：这一支的判据只有 lib/dressing 的那一个数。
+  //   有真绷带（引擎会消耗的那种）才发 bandage；只有布候选时安静等着撕 ——
+  //   绝不再拿本地正则给 lib 的 0 补票（第 55 代 7 处流血就是这么流干的）。
   const busy = Array.isArray(raw && raw.state && raw.state.currentActions) && raw.state.currentActions.length > 0;
   if (!busy && info.nearest > TREAT_CLEAR_DIST && hasBleeding(view) && hasCleanDressing(raw)) {
     return {
