@@ -2,9 +2,9 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 68 代实测：人在二楼，doors 里两扇门都是 exterior:false 的内部门，旧 exitCandidates 把内部门排在 bucket 3/4 当出口，travel 到内部门格开门迈两格，自然还在楼里，09:03 空转到 19:20。拆成三张表：entryCandidates（进屋，行为不变）、e…"
+      "summary": "新增 entryDashPlan(raw, entry)：对 8 格内、已确认可通（exterior:true、未封死、未锁死或可开、窗可攀、同层）且门前确有尸群的外墙门/窗返回 dash/run:true/threatGuard:false，其余一切情况保持 run:false/threatGuard:true。依…"
     },
     "lib/geo.js": {
       "version": 2,
