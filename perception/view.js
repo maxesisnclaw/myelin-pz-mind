@@ -1,15 +1,19 @@
+// 量纲：所有生命体征的唯一换算出口是 lib.metrics（输出 0..100 百分比）。
+// 本文件不直接读 state.health / bodyHealth / endurance / fatigue / hunger / thirst / pain，
+// 因为 state.health 是 0..1 而 state.bodyHealth 是 0..100，混用会让满血被当成 1 分。
+// signals 的对外语义保持不变：*Pct 字段是 0..100，vitals.* 保持原有的 0..1 与 "xx%" 展示。
 function roundOne(value) {
   return Math.round((Number(value) || 0) * 10) / 10;
 }
 
 function pct(value) {
-  return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+  return Math.round(Math.max(0, Math.min(100, Number(value) || 0)));
 }
 
-function dayPhaseLabel(hour, fatigue) {
+function dayPhaseLabel(hour, fatiguePct) {
   if (hour >= 20 || hour < 6) return "深夜(宜在安全屋睡觉)";
   if (hour >= 18) return "傍晚(准备进安全屋过夜)";
-  if (fatigue >= 0.65) return "高疲劳(找屋睡觉)";
+  if (fatiguePct >= 65) return "高疲劳(找屋睡觉)";
   return "白天";
 }
 
@@ -46,12 +50,16 @@ export function project(raw) {
   const state = safeRaw.state && typeof safeRaw.state === "object" ? safeRaw.state : {};
   const pos = lib.playerPos(safeRaw);
   const hour = lib.clockHour(safeRaw);
-  const hp = Math.round(lib.numOf(state.bodyHealth, 100));
-  const endurance = lib.numOf(state.endurance, 1);
-  const fatigue = lib.numOf(state.fatigue, 0);
-  const hunger = lib.numOf(state.hunger, 0);
-  const thirst = lib.numOf(state.thirst, 0);
-  const pain = Math.round(lib.numOf(state.pain, 0));
+
+  // 一次取齐六项（0..100），字段名只在这里写一次，免得再手抄出错。
+  const vit = lib.vitals(safeRaw);
+  const hp = pct(vit.healthPct);                    // 100 = 满血
+  const endurancePct = pct(vit.endurancePct);        // 100 = 满体力
+  const fatiguePct = pct(vit.fatiguePct);            // 越高越困
+  const hungerPct = pct(vit.hungerPct);              // 越高越饿
+  const thirstPct = pct(vit.thirstPct);              // 越高越渴
+  const pain = pct(vit.painPct);
+
   const weight = roundOne(state.inventoryWeight);
   const maxWeight = roundOne(lib.numOf(state.maxWeight, 10));
   const shoes = lib.numOf(state.shoesCondition, 20);
@@ -71,7 +79,7 @@ export function project(raw) {
   const locText = pos.isOutside ? "室外" : ("室内:" + (pos.roomName || "无名房") + (indoorSafe ? "(隔墙安全)" : ""));
   parts.push(
     "位置(" + Math.round(pos.x) + "," + Math.round(pos.y) + ",z" + pos.z + ") " + locText +
-    " | " + dayPhaseLabel(hour, fatigue) + (lib.isPlayerAsleep(safeRaw) ? "[睡眠中]" : "")
+    " | " + dayPhaseLabel(hour, fatiguePct) + (lib.isPlayerAsleep(safeRaw) ? "[睡眠中]" : "")
   );
 
   const wepText = weapon
@@ -114,20 +122,21 @@ export function project(raw) {
   return {
     summaryText: parts.join("；"),
     signals: {
+      // 对外契约不变：vitals 里 endurance/fatigue/hunger/thirst 仍是 0..1 比例，health 仍是 "xx%"，pain 仍是百分数。
       vitals: {
         health: hp + "%",
-        endurance: roundOne(endurance),
-        fatigue: roundOne(fatigue),
-        hunger: roundOne(hunger),
-        thirst: roundOne(thirst),
+        endurance: roundOne(endurancePct / 100),
+        fatigue: roundOne(fatiguePct / 100),
+        hunger: roundOne(hungerPct / 100),
+        thirst: roundOne(thirstPct / 100),
         pain,
         inventoryWeight: weight + "/" + maxWeight,
       },
       hp,
-      endurancePct: pct(endurance),
-      fatiguePct: pct(fatigue),
-      hungerPct: pct(hunger),
-      thirstPct: pct(thirst),
+      endurancePct,
+      fatiguePct,
+      hungerPct,
+      thirstPct,
       cleanBandages,
       unbandagedWounds: wounds.unbandaged,
       bleedingWounds: wounds.bleeding,

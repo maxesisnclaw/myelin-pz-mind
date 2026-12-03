@@ -32,9 +32,9 @@
       "summary": "通用 UI 阻塞弹窗与暂停检测（保护常驻 HUD）"
     },
     "perception/view.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "规范 HUD vitals 与高密度昼夜/装备/威胁/地标摘要"
+      "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
     },
     "reflex/guard.js": {
       "version": 6,
