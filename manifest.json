@@ -112,9 +112,9 @@
       "summary": "两个反射各自下发 bandage 且各自计数，导致 ISApplyBandage 永远被重启（progress 卡 0.1、health 100→69）。把「检测 currentActions 里已有 Bandage 动作」与「下发后至少 30 tick 冷却」合并成一个共享闸门，供 guard 与 tactics …"
     },
     "lib/stance.js": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "第 64 代死因：control.intent 已是 null（姿态早已熔断/失败），但 currentStance() 回退读 control.combat.stance 的残留值，stanceGate 因此永远返回 same=true，guard/tactics 一律 hands off，motion 又因 4.…"
+      "summary": "实测 control.events 显示 peel_retreat 租约 494ms 就被 preempted，8ms 后又有 clear_pocket 下发，导致姿态来回抽搐、赶路原地打转。根因是技能层直接 yield combat_stance 绕过了 lib/stanceGate。新增 lib.requestS…"
     },
     "lib/metrics.js": {
       "version": 1,
