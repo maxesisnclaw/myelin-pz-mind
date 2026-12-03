@@ -22,6 +22,15 @@
 // 成堆、状态一般、带伤流血 —— 照样 peel_retreat。
 //
 // 第 65 代死循环（见下面第 6 段）：够不着又不来 = 不是口袋，是背景。见 lib.pocketUnreachable。
+//
+// 第 66 代：这里的 2.2m / 3.0m 一条都不许用「直线距离」的 standing —— distance 是格数，墙不参与计算。
+// 室内 office 时，同栋楼隔壁房间隔一道墙、meleeReachable:false、连同一个房间都不是的僵尸，
+// 直线只有 1.x m，于是 guard 每几秒下发一次 clear_pocket（reason=guard_fight）把导航/搜楼全打断。
+// lib.activeThreats 现在已经在源头把「隔墙、不同房间、不同楼层」的剔除掉（见该文件第一道闸），
+// 本文件的触发线改用它的 fightable 系列：nearestFightableDist 与 fightableWithin(3.0)，
+// 也就是「这一轮真能打到、或者马上会自己走进打击范围」的那些。距离量纲没变，仍是米/格。
+// 别把触发线退回 standing：nearestStandingDist 现在虽然也只含同一空间里的僵尸，
+// 但 fightable 还多排除了「够不着又不追」的背景目标，正是第 65 代空转死循环的成因。
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
 
@@ -31,10 +40,10 @@ export function step(view, raw, mem) {
     return { interrupt: true, reason: uiCmd.reason, action: uiCmd.action };
   }
 
-  // 2. Never wake up a sleeping character unless a reachable zombie enters the room.
+  // 2. Never wake up a sleeping character unless something real is in the room.
   const threats = lib.activeThreats(safeRaw);
   if (lib.isPlayerAsleep(safeRaw)) {
-    if (threats.nearestStandingDist > 4.0) return { interrupt: false };
+    if (threats.nearestFightableDist > 4.0) return { interrupt: false };
   }
 
   const hp = lib.healthPct(safeRaw);
@@ -42,6 +51,8 @@ export function step(view, raw, mem) {
   const wounds = lib.woundSummary(safeRaw);
 
   // 3. Bleeding: only when the shared gate is open (no bandage animation running, cooldown elapsed).
+  //    这一条故意用「同一空间内最近的站立僵尸」而不是 fightable：手上正缠绷带 = 放下武器，
+  //    判定要偏保守，够不着又不追的也宁可先别包。
   const gate = lib.bandageGate(safeRaw);
   const canBandageNow =
     gate.ready &&
@@ -63,10 +74,12 @@ export function step(view, raw, mem) {
     return { interrupt: false };
   }
 
-  // 5. Immediate close-quarters danger: preempt once a standing zombie is inside 2.2m, or once 2+
-  //    standing zombies are inside 3.0m. Anything looser is left to the 60Hz NavGuard / combat layer.
-  const nearDist = threats.nearestStandingDist;
-  const packNear = threats.standingWithin(3.0);
+  // 5. Immediate close-quarters danger: preempt once a genuinely fightable zombie is inside 2.2m,
+  //    or once 2+ of them are inside 3.0m. Anything looser is left to the 60Hz NavGuard / combat layer.
+  //    距离来自 lib.activeThreats 的 fightable（已排除隔墙/跨房间/跨楼层/够不着又不追的），
+  //    墙后的影子再也压不动这两条线。
+  const nearDist = threats.nearestFightableDist;
+  const packNear = threats.fightableWithin(3.0);
   if (nearDist > 2.2 && packNear < 2) {
     return { interrupt: false };
   }
@@ -86,6 +99,7 @@ export function step(view, raw, mem) {
   }
 
   // 只打「单只 + 状态良好 + 武器够用」。三项任一不满足就走下面的 peel_retreat，成群绝不硬拼。
+  // packNear 是 fightable 的计数：1 只 = 这一轮真能打到/会自己上来的单只，2 只以上立刻撤。
   const weapon = lib.equippedMeleeWeapon(safeRaw);
   const canFight =
     lib.isViableWeapon(weapon) &&

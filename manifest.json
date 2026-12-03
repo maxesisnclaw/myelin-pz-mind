@@ -37,9 +37,9 @@
       "summary": "view.js 仍在直接读 state.bodyHealth/endurance/fatigue/hunger/thirst/pain 再各自换算，是第二份换算逻辑。改为一次 lib.vitals(raw) 取齐六项 0..100 百分比，vitals.* 字段名与 0..1 语义保持不变（按 /100 还原并保留一…"
     },
     "reflex/guard.js": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "修正第65代死循环：僵尸1.72m、targetsPlayer:false、武器reach 1.1，guard每快照都下发clear_pocket（必然0挥砍、phase idle空转）并反复打断loot_building。在close-quarters判定之后、canFight之前插入 lib.pocketUnre…"
+      "summary": "guard 的 2.2m/3.0m 触发线原本用 activeThreats.standing，内含隔墙、隔壁房间、不同楼层的僵尸，导致室内被墙外影子反复夺权下发 clear_pocket。改为 nearestFightableDist 与 fightableWithin(3.0)（fightable = melee…"
     },
     "reflex/idle.js": {
       "version": 2,
