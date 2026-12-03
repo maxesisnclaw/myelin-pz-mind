@@ -2,9 +2,9 @@
   "schema": 1,
   "modules": {
     "lib/doors.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "travel 需要一个专门的离楼候选表：实测二楼窗 locked:true + climbable:false 时必须剔除并改走楼下的门，否则技能会反复选到不可用的窗。exitCandidates 把「通外的门 > 可翻窗 > 内部门 > 内部窗」排成显式优先级并过滤掉封死/爬不上去的开口。"
+      "summary": "第 68 代实测：人在二楼，doors 里两扇门都是 exterior:false 的内部门，旧 exitCandidates 把内部门排在 bucket 3/4 当出口，travel 到内部门格开门迈两格，自然还在楼里，09:03 空转到 19:20。拆成三张表：entryCandidates（进屋，行为不变）、e…"
     },
     "lib/geo.js": {
       "version": 2,
