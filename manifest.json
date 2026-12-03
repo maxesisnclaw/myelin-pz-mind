@@ -112,9 +112,9 @@
       "summary": "第 62 代逐帧实测：进屋成功后 transfer_item 连续两次 accepted 但物品不落地，随后黑盒出现「打断了一个正在进行的长动作 unarmed_exit_run」，isOutside 变回 true、x 从 2134 到 2139.45；当时最近三只僵尸是 5.01m/visible:false、5…"
     },
     "lib/flee.js": {
-      "version": 18,
+      "version": 19,
       "revertCount": 0,
-      "summary": "第 59 代实测：武器报废后仍被当武器，peel 连推一小时、零伤害、漂出 100 多米、耐力 1.0→0.3。空手时推打是纯赔本动作，本模块新增唯一一份「空手脱离」判据（zombies===0 且 clearDist>=10 的扇区、16~20 格、endurance>0.35 才跑），供 guard 与 tact…"
+      "summary": "unarmedSector 用严格大于比较净空，平手时先到者永胜；而 raw.sectors 的顺序固定 N/NE/E/SE/S/SW/W/NW，E 常年 clearDist=20，于是只要 E 也是 20 格、0 僵尸就每帧都被选中，空手撤离退化成朝正东无限漂（本代实测 x 2191→2964 单调东移、y 几乎不…"
     },
     "lib/weapon.js": {
       "version": 4,
