@@ -1,3 +1,8 @@
+// Tactics is the mid-range layer: first aid when calm, otherwise clear a small pocket or peel away.
+// Combat stances here are leases too (see lib/stance.js and the gen-63 death): re-dispatching the
+// same stance RESTARTS it, so body and guard can deadlock each other with 250ms snapshots. Every
+// combat_stance below passes lib.stanceGate first — already running -> return null (give up this
+// slot), switched less than ~2.5s ago -> return null. markStanceSent() right after a real dispatch.
 export function step(view, raw, mem) {
   const safeRaw = raw && typeof raw === "object" ? raw : {};
   if (lib.isPlayerAsleep(safeRaw)) return null;
@@ -28,6 +33,10 @@ export function step(view, raw, mem) {
   const nearTotal = threats.standingWithin(5.5);
 
   if (lib.isCombatWeapon(weapon) && nearTotal <= 2 && hp >= 65 && endurance >= 0.35 && wounds.bleeding === 0) {
+    // A clear_pocket already holding the body: hands off, let the cerebellum finish it.
+    const clearGate = lib.stanceGate(safeRaw, "clear_pocket");
+    if (clearGate.same || !clearGate.ready) return null;
+    lib.markStanceSent(safeRaw, "clear_pocket");
     return {
       reason: "tactics_clear",
       action: {
@@ -37,7 +46,12 @@ export function step(view, raw, mem) {
     };
   }
 
+  // A peel_retreat already holding the body: hands off, let the cerebellum run it out.
+  const peelGate = lib.stanceGate(safeRaw, "peel_retreat");
+  if (peelGate.same || !peelGate.ready) return null;
+
   const escapeDir = lib.pickEscapeDir(safeRaw, null);
+  lib.markStanceSent(safeRaw, "peel_retreat");
   return {
     reason: "tactics_peel",
     action: {

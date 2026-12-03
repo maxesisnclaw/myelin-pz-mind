@@ -52,9 +52,9 @@
       "summary": "空闲期被尾随时的安静步行拉开"
     },
     "reflex/tactics.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "空闲期自动包扎与中距离60Hz清怪/甩怪"
+      "summary": "tactics_clear / tactics_peel 每帧重发 combat_stance 会重启上一个姿态，和 guard 抢方向盘。改为下发前调 lib.stanceGate：same 或 !ready 直接 return null 放弃本槽位，真正下发前 markStanceSent。与 guard.js …"
     },
     "skills/combat_engage.js": {
       "version": 1,
