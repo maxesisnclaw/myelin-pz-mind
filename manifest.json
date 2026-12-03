@@ -92,9 +92,9 @@
       "summary": "实测证明 sleep 的 objectKey 格式是 \"bed:<x>,<y>,<z>:<index>\"，直接对玩家当前格/周边格试键即可命中（\"bed:2152,6092,1:1\" 直接 accepted:true, bedType goodBed）。原实现把 probeWorldPath 当唯一前提，探不到就退化…"
     },
     "skills/travel.js": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "travel.js 的两处 peelIfAllowed 分别写死 22 和 18，与 reflex/guard.js、reflex/tactics.js 及知识库实测结论（6 格）不一致。实测 distance 22 会把角色甩出 14~25 格，导致整段赶路作废、同街区反复重走（第 65/67 代死因链之一），尤其…"
+      "summary": "travel 的 leaveBuilding 用的是 lib.exitCandidates（混了 exterior:false 的内部门），正是 lib/doors.js 文件头记录的第 68 代「被困楼里 10 游戏小时」根因：实测在 buildingId 28 里 doors 快照 6 扇门全是内部门，技能挑中内…"
     },
     "knowledge/engine_facts.md": {
       "version": 5,

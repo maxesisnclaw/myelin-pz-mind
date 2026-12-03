@@ -5,10 +5,14 @@ export const SKILL_META = {
     "and delegating close packs to 60Hz peel_retreat before resuming. Every combat stance goes through " +
     "lib.requestStance (the skill-side gate): a false answer is NOT a failure, it just means someone already " +
     "holds the stance or the switch window has not elapsed, so the walk carries on. Indoors (including upper " +
-    "floors) it first runs a leave-building flow: nav_goto to the nearest exterior door/climbable window " +
-    "opening (stairs handled by the navigator), open or climb it, step outside, verify isOutside. Two nav_head " +
-    "legs with <2 tiles of real displacement while still indoors also force that flow instead of spinning. " +
-    "stopNearBuilding:true stops once another building's door/window is reachable, after skipLegs.",
+    "floors) it first runs a leave-building flow that only accepts lib.exteriorExits (exterior:true openings): " +
+    "walk to the opening, open/climb it, step to the tile outside, verify isOutside. When the 5-tile door " +
+    "snapshot holds no exterior opening it treats lib.interiorWaypoints (interior doors on the same floor) " +
+    "purely as walking beacons, shifts position and re-reads the snapshot, descending a floor when no beacon " +
+    "is left; if that still finds nothing it fails with an explicit reason instead of opening an interior door " +
+    "and pretending it is an exit. Two nav_head legs with <2 tiles of real displacement while still indoors " +
+    "also force that flow instead of spinning. stopNearBuilding:true stops once another building's door/window " +
+    "is reachable, after skipLegs.",
   params: {
     targetX: "destination tile X",
     targetY: "destination tile Y",
@@ -63,12 +67,24 @@ function freshEntry(raw, objectKey) {
   return null;
 }
 
-// 门口再往外迈两格的方向（穿门/翻窗后真正踏到室外）。
+// 门外那一格：优先用 insideSquare 反推门/窗的朝向（outside = 门 − 里侧格，延伸两格），
+// 只有里侧格缺失时才退回「从当前位置朝开口方向继续延伸」。旧版只用后一种，
+// 人站在门侧后方时算出来的「外面」会落在墙里，然后 isOutside 复核永远不过。
 function outwardTile(fromX, fromY, exit) {
-  const dx = exit.x - fromX;
-  const dy = exit.y - fromY;
+  let dx = NaN;
+  let dy = NaN;
+  const insideX = Number(exit.insideX);
+  const insideY = Number(exit.insideY);
+  if (Number.isFinite(insideX) && Number.isFinite(insideY)) {
+    dx = exit.x - insideX;
+    dy = exit.y - insideY;
+  }
+  if (!(Math.hypot(dx, dy) > 0.001)) {
+    dx = exit.x - fromX;
+    dy = exit.y - fromY;
+  }
   const len = Math.hypot(dx, dy);
-  if (!(len > 0.001)) return { x: exit.x, y: exit.y };
+  if (!(len > 0.001)) return { x: Math.round(exit.x), y: Math.round(exit.y) };
   return {
     x: Math.round(exit.x + (dx / len) * 2),
     y: Math.round(exit.y + (dy / len) * 2),
@@ -96,88 +112,220 @@ function* peelIfAllowed(ctx, raw, dir, distance, label) {
   return false;
 }
 
-// 离楼子流程：门口格 nav_goto（楼梯交给导航器）→ 开门/翻窗 → 迈到室外 → 校验 isOutside。
-// 门窗口都不行时退到 60Hz peel_retreat（室内会自己找出口，幅度同样只用 PEEL_DIST），仍出不去就带原因返回失败。
-function* leaveBuilding(ctx, targetX, targetY) {
-  let via = "";
-  let lastReason = "附近没有可用的通外门窗";
+// ── 离楼 ───────────────────────────────────────────────────────────────────
+// 出口只有一张表：lib.exteriorExits（exterior:true 的通外门 / 可攀外窗）。
+// 第 68 代在 z1 被内部门坑掉 10 个游戏小时：旧 lib.exitCandidates 把 exterior:false 的内部门
+// 排在 bucket 3/4 里当出口，travel 于是 nav_goto 到内部门格 → 开门 → 朝外迈两格 —— 当然还在楼里，
+// 而同一帧真正的通外门在一楼 z0，压根不在 5 格半径内。技能这边必须逐条照做 lib/doors.js 的铁律：
+//   1) 快照里有通外开口 → 逐个试（门先于窗、同层先于跨层），开门/翻窗后真的走到门外格，再读
+//      state.isOutside 复核；失败的开口按 objectKey 记账，不在原地反复撞同一扇。
+//   2) 一扇通外开口都没有 → 内部门只当路标（lib.interiorWaypoints）：nav_goto 到最近的
+//      内部门/走廊格，换个位置重新拍门窗快照再查；同层路标走完了还查不到，就下一层楼再查
+//      （通外门基本都在 z0）。
+//   3) 路标走到头、楼层下到底、仍然没有通外开口 → 明确失败返回原因。绝不拿内部门当出口去开门，
+//      更不会朝着内部门「往外迈两步」假装出楼。
+const LEAVE_ROUNDS = 4;       // 最多几轮「试开口 / 换位置再查」
+const LEAVE_TAKE_FIRST = 2;   // 第一轮试几个通外开口
+const LEAVE_TAKE_MORE = 3;    // 之后每轮试几个
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (isOutsideNow(ctx)) return { ok: true, via: via || "已到室外" };
+// 试一扇通外门/窗：走到 → 解锁/开 → 窗连翻两次 → 走到门外格 → 复核 isOutside。
+function* tryExteriorExit(ctx, exit) {
+  const pos = lib.playerPos(ctx.raw() || {});
+  const stepZ = exit.sameFloor ? pos.z : exit.z;
+  const label = exit.type === "door" ? "门" : "窗";
+  const at = "(" + Math.round(exit.x) + "," + Math.round(exit.y) + ",z" + exit.z + ")";
+
+  let navRes = yield ctx.call("nav_goto", {
+    x: exit.x,
+    y: exit.y,
+    z: stepZ,
+    run: false,
+    allowHop: true,
+    allowWindow: exit.type === "window",
+    threatGuard: true,
+    bleedGuard: true,
+    timeoutMs: 14000,
+    arrivalRadius: 1.4,
+  });
+  if (!navRes || navRes.ok !== true) {
+    navRes = yield ctx.call("nav_approach", { x: exit.x, y: exit.y, z: stepZ, run: false, threatGuard: true });
+    if (!navRes || navRes.ok !== true) {
+      return { ok: false, why: "走不到通外" + label + " " + at };
+    }
+  }
+
+  const fresh = freshEntry(ctx.raw() || {}, exit.objectKey) || exit;
+  if (fresh.locked === true && fresh.open !== true) {
+    yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "unlock" });
+  }
+  if (fresh.open !== true) {
+    yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "open" });
+  }
+  if (exit.type === "window") {
+    // 引擎里第一次 climb_window 经常只挂上窗台，第二次才真翻过去；第二次被拒也只是 no-op。
+    yield ctx.call("climb_window", { objectKey: exit.objectKey });
+    yield ctx.call("climb_window", { objectKey: exit.objectKey });
+    yield* lib.waitQuiet(ctx, 2);
+  }
+
+  const herePos = lib.playerPos(ctx.raw() || {});
+  const outTile = outwardTile(herePos.x, herePos.y, exit);
+  if (Math.round(herePos.x) !== outTile.x || Math.round(herePos.y) !== outTile.y) {
+    yield ctx.call("nav_goto", {
+      x: outTile.x,
+      y: outTile.y,
+      z: exit.z,
+      run: false,
+      allowHop: true,
+      allowWindow: true,
+      threatGuard: true,
+      bleedGuard: true,
+      timeoutMs: 12000,
+      arrivalRadius: 1.2,
+    });
+  }
+
+  if (isOutsideNow(ctx)) {
+    return { ok: true, via: exit.type === "door" ? "走通外门离楼" : "翻外窗离楼" };
+  }
+  return { ok: false, why: "通外" + label + " " + at + " 开了、也走到门外格，isOutside 仍为 false" };
+}
+
+// 楼内换位置：只借内部门/走廊当路标（lib.interiorWaypoints，永远不当出口）。
+// 返回 { moved, how }；moved=false 就代表「楼里已经没地方可换」，由调用方明确失败。
+function* shiftInside(ctx, visitedSpots) {
+  const raw = ctx.raw() || {};
+  const pos = lib.playerPos(raw);
+
+  let aim = null;
+  const marks = lib.interiorWaypoints(raw);
+  for (let i = 0; i < marks.length; i += 1) {
+    const mark = marks[i];
+    const key = Math.round(mark.x) + "," + Math.round(mark.y) + ",z" + Math.round(mark.z);
+    if (visitedSpots[key] === true) continue;
+    if (lib.dist2d(mark.x, mark.y, pos.x, pos.y) < 1.2) {
+      visitedSpots[key] = true; // 脚下这扇门没有信息量，换下一扇
+      continue;
+    }
+    aim = mark;
+    visitedSpots[key] = true;
+    break;
+  }
+
+  if (aim !== null) {
+    const at = "(" + Math.round(aim.x) + "," + Math.round(aim.y) + ",z" + Math.round(aim.z) + ")";
+    const res = yield ctx.call("nav_goto", {
+      x: aim.x,
+      y: aim.y,
+      z: aim.z,
+      run: false,
+      allowHop: true,
+      allowWindow: false,
+      threatGuard: true,
+      bleedGuard: true,
+      timeoutMs: 14000,
+      arrivalRadius: 1.4,
+    });
+    let after = lib.playerPos(ctx.raw() || {});
+    if (!res || res.ok !== true || lib.dist2d(after.x, after.y, pos.x, pos.y) < 1.0) {
+      // 内部门可能关着/贴墙，nav_goto 到门格会失败：退成「走到门边伸手可及」也行，
+      // 只要人真的挪了，下一帧的 5 格快照就是新的。
+      yield ctx.call("nav_approach", { x: aim.x, y: aim.y, z: aim.z, run: false, threatGuard: true });
+      after = lib.playerPos(ctx.raw() || {});
+    }
+    const moved = lib.dist2d(after.x, after.y, pos.x, pos.y);
+    if (moved >= 1.0 || after.z !== pos.z) {
+      return { moved: true, how: "沿楼内路标挪到 " + at + "（" + Math.round(moved * 10) / 10 + " 格）" };
+    }
+    return { moved: false, how: "走不到楼内路标 " + at + "（挪动 " + Math.round(moved * 10) / 10 + " 格）" };
+  }
+
+  if (pos.z > 0) {
+    // 同层一扇内门路标都没有：先下楼（楼梯由导航器自己找），通外门基本都在 z0。
+    const res = yield ctx.call("nav_goto", {
+      x: pos.x,
+      y: pos.y,
+      z: pos.z - 1,
+      run: false,
+      threatGuard: true,
+      bleedGuard: true,
+      timeoutMs: 16000,
+      arrivalRadius: 1.6,
+    });
+    const after = lib.playerPos(ctx.raw() || {});
+    if (after.z < pos.z) return { moved: true, how: "下到 z" + after.z };
+    const ok = res && res.ok === true;
+    return { moved: false, how: ok ? "导航说下楼成功但人还在 z" + after.z : "找不到下楼的楼梯" };
+  }
+
+  return { moved: false, how: "楼内已经没有可走的内部门/走廊路标" };
+}
+
+function* leaveBuilding(ctx, targetX, targetY) {
+  const tried = {};          // 试过的通外开口（objectKey），不在同一扇上反复撞
+  const visitedSpots = {};   // 走过的楼内路标
+  let lastReason = "5 格内没有通外门窗";
+  let shifts = 0;
+
+  for (let round = 0; round < LEAVE_ROUNDS; round += 1) {
+    if (isOutsideNow(ctx)) {
+      return { ok: true, via: shifts > 0 ? "换过 " + shifts + " 处楼内路标后已到室外" : "已到室外" };
+    }
 
     const raw = ctx.raw() || {};
     const pos = lib.playerPos(raw);
-    const exits = lib.exitCandidates(raw);
-    const take = attempt === 0 ? 2 : 3;
-
-    for (let i = 0; i < exits.length && i < take; i += 1) {
-      const exit = exits[i];
-      const stepZ = exit.sameFloor ? pos.z : exit.z;
-      let navRes = yield ctx.call("nav_goto", {
-        x: exit.x,
-        y: exit.y,
-        z: stepZ,
-        run: false,
-        allowHop: true,
-        allowWindow: exit.type === "window",
-        threatGuard: true,
-        bleedGuard: true,
-        timeoutMs: 14000,
-        arrivalRadius: 1.4,
-      });
-      if (!navRes || navRes.ok !== true) {
-        navRes = yield ctx.call("nav_approach", { x: exit.x, y: exit.y, z: stepZ, run: false, threatGuard: true });
-        if (!navRes || navRes.ok !== true) {
-          lastReason = "走不到 " + (exit.type === "door" ? "门" : "窗") + " (" + exit.x + "," + exit.y + ",z" + exit.z + ")";
-          continue;
-        }
-      }
-
-      const fresh = freshEntry(ctx.raw() || {}, exit.objectKey) || exit;
-      if (fresh.locked === true && fresh.open !== true) {
-        yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "unlock" });
-      }
-      if (fresh.open !== true) {
-        yield ctx.call("door_toggle", { objectKey: exit.objectKey, op: "open" });
-      }
-      if (exit.type === "window") {
-        yield ctx.call("climb_window", { objectKey: exit.objectKey });
-      }
-
-      const herePos = lib.playerPos(ctx.raw() || {});
-      const outTile = outwardTile(herePos.x, herePos.y, exit);
-      if (outTile.x !== Math.round(herePos.x) || outTile.y !== Math.round(herePos.y)) {
-        yield ctx.call("nav_goto", {
-          x: outTile.x,
-          y: outTile.y,
-          z: exit.z,
-          run: false,
-          allowHop: true,
-          allowWindow: true,
-          threatGuard: true,
-          bleedGuard: true,
-          timeoutMs: 12000,
-          arrivalRadius: 1.2,
-        });
-      }
-
-      if (isOutsideNow(ctx)) {
-        via = exit.type === "door" ? "走门离楼" : "翻窗离楼";
-        return { ok: true, via };
-      }
-      lastReason = (exit.type === "door" ? "门" : "窗") + " (" + exit.x + "," + exit.y + ",z" + exit.z + ") 过去了还是没出去";
+    const exits = lib.exteriorExits(raw);
+    const fresh = [];
+    for (let i = 0; i < exits.length; i += 1) {
+      if (tried[exits[i].objectKey] !== true) fresh.push(exits[i]);
     }
 
-    if (isOutsideNow(ctx)) return { ok: true, via: via || "已到室外" };
+    if (fresh.length > 0) {
+      const take = round === 0 ? LEAVE_TAKE_FIRST : LEAVE_TAKE_MORE;
+      for (let i = 0; i < fresh.length && i < take; i += 1) {
+        const exit = fresh[i];
+        tried[exit.objectKey] = true;
+        const attempt = yield* tryExteriorExit(ctx, exit);
+        if (attempt.ok) {
+          return {
+            ok: true,
+            via: attempt.via + (shifts > 0 ? "（先在楼内换了 " + shifts + " 处路标）" : ""),
+          };
+        }
+        lastReason = attempt.why;
+        if (isOutsideNow(ctx)) return { ok: true, via: "已在室外" };
+      }
+      // 这一轮的通外开口都试过了还没出去：换个位置再拍快照（可能还有别的开口在 5 格外）。
+    } else {
+      const doors = lib.nearbyDoors(raw).length;
+      lastReason =
+        "5 格内没有通外门窗（快照里 " + doors + " 扇门全是 exterior:false 的内部门）";
+    }
 
-    const escBase = lib.playerPos(ctx.raw() || {});
-    const escDir = lib.pickEscapeDir(ctx.raw() || {}, lib.dirBetween(escBase.x, escBase.y, targetX, targetY));
-    const peelled = yield* peelIfAllowed(ctx, ctx.raw() || {}, escDir, PEEL_DIST, "门口走不通，交给自动脱离找出口");
-    if (isOutsideNow(ctx)) return { ok: true, via: peelled ? "自动脱离找到出口" : "已到室外" };
-    lastReason = lastReason + (peelled ? "；自动脱离也没能带出建筑" : "；自动脱离没拿到节奏（姿态闸门未放行）");
+    const shift = yield* shiftInside(ctx, visitedSpots);
+    if (isOutsideNow(ctx)) {
+      return { ok: true, via: shifts > 0 ? "换过 " + shifts + " 处楼内路标后已到室外" : "已到室外" };
+    }
+    if (!shift.moved) {
+      const stuck = lib.playerPos(ctx.raw() || {});
+      return {
+        ok: false,
+        reason:
+          lastReason + "；楼内路标也走到头了（" + shift.how + "），停在 (" +
+          Math.round(stuck.x) + "," + Math.round(stuck.y) + ",z" + stuck.z + ")，不再拿内部门当出口",
+      };
+    }
+    shifts += 1;
+    yield ctx.emit("楼里查不到通外门窗，" + shift.how + "，在新位置重拍门窗快照", "act");
   }
 
-  return { ok: false, reason: lastReason };
+  const endPos = lib.playerPos(ctx.raw() || {});
+  return {
+    ok: false,
+    reason:
+      lastReason + "；在楼内换了 " + shifts + " 处路标仍没找到通外门窗，停在 (" +
+      Math.round(endPos.x) + "," + Math.round(endPos.y) + ",z" + endPos.z + ")",
+  };
 }
 
 export function* run(params, ctx) {
