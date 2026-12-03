@@ -102,9 +102,9 @@
       "summary": "第 65 代 travel 在二楼卧室原地兜圈（14 段净位移 5 格）的根因是上层窗 locked:true + climbable:false，nav_head 无法下楼也无法翻窗。这条引擎事实跨世代都要用，记进 knowledge 而不是代码注释。"
     },
     "knowledge/survival_playbook.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第 65 代实测：厨房刀 maxRange 0.9 短于空手 1.1，整代 0 击杀反复空挥；换管钳 maxRange 1.1 后单代 9 杀零伤。同时记录了 clear_pocket 在 1.1m 内选 retreat 的正确应对（peel_retreat 退到 1.9-2.7m）、1.7m 不追的僵尸锁死反射的死…"
+      "summary": "补充判据细则：同时携带多把近战武器时，装备的应当是 maxRange 最长的一把，避免拿短 reach 的武器空挥。"
     },
     "lib/bandage.js": {
       "version": 1,
