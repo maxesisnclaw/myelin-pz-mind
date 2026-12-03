@@ -97,9 +97,9 @@
       "summary": "第 74 代实测出四项新机制事实：peel 与自家 syscall 互相 abort 造成 12.4 秒零位移、peel 撞墙只挪 1~2 格、无钥匙 unlock 返回假成功、上锁窗三条路径全堵死（需右键菜单砸窗），以及 containers.includeFloor:false 的权威边界。"
     },
     "knowledge/survival_playbook.md": {
-      "version": 13,
+      "version": 14,
       "revertCount": 0,
-      "summary": "第 74 代黑盒显示：12:39 站在含 3 个可通入口与 5 个装满熟食容器的位置却离开，15 分钟后空手死在空地；死前 12 秒 peel 与自己 syscall 互相取消导致净位移 0 格。据此把攻略从\"串门\"改写成以摘要信号为最高优先级的机械决策树，并补入私有民宅全锁、解锁假成功、上锁窗不可进等硬事实。"
+      "summary": "第 75 代两次到达含满耐久平底煎锅的柜台，transfer_item 均返回 accepted:true 但被僵尸推挤后排队作废、wear_item 报 item_not_found、inventoryWeight 全程未变，因此写下\"下达指令≠做完事\"的验证铁律；并实测 threatGuard:true 在附近有…"
     }
   }
 }
