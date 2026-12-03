@@ -9,7 +9,7 @@ export const SKILL_META = {
     stopDist: "arrival radius in tiles (default 12)",
     legDist: "tiles per walking leg (default 16)",
     maxLegs: "maximum legs before stopping (default 35)",
-    skipLegs: "legs to walk before stopNearBuilding may fire (default 1)",
+    skipLegs: "legs that must actually be walked before stopNearBuilding may fire (default 1)",
     stopNearBuilding: "true = stop once another building's door/window is reachable (default false)",
   },
 };
@@ -27,7 +27,7 @@ function sameBuilding(entry, pos) {
   return false;
 }
 
-// 只认「不是出发那栋楼」的可通门窗，并排除和起点几乎重合的那一处。
+// 只认「不是出发那栋楼」的可通门窗，并排除和起点几乎重合的那一处（出生屋的门）。
 function foreignEntry(raw, startPos, herePos) {
   const candidates = lib.entryCandidates(raw);
   for (const entry of candidates) {
@@ -57,18 +57,24 @@ export function* run(params, ctx) {
   let stuckLegs = 0;
   let peels = 0;
   let legsDone = 0;
+  let movedLegs = 0;
 
   for (let leg = 0; leg < maxLegs; leg += 1) {
     const raw = ctx.raw() || {};
     const pos = lib.playerPos(raw);
     const remain = lib.dist2d(pos.x, pos.y, targetX, targetY);
+    const nowX = pos.x;
+    const nowY = pos.y;
 
     if (remain <= stopDist) {
-      return ctx.done("已抵达目标附近 (" + Math.round(pos.x) + "," + Math.round(pos.y) + ")，共走 " + legsDone + " 段");
+      return ctx.done("已抵达目标附近 (" + Math.round(nowX) + "," + Math.round(nowY) + ")，共走 " + legsDone + " 段");
     }
+
     if (stopNearBuilding && legsDone >= skipLegs) {
-      // 离目标还远时只兜底一次：一步没动过就别被「旁边的楼」骗停，先把腿迈出去。
-      if (!(remain > stopDist * 3 && legsDone < skipLegs)) {
+      // 离目标还远（> stopDist*3）时收紧：必须真的挪过 skipLegs 段，才允许被「旁边的楼」留下。
+      const farFromTarget = remain > stopDist * 3;
+      const allowStopCheck = !farFromTarget || movedLegs >= skipLegs;
+      if (allowStopCheck) {
         const entry = foreignEntry(raw, startPos, pos);
         if (entry) {
           return ctx.done(
@@ -82,9 +88,9 @@ export function* run(params, ctx) {
     const threats = lib.activeThreats(raw);
     if (threats.nearestStandingDist <= 3.6 || threats.standingWithin(5.0) >= 2) {
       if (peels >= 6) {
-        return ctx.done("沿途尸群过密（已脱离 " + peels + " 次），停在 (" + Math.round(pos.x) + "," + Math.round(pos.y) + ")");
+        return ctx.done("沿途尸群过密（已脱离 " + peels + " 次），停在 (" + Math.round(nowX) + "," + Math.round(nowY) + ")");
       }
-      const prefDir = lib.dirBetween(pos.x, pos.y, targetX, targetY);
+      const prefDir = lib.dirBetween(nowX, nowY, targetX, targetY);
       const escapeDir = lib.pickEscapeDir(raw, prefDir);
       peels += 1;
       yield ctx.emit("遇怪，先甩开再赶路", "warn");
@@ -98,8 +104,6 @@ export function* run(params, ctx) {
     }
     const stepDist = Math.min(legDist, Math.max(5, Math.round(remain)));
 
-    const beforeX = pos.x;
-    const beforeY = pos.y;
     yield ctx.call("nav_head", {
       dir: walkDir,
       dist: stepDist,
@@ -112,7 +116,7 @@ export function* run(params, ctx) {
     legsDone += 1;
 
     const afterPos = lib.playerPos(ctx.raw());
-    const moved = lib.dist2d(beforeX, beforeY, afterPos.x, afterPos.y);
+    const moved = lib.dist2d(nowX, nowY, afterPos.x, afterPos.y);
     if (moved < 2.0) {
       stuckLegs += 1;
       if (stuckLegs >= 6) {
@@ -120,6 +124,7 @@ export function* run(params, ctx) {
       }
     } else {
       stuckLegs = 0;
+      movedLegs += 1;
     }
   }
 
