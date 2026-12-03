@@ -290,6 +290,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "连续三代（54/55/57）都是被单只僵尸在 1.7 米内咬死、击杀数恒为 0，但表现病灶各不相同，且第 57 代握着一把已上膛的霰弹枪仍然没开出一枪。把三代逐帧数据、peel 有效的铁证（0.4→7.86 米、1.03→5.31 米）、nav_head 在 1.7 米内反效果（1.56→0.39 米）、contro…"
+    },
+    "knowledge/bandage_reality.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 55 代实测：背包两块 Base.DishCloth（usesLeft 0.3 / 0.7）被遥测报成「有敷料 2 件」，而 bandage{emergency:true} 回 untreatedForLackOfBandages，一帧没包上，7 处流血流到死。把这条反证、可执行判据清单与正确的止血操作顺序写进知…"
     }
   }
 }
