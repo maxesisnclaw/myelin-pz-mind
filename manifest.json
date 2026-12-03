@@ -42,9 +42,9 @@
       "summary": "canFight 用 isCombatWeapon 卡绝对伤害，厨房刀永远判不可战，反射层只会 peel_retreat，zombieKills 恒为 0。改判 lib.isViableWeapon，但把战斗条件收紧到只打单只：standingWithin(3.0)===1、healthPct>=80、enduran…"
     },
     "reflex/idle.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "保持安静，把规划留给 L2"
+      "summary": "第 64/65 代死因之一是流血时没有干净敷料。让 idle 反射在「室内隔墙安全 + 干净敷料 0 + 身上有 rippableWorn 衣物」时自己走游戏右键菜单（interact_invoke，路径沿用 skills/first_aid.js 已验证的先脱再撕）撕布条；因反射拿不到菜单回执，用「命中过的槽位缓存…"
     },
     "reflex/motion.js": {
       "version": 1,
