@@ -117,9 +117,9 @@
       "summary": "第52代：逃生节奏（冲/走）不再由本文件各自决定，新增 escapePace() 直接复用 lib/stamina 的耐力闸门（isExhausted / canWalk），耐力见底时 escape() 落 run:false 并带 low_endurance_walk 标记；方向打分、SPRINT_DIST、FLE…"
     },
     "lib/weapon.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "背包分支要在「已经有包了」时判断换不换，于是出现了第二条「值不值得换上」的逻辑。这类分支最容易漂的就是比较前的两道闸门（手头那件读不到分数、两侧数据齐全度不一致），所以把武器那套已经用两条命换来的规则抽成 compareUpgrade 供两条分支共用；同时把 hasMinDamage / heldWeaponOf 从…"
+      "summary": "guard 与 tactics 各自写了一份 canKillNow，都带「取不到 lib.weapon 就 return true」的兜底；而 lib 是扁平命名空间，那个 typeof 判定恒为失败，于是任何手持武器（煎锅 0.45、厨房刀 0.465、螺丝刀 0.3）都被判成致命武器，第 55 代的 grabFi…"
     },
     "lib/loot.js": {
       "version": 9,
