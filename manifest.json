@@ -130,6 +130,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "第 70 代死因链：guard 只看 2.2m 内有可打僵尸就下发 peel_retreat，完全不看有没有活着的导航/翻窗意图，进门最后几格必然被打断（实测翻窗被打断甩出 14 格，整代没进过楼）。把 tactics.js 里已验证有效的「活导航租约 + NAV_GRACE_TICKS(~4s) 宽限」抽成 lib…"
+    },
+    "lib/closing.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 71 代死因：nav_goto 赶路期间最近僵尸在 2.3 秒内从 4.4m 掉到 0.3m（约 4m/s 冲锋），而 guard 的第 5 段/7b 让位闸与 tactics 的 chasingWithin(4.8) 三大闸门都基于过滤后的 fightable/chasing 集合，对「没被标 targetsP…"
     }
   }
 }
