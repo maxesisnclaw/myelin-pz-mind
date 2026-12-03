@@ -175,9 +175,12 @@ export function* run(params, ctx) {
   const dead = {};
   const misses = {};
   const triedRooms = {};
+  // nav_room 失败的房间（不存在 / 导航放弃）这一层就是进不去：永久拉黑，连败两个就收工。
+  const deadRooms = {};
   const pickedNames = [];
   let checkedCount = 0;
   let roomCursor = 0;
+  let roomFails = 0;
 
   for (let round = 0; round < maxContainers + ROOM_SWEEP.length; round += 1) {
     const raw = ctx.raw() || {};
@@ -268,6 +271,7 @@ export function* run(params, ctx) {
     while (roomCursor < ROOM_SWEEP.length) {
       const cand = ROOM_SWEEP[roomCursor];
       roomCursor += 1;
+      if (deadRooms[cand] === true) continue;
       if (triedRooms[cand] !== true) {
         nextRoom = cand;
         triedRooms[cand] = true;
@@ -278,7 +282,15 @@ export function* run(params, ctx) {
 
     const navParams = { roomName: nextRoom, run: false, threatGuard: true };
     if (pos.buildingDefId !== null) navParams.buildingDefId = pos.buildingDefId;
-    yield ctx.call("nav_room", navParams);
+    const navRes = yield ctx.call("nav_room", navParams);
+    const navErr = String((navRes && navRes.error) || "");
+    if (!navRes || navRes.ok !== true || navErr.indexOf("no_room") >= 0 || navErr.indexOf("nav_failed") >= 0) {
+      deadRooms[nextRoom] = true;
+      roomFails += 1;
+      if (roomFails >= 2) {
+        return ctx.done("本楼其余房间不可达，已搜 " + checkedCount + " 个容器");
+      }
+    }
   }
 
   return ctx.done(

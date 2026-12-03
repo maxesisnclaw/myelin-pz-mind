@@ -82,9 +82,9 @@
       "summary": "全量伤口护理与自动脱/撕干净衣物备布条"
     },
     "skills/loot_building.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "第 69 代 loot_building 连翻 17 个容器只带回豌豆：容器 itemCount>0 但 items[] 未展开时被当成空箱，以及 transfer_item 因清单过期失败后仍继续按旧 id 硬拿，把整趟额度烧在同一张抽屉上。改为：boxHasLoot 认 itemCount、用 dead/miss…"
+      "summary": "sweepRooms 里 nav_room 的返回值此前被丢弃：房间名不存在或导航放弃时，技能会一次次重试同一个房间，把整趟搜楼的时间耗在不可达的门上。改为读返回值，失败（ok!==true 或 error 含 no_room/nav_failed）就把该房间名记入本地 deadRooms 永久拉黑并累加 roomF…"
     },
     "skills/rest_night.js": {
       "version": 2,
