@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Route A verified L1: knowledge/engine_facts.md"
+      "summary": "第 1 世实测出一批精确阈值（导航 2.8/4.5 格中断、doors 5 格、急救 2.5 米、climb_window 假成功、空手 clear 零击杀）。整理成表，让下一世不必再用命去试。"
     },
     "knowledge/survival_playbook.md": {
       "version": 9,
