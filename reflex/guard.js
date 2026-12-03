@@ -64,6 +64,24 @@
 // 判据写死成一句：单只可清，成群必走。3 格内恰好 1 只不代表打得赢，它身后还有十几只。
 // 这与 knowledge/survival_playbook.md 的「遇到 3 只以上成组绝不硬拼，先 peel_retreat 拉开」
 // 是同一条铁律，代码和手册必须一致，不许一边说打一边说走。
+//
+// ── 第 70 代新增：peel 前必须先问「有没有人正在开车」────────────────────────
+// 死因：窗口 window:2087,6106 距 2.05 格、可攀爬，角色正在 (2089,6111) 翻窗进屋，
+// guard 只看见「2.05 < 2.2」，立刻下发 peel_retreat(interrupt:true)，实测 peeled travelled 14 格，
+// 位置变成 (2075,6098)，翻窗作废；同一代反复发生，整个上午没能进过任何一栋楼，
+// 就站在 14~15 只僵尸的开阔地里。根因和 tactics.js 第 67 代那条一模一样：
+// 旧版本的触发判据完全不看 control.intent —— 进门/翻窗的最后几格，必然经过
+// 「有僵尸在 2~4m 追」的状态，于是每个快照都夺一次方向盘，航线永远走不完。
+// 修法（本文件第 7b 段）：下发 peel 之前先问 lib.navDriving（lib/navdrive.js）：
+//   1) 有一条活着的导航类租约 —— kind/verb/target/stance 命中 navigat|nav|goto|head|approach|
+//      enter|move|climb|travel 且 leaseRemainingMs > 0（缺字段按活着算）；
+//   2) 或 control.navigator.status 还在 moving / state.activeMove 还在跑；
+//   3) 或最近 NAV_GRACE_TICKS(~4s) 内出现过上面任一证据 —— 导航是分段的，两段之间会有一个
+//      快照 intent 为空，只看「此刻」会在缝隙里误判成没人开车，然后又 peel。
+// 只要它在开车、且最近的 fightable 还在 1.2 米以外，guard 就 return { interrupt:false }，
+// 一点方向盘都不碰，让翻窗/进屋走完；只有真贴到 1.2 米（伸手就能被咬）才仍然强制 peel。
+// 这一条只影响 peel：canFight、包扎闸门、幻觉口袋三处一字未改，8 格内站立僵尸 > 3 不许开打的
+// 拥挤判据照旧生效 —— 「别打断导航」绝不能被读成「允许在尸群里站着不动」。
 const PEEL_DIST = 6;              // 撤退只走一步；与 tactics.js 的 6 保持一致
 const PEEL_EFFECTIVE_MOVE = 2.0;  // 上次 peel 之后挪了不到 2 格，就当它没跑起来
 const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
@@ -72,6 +90,10 @@ const PEEL_MAX_INEFFECTIVE = 2;   // 连续两次无效 -> 判定被围死
 // 上限 3 只是知识库那条「3 只以上成组绝不硬拼」的数字化。
 const CROWD_RADIUS = 8.0;
 const CROWD_MAX = 3;
+
+// 第 70 代：导航在开车时的 peel 底线 —— 1.2 格是「它已经能咬到我」的距离（与
+// lib.threats 的 CONTACT_DIST 同一个语义：伸手可及，过滤不能剔除）。比这更远就让导航赢。
+const NAV_PEEL_FLOOR = 1.2;
 
 // 上一次下发的 peel 出发位置与连续无效次数。模块级：guard 是常驻反射，跨快照要记住。
 const peelMemo = { x: null, y: null, ineffective: 0 };
@@ -216,6 +238,17 @@ export function step(view, raw, mem) {
   // A peel_retreat already holding the body: hands off, let the cerebellum run it out.
   const peelGate = lib.stanceGate(safeRaw, "peel_retreat");
   if (peelGate.same || !peelGate.ready) return { interrupt: false };
+
+  // 7b. 第 70 代：让位给正在开车的导航（翻窗/进屋/走楼梯的最后几格）。
+  //     判据全部来自 lib.navDriving（lib/navdrive.js）：活着的导航类租约，或 ~4s 宽限内出现过
+  //     导航证据（覆盖分段导航之间的空快照）。只要它在开车，且最近的 fightable 还在 1.2 米以外，
+  //     就一点都不碰方向盘 —— 翻窗 2 秒的动画比「被一只 2 米外的僵尸吓一跳」重要得多。
+  //     贴到 1.2 米以内（伸手就能被咬）时仍然走下面的真撤退，一步也不省。
+  //     getattr 保护：万一 lib.navdrive 没加载，退回旧行为（宁可撤退），绝不抛错打断整个反射链。
+  const navDriving = typeof lib.navDriving === "function" ? lib.navDriving(safeRaw) === true : false;
+  if (navDriving && nearDist > NAV_PEEL_FLOOR) {
+    return { interrupt: false };
+  }
 
   // 8. 第 66 代死因防线（b）：撤退到底有没有用，用真实位移量它，而不是用「我下发过了」自我安慰。
   const pos = lib.playerPos(safeRaw);
