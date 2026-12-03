@@ -11,14 +11,53 @@
  *   1) 就近挑一个没被封住的入口 —— 门优先（开着的、近的排前面），其次能翻的窗；
  *   2) 门口一步都没有的时候**主动去找楼**（见下节），而不是原地收工；
  *   3) 走到门口、开门、走进 insideSquare，再用 isOutside 验收「真的进屋了」；
- *   4) 屋里把 lootRadius 内的容器逐个打开，按 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 拿，
+ *   4) 屋里把 lootRadius 内的容器逐个打开，按 背包 > 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 拿，
  *      空容器直接记下跳过，装不下就换下一件，一直拿到接近负重上限或没有目标；
  *   5) 手里空着就把捡到的近战武器顺手握上（空着手把整栋楼搜完等于白搜）；
  *      手里已经有家伙时，只有 lib.weapon.meleeScore 严格更高的候选才换，
  *      否则原样留在包里，并打一行浮字说清「手里 X 更强，不换 Y」；
+ *      背包另走一路：穿上（wear_item），背上有包时只在严格更大的情况下才换（见下）；
  *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
  *
- * ══ 这一版修的账：用「更差的武器」把好武器换下来 ══════════════════
+ * ══ 这一版修的账：五个档位里没有「背包」，最硬的瓶颈从来没进过候选池 ══
+ * 现场铁证：一趟跑完报「搜了 2 栋楼、看过 185 件、拿了 8 件（武器 3、食物 3、饮料 2）」，
+ * 背包一件都没拿 —— gradeOf 的判定链里没有任何一条命中「category=Container 且 item.bag 存在」，
+ * 背包在判档那一步就是 null，候选池里压根没出现过它。
+ * 而负重上限只有 12（空手开局）、6.18 就已经过半：没有背包是眼下最大的瓶颈，
+ * 可它连被跳过的资格都没有 —— 它从来没被看见。
+ *
+ * 两头都要交代，缺一头就会翻车：
+ *   · 背包是**穿在身上的容器**，不是手里的家伙 —— 所以它单独一档，
+ *     穿上只许 wear_item，`equip_weapon` 那条分支一个字都不许沾（手要留给武器）；
+ *   · 但「category=Container 且有 bag 字段」不等于背包：钥匙圈也是
+ *     category=Container + bag{capacity:1, weightReduction:85} ——
+ *     减重 85% 比所有背包都好看，可它只是挂腰带上的小袋
+ *     （grab_bag 那一趟就是被它撞出 not_equippable 的）。
+ *     所以判据按**容量**，不按字段 —— 唯一一份在 lib.loot.isBackpack：
+ *     容量读不到不算、<= 2 是挂件、< 5 是小挎包（与 grab_bag 的 minCapacity 同一条线）、
+ *     canBeEquipped 明确 false 不算。
+ *
+ * 次序：GRADE_RANK 新增 bag 档，排在 weapon 之上（5 > 4）。
+ * 理由不是「背包更值钱」，而是它换的是**负重上限本身**：
+ * 一个背包能把后面所有东西都装回来，一把更趁手的刀不能。
+ *
+ * 捡到之后（swapBagIfBetter，与 swapWeaponIfBetter 并列）：
+ *   · 背上空着 → 立刻 wear_item 穿上，回读 equipped / state.backBag 验收，
+ *     并把 maxWeight 变没变如实说出来（没变就明说「负重上限没变」，绝不编）；
+ *   · 背上已经有一只 → 只有判「严格更强」才换；打平、更小、或者读不到背上那只的容量
+ *     （不知道就别猜）一律留着原来那只，并打一行浮字说清是谁更大。
+ * 两条分支「换不换」的四结局是同一份规则（lib.weapon.compareUpgrade）；
+ * 武器那条的判据一个字都没改，仍是「meleeScore 严格更高才换」。
+ *
+ * 顺带修掉的一个小坑：这一趟已经拿过的货色不再拿第二次。
+ * 背包穿上之后就变成 equipped，若同一趟里又被挑出来一次，
+ * 会白走一趟、还会对一件穿在身上的东西再发一次搬运。
+ * 记住「这一趟拿过的 fullType / 名字」即可 —— 键的粒度和 lib.loot.candKeyOf 同一个。
+ *
+ * 还有一个连带的好处：背包把 maxWeight 抬起来之后，run 每一轮都回读一次上限，
+ * 同一趟里新腾出来的负重立刻能用（预算跟着重算），不必等下一趟。
+ *
+ * ══ 上一版修的账：用「更差的武器」把好武器换下来 ══════════════════
  * 现场铁证：人手里握着擀面杖（maxDamage 0.5 / minDamage 0.2 / maxRange 1.1，
  * 平均伤害 0.5），技能却把架子上「开罐器 (老式)」（maxDamage 0.4 / minDamage 0.3，
  * 平均约 0.4）当成武器握上了 —— 一换，能打的换成了打不疼的。
@@ -44,7 +83,7 @@
  * 这时 meleeScore 对两边算的就是两把不同的尺子：手头 (0.5 + 0) / 2 = 0.25，
  * 候选 (0.4 + 0.3) / 2 = 0.35 —— 比较结果反而是「开罐器更强」，降级照样复发。
  * 所以比分数之前先对齐口径：用「这一侧到底有没有 minDamage 这个数」判一次
- * （只判字段在不在，不碰任何伤害公式），一有一没有就不比 ——
+ * （判据在 lib.weapon.hasMinDamage，只判字段在不在，不碰任何伤害公式），一有一没有就不比 ——
  * 宁可留着手里那件，也不凭缺失的数据换手，并打一行浮字说明原因。
  * 捡还是照旧捡（开罐器当工具、当备用都是正经东西），只是**不许再往上换**。
  *
@@ -179,14 +218,22 @@ export const SKILL_META = {
   name: "scavenge_run",
   description:
     "Find a building, get inside, empty the containers within a few tiles by priority: " +
-    "melee weapon > food > drink > bandage / gauze / tearable clothing — then walk back outside " +
-    "(climb the nearest usable window, or step out through a door and verify isOutside) " +
-    "and go find the next building instead of finishing on the spot. The enter → empty → leave → " +
-    "scout loop repeats but the number of buildings entered is capped by maxBuildings. Every door " +
-    "or window, on the way in and on the way out, is chosen by lib/doors (pickEntries / entryVerdict): " +
-    "barricaded entries and doors that are locked without a matching carried key are never walked to " +
-    "and never unlocked, windows are climbed with climb_window, doors are opened with door_toggle, and " +
-    "the final report spells out whether the way was blocked by 'locked without a key' or by " +
+    "wearable backpack > melee weapon > food > drink > bandage / gauze / tearable clothing — then " +
+    "walk back outside (climb the nearest usable window, or step out through a door and verify " +
+    "isOutside) and go find the next building instead of finishing on the spot. The enter → empty → " +
+    "leave → scout loop repeats but the number of buildings entered is capped by maxBuildings. " +
+    "A backpack outranks every weapon because it raises the carry limit itself: something counts as " +
+    "a backpack only through lib.loot.isBackpack, which judges by bag capacity, so a key ring shackle " +
+    "(capacity 1, weightReduction 85) or a capacity-4 pouch never qualifies. A backpack is a container " +
+    "worn on the body, never a held weapon: it is put on with wear_item (equip_weapon is only ever used " +
+    "for weapons), confirmed by re-reading the equipped flag or state.backBag, and the line says whether " +
+    "state.maxWeight actually moved. When a bag is already on the back the new one is worn only if the " +
+    "shared rule (lib.weapon.compareUpgrade) says it is strictly better; equal, smaller or unreadable ones " +
+    "stay in the pack with one line saying which is bigger, and a bag that will not go on is simply kept. " +
+    "Every door or window, on the way in and on the way out, is chosen by lib/doors (pickEntries / " +
+    "entryVerdict): barricaded entries and doors that are locked without a matching carried key are never " +
+    "walked to and never unlocked, windows are climbed with climb_window, doors are opened with door_toggle, " +
+    "and the final report spells out whether the way was blocked by 'locked without a key' or by " +
     "'everything boarded up'. When the 5-tile door snapshot has no usable entry, it scouts first: " +
     "walk 8-10 tiles in the most open direction, re-read the doors after every leg, and only give up " +
     "after maxLegs legs. Whether the bridge still takes orders is decided only by lib/bridge. " +
@@ -237,8 +284,9 @@ const MAX_CANDIDATES = 4;
 /** 一趟最多进几栋楼（防止「进屋 → 翻空 → 出屋 → 再找楼」无限绕圈）。 */
 const DEFAULT_MAX_BUILDINGS = 3;
 /**
- * 换武器时的分数容差：两侧 meleeScore 差在这个范围内就当相等，不折腾。
+ * 换武器 / 换背包时的分数容差：两侧分数差在这个范围内就当相等，不折腾。
  * 浮点数比较必须留这一格，否则「同一个分数」会被算成「略高」而白白换一次手。
+ * （lib.weapon.compareUpgrade 内部用的是同一个 1e-6，这里只给加载顺序没就位时的兜底用。）
  */
 const SCORE_EPS = 1e-6;
 
@@ -345,10 +393,15 @@ const LOST_LIMIT = 3;
 /** armed = false 时唯一的那行提示：说清它只是提示，然后照常干活。 */
 const ARMED_ONLY_HINT = "armed=false 只作提示，一次性操作照样会被接受，先照常搜";
 
-/** 拿东西的次序：武器 > 食物 > 饮料 > 医疗（数字越大越先拿）。 */
-const GRADE_RANK = { weapon: 4, food: 3, water: 2, medical: 1 };
-const GRADE_LABEL = { weapon: "武器", food: "食物", water: "饮料", medical: "医疗" };
-const GRADE_ORDER = ["weapon", "food", "water", "medical"];
+/**
+ * 拿东西的次序：背包 > 武器 > 食物 > 饮料 > 医疗（数字越大越先拿）。
+ * 背包排第一不是因为它「更贵」，而是它换的是负重上限本身：
+ * 一个背包能把后面所有东西都装回来，一把更趁手的刀不能。
+ * 判「什么才算背包」的唯一出口是 lib.loot.isBackpack（按容量，不按有没有 bag 字段）。
+ */
+const GRADE_RANK = { bag: 5, weapon: 4, food: 3, water: 2, medical: 1 };
+const GRADE_LABEL = { bag: "背包", weapon: "武器", food: "食物", water: "饮料", medical: "医疗" };
+const GRADE_ORDER = ["bag", "weapon", "food", "water", "medical"];
 
 /** 八个方位字母，用来校验 sectors 里拿到的东西。 */
 const DIR_SET = { N: true, NE: true, E: true, SE: true, S: true, SW: true, W: true, NW: true };
@@ -483,7 +536,7 @@ function failLabel(reason) {
   const shared = doorsOf();
   const table = shared && shared.FAIL_LABEL;
   if (table && typeof table === "object" && typeof table[String(reason)] === "string") {
-    return table[String(reason)];
+    return String(table[String(reason)]);
   }
   const local = {
     barricade: "门窗全被钉死",
@@ -607,7 +660,7 @@ function recordLost(lost, code) {
 function lostText(lost, raw) {
   const count = Math.max(0, Math.round(num(lost && lost.count, 0)));
   const code = lost && lost.code ? String(lost.code) : "";
-  const base = refusalText(raw, code !== "" ? { error: code } : null);
+  const base = refusalText(raw, code !== "" ? { error: code } : {});
   if (count <= 0) return base;
   return "意图丢失 " + count + " 次；" + base;
 }
@@ -657,13 +710,22 @@ function isTearable(item) {
 
 /**
  * 这一件属于哪一档；null 表示不值得专门搬一次。
- * 次序按本技能的要求：武器 > 食物 > 饮料 > 医疗（含可撕衣物）。
+ * 次序按本技能的要求：背包 > 武器 > 食物 > 饮料 > 医疗（含可撕衣物）。
+ *
+ * 背包先行，判据只走 lib.loot.isBackpack（按容量，不按有没有 bag 字段）：
+ * 钥匙圈也是 category=Container + bag{capacity:1, weightReduction:85}，
+ * 这一条要是写成「有 bag 就算背包」，人会把挂腰小袋当宝贝捡回来、还穿不上。
  *
  * 注意：这个函数是全仓最贵的几个小函数之一（好几组正则），
  * 所以它只在 memoGrade 里被调用，同一件东西（按容器 + 名字）一趟只算一次。
  */
 function gradeOf(item) {
   if (!item) return null;
+
+  // 背包：穿在身上的容器，一次就能把负重上限抬上去（见文件头最上面那条账）。
+  const loot = lootOf();
+  if (loot && typeof loot.isBackpack === "function" && loot.isBackpack(item)) return "bag";
+
   const weapon = weaponOf();
   const score = weapon && typeof weapon.meleeScore === "function" ? weapon.meleeScore(item) : 0;
   if (score > 0) return "weapon";
@@ -695,6 +757,9 @@ function gradeOf(item) {
  * 键是「容器 + 名字」（见 lib/loot.candKeyOf）：厨房里 14 个罐头架摆的都是同几种罐头，
  * 按容器记忆等于每种货只拆一次正则，而不是每本架子各拆一次。
  * 整趟共用一份，所以第二栋楼里的同一件货不用再跑一遍正则。
+ *
+ * 背包也一样记在这个键上：isBackpack 只看容量 / canBeEquipped / category，
+ * 全是「这是什么东西」的属性，同一型号的包在哪栋楼都得判出同一个答案。
  */
 function newGradeMemo() {
   return { map: {}, size: 0 };
@@ -723,6 +788,12 @@ function memoGrade(memo, item) {
 /** 同一档内部的排序分：永远小于 1e6，保证跨档时优先级说了算。 */
 function subScore(grade, item) {
   const weight = Math.max(0.01, lib.weightOf(item));
+  if (grade === "bag") {
+    // 容量大的先拿（减重只在容量打平时起作用，且被夹在 100 以内）—— 唯一实现见 lib.loot.bagInfoOf。
+    const loot = lootOf();
+    const info = loot && typeof loot.bagInfoOf === "function" ? loot.bagInfoOf(item) : null;
+    return info === null ? 0 : info.score;
+  }
   if (grade === "weapon") {
     const weapon = weaponOf();
     const score = weapon && typeof weapon.meleeScore === "function" ? weapon.meleeScore(item) : 1;
@@ -739,8 +810,15 @@ function subScore(grade, item) {
   return (canBandage ? 4000 : 0) + 200 / weight;
 }
 
-/** 现在装不装得下：硬线是真实 maxWeight，软线是预算；够轻的小件允许跨过软线。 */
+/**
+ * 现在装不装得下：硬线是真实 maxWeight，软线是预算；够轻的小件允许跨过软线。
+ *
+ * 背包是唯一一条无条件放行的：它换来的正是**负重上限本身**，
+ * 「已经背不动了所以不敢拿包」是最讽刺的一种死法。
+ * 上限回读在 run 里做（每次穿上之后重算预算），这里只负责别把包拦在门口。
+ */
 function fits(entry, carried, budget, maxWeight) {
+  if (entry.grade === "bag") return true;
   const after = carried + entry.weight;
   if (after > maxWeight + 1e-6) return false;
   if (after <= budget + 1e-6) return true;
@@ -755,6 +833,17 @@ function carriedItem(raw, id) {
   if (!Array.isArray(items)) return false;
   for (let index = 0; index < items.length; index += 1) {
     if (Number(items[index].id) === Number(id)) return true;
+  }
+  return false;
+}
+
+/** 这件东西现在挂没挂上「穿在身上」的标记（回读 inventory.items[].equipped）。 */
+function itemEquipped(raw, itemId) {
+  const items = (raw || {}).inventory ? (raw.inventory || {}).items : null;
+  if (!Array.isArray(items)) return false;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item && Number(item.id) === Number(itemId) && item.equipped === true) return true;
   }
   return false;
 }
@@ -809,8 +898,11 @@ function meleeScoreOf(item) {
  * 而容器里的候选带着完整的 weapon{maxDamage, minDamage}。这时 meleeScore 对两边
  * 算的是两把不同的尺子（手头 (0.5+0)/2 = 0.25、候选 (0.4+0.3)/2 = 0.35），
  * 一比就会把开罐器判成「更强」。所以两侧口径不一致时干脆不比。
+ * 判据的唯一实现在 lib.weapon.hasMinDamage，这里只在加载顺序没就位时用同一条规则兜底。
  */
 function hasMinDamage(item) {
+  const weapon = weaponOf();
+  if (weapon && typeof weapon.hasMinDamage === "function") return weapon.hasMinDamage(item) === true;
   if (!item || typeof item !== "object") return false;
   const nested = item.weapon && typeof item.weapon === "object" ? item.weapon : null;
   if (nested && nested.minDamage !== undefined && nested.minDamage !== null) return true;
@@ -819,6 +911,8 @@ function hasMinDamage(item) {
 
 /** 手里现在那把武器：{ raw, name, score, detailed }；空手返回 null。 */
 function heldWeaponOf(raw) {
+  const weapon = weaponOf();
+  if (weapon && typeof weapon.heldNameOf === "function") return weapon.heldNameOf(raw);
   const held = ((raw || {}).state || {}).equippedWeapon;
   if (!held) return null;
   return {
@@ -827,6 +921,53 @@ function heldWeaponOf(raw) {
     score: meleeScoreOf(held),
     detailed: hasMinDamage(held)
   };
+}
+
+/**
+ * 背上已经背着的那只包（state.backBag 的原样对象）；没背返回 null。
+ * 取不到 lib.weapon.wornBagOf 时按同一条规则本地兜底。
+ * 形态不保证（可能是字符串、也可能是对象），所以这边只把它当「有没有 / 叫什么」用，
+ * 容量一律回读 state.maxWeight —— 本文件不猜游戏怎么算负重。
+ */
+function wornBagOf(raw) {
+  const weapon = weaponOf();
+  if (weapon && typeof weapon.wornBagOf === "function") return weapon.wornBagOf(raw);
+  const bag = ((raw || {}).state || {}).backBag;
+  if (bag === undefined || bag === null) return null;
+  return bag;
+}
+
+/** 背上那只包叫什么；空着返回 null（用来验收「换上的是另一只」）。 */
+function bagLabelOf(raw) {
+  const bag = wornBagOf(raw);
+  if (bag === null) return null;
+  if (typeof bag !== "object") return String(bag);
+  const label = String(bag.name || bag.fullType || "");
+  return label !== "" ? label : "背上的那只包";
+}
+
+/**
+ * 「这件新的值不值得换上」的四结局 —— 规则只有一份（lib.weapon.compareUpgrade）：
+ *   手头没有 / 读不到分数 → 该换上；两侧数据齐全度不一致 → 不凭猜换；
+ *   严格更强（差 > 1e-6）→ 换；打平或更差 → 留着。
+ * 这里只负责在加载顺序没就位时用同一条规则算一遍，绝不另立第二把尺子。
+ * scoreOf / detailedOf 由调用方给：武器两侧是 meleeScore / hasMinDamage，
+ * 背包两侧是 lib.loot.bagInfoOf 的分数（容量与减重都可读，所以 detailed 恒为 true）。
+ */
+function upgradeOf(item, heldRaw, scoreOf, detailedOf) {
+  const weapon = weaponOf();
+  if (weapon && typeof weapon.compareUpgrade === "function") {
+    return weapon.compareUpgrade(item, heldRaw, { scoreOf: scoreOf, detailedOf: detailedOf });
+  }
+  const gain = num(scoreOf(item), 0);
+  if (!heldRaw) return { kind: "nothing", gain: gain, held: null };
+  const have = num(scoreOf(heldRaw), 0);
+  if (!(have > 0)) return { kind: "nothing", gain: gain, have: have, held: heldRaw };
+  if (detailedOf(heldRaw) !== detailedOf(item)) {
+    return { kind: "unclear", gain: gain, have: have, held: heldRaw };
+  }
+  if (gain > have + SCORE_EPS) return { kind: "better", gain: gain, have: have, held: heldRaw };
+  return { kind: "keep", gain: gain, have: have, held: heldRaw };
 }
 
 /**
@@ -1885,9 +2026,11 @@ function* equipNow(ctx, itemId, name) {
  *
  * 第二笔账（同一现场回读后发现）：两侧的数据齐全度还可能不一样，
  * state.equippedWeapon 可能没有 minDamage 而候选有 —— 那样 meleeScore 就是两把尺子，
- * 一比就把开罐器判成更强。所以比分数之前先对齐口径，不齐就不换（见 hasMinDamage）。
+ * 一比就把开罐器判成更强。所以比分数之前先对齐口径，不齐就不换（见 lib.weapon.hasMinDamage）。
  *
- * 分数一律走 meleeScoreOf（= lib.weapon.meleeScore），本文件不抄任何伤害公式。
+ * 分数一律走 meleeScoreOf（= lib.weapon.meleeScore），「换不换」的四结局走
+ * upgradeOf（= lib.weapon.compareUpgrade），本文件不抄任何伤害公式，也不另立比较规则。
+ * 判据本身一个字没动：仍是「严格更高才换、打平或更差留着、数据不齐不猜」。
  */
 function* swapWeaponIfBetter(ctx, item, itemId, name, after) {
   const held = heldWeaponOf(after);
@@ -1900,24 +2043,142 @@ function* swapWeaponIfBetter(ctx, item, itemId, name, after) {
     return;
   }
 
+  const cmp = upgradeOf(item, held.raw, meleeScoreOf, hasMinDamage);
+
   // 两侧口径不一致（一侧有 minDamage、另一侧没有）：分数不可比，保守不换。
-  if (held.detailed !== hasMinDamage(item)) {
+  if (cmp.kind === "unclear") {
     yield ctx.emit("手里 " + held.name + " 的伤害数据不全，不凭猜换成 " + name, "act");
     return;
   }
 
-  if (gain > held.score + SCORE_EPS) {
-    yield ctx.emit("换上 " + name + "（" + gain.toFixed(2) + " > " + held.score.toFixed(2) + "）", "act");
+  if (cmp.kind === "better") {
+    const have = num(cmp.have, held.score);
+    yield ctx.emit("换上 " + name + "（" + gain.toFixed(2) + " > " + have.toFixed(2) + "）", "act");
     const got = yield* equipNow(ctx, itemId, name);
     if (!got) yield ctx.emit("握不住 " + name, "warn");
     return;
   }
 
-  // 候选不比手里的强（打平也算）：不换，一句话说清谁更强。
+  // 候选不比手里的强（打平也算，手头那件分数读不出来也算）：不换，一句话说清谁更强。
+  const have = num(cmp.have, held.score);
   yield ctx.emit(
-    "手里 " + held.name + " 更强（" + held.score.toFixed(2) + " > " + gain.toFixed(2) + "），不换 " + name,
+    "手里 " + held.name + " 更强（" + have.toFixed(2) + " > " + gain.toFixed(2) + "），不换 " + name,
     "act"
   );
+}
+
+/* ══ 背包：穿在身上的容器 ══════════════════════════════════════════
+ *
+ * 和武器那条分支并列，但走的是**完全不同的原语**：
+ *   武器 → equip_weapon（占手，所以只换更强的）；
+ *   背包 → wear_item（穿在身上，换的是负重上限本身）。
+ * 把背包塞进 equip_weapon 那条分支会同时错两次：手里那把刀会被顶掉，而包根本没上身。
+ */
+
+/**
+ * 把背包穿上：wear_item + 回读验收（equipped 标记 / state.backBag 真的换了。
+ * 与 equipNow 同一个形状：先发一次、等几帧；没上身再催一次同一笔
+ * （同一个意图重复下达等于续租，不是新动作）。
+ * confirm 由调用方给 —— 它知道「换之前背上那只叫什么」，所以能分清「穿上了新的」和「还是原来那只」。
+ */
+function* wearBagNow(ctx, itemId, confirm) {
+  let last = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    last = yield ctx.call("wear_item", { itemId: itemId });
+    const rounds = attempt === 0 ? CONFIRM_ROUNDS : RETRY_ROUNDS;
+    if (yield* lib.waitUntil(ctx, confirm, rounds)) return { ok: true, result: last };
+  }
+  return { ok: false, result: last };
+}
+
+/**
+ * 背包的分数：只走 lib.loot.bagInfoOf 这一份（容量为主、减重打平手时才起作用）。
+ * 取不到 lib.loot 时返回 0 —— 那就当「不知道它多大」，宁可留着背上那只也不凭猜换。
+ */
+function bagScoreOf(item) {
+  const loot = lootOf();
+  if (!loot || typeof loot.bagInfoOf !== "function") return 0;
+  const info = loot.bagInfoOf(item);
+  return info === null ? 0 : num(info.score, 0);
+}
+
+/** 背包两侧的容量都可读，所以「数据齐全度」恒为 true（比较口径天然一致）。 */
+function bagDetailed(item) {
+  const loot = lootOf();
+  if (!loot || typeof loot.bagInfoOf !== "function") return false;
+  return loot.bagInfoOf(item) !== null;
+}
+
+/**
+ * 捡到背包之后怎么处理 —— 只此一处，绝不许走 equip_weapon：
+ *   · 背上空着 → 立刻穿上，回读验收，并把 maxWeight 变没变如实说出来；
+ *   · 背上已经有一只 → 只有 upgradeOf 判「严格更强」才换。
+ *     打平 / 更小 / 读不到背上那只的容量（不知道就别猜）一律留着原来那只，
+ *     并打一行浮字说清是谁更大 —— 「已背着更大的包就不再换」就是这一条。
+ * 换不换的规则不在本文件里另写一份：它和武器那条共用 upgradeOf。
+ */
+function* swapBagIfBetter(ctx, item, itemId, name, after) {
+  const beforeBag = bagLabelOf(after);
+  const maxBefore = num(((after || {}).state || {}).maxWeight, 0);
+  const confirm = () => {
+    const raw = ctx.raw() || {};
+    if (itemEquipped(raw, itemId)) return true;
+    const nowBag = bagLabelOf(raw);
+    if (nowBag === null) return false;
+    // 空背 → 有背，就是穿上了；本来有背 → 换成了另一只名字的包。
+    if (beforeBag === null) return true;
+    return nowBag !== beforeBag;
+  };
+
+  // ① 背上空着：这件就是眼下最好的包，没有「更差的」可比，直接穿。
+  if (beforeBag === null) {
+    const put = yield* wearBagNow(ctx, itemId, confirm);
+    if (put.ok) {
+      const maxAfter = num((((ctx.raw() || {}).state) || {}).maxWeight, maxBefore);
+      const gain = maxAfter > maxBefore + 0.05
+        ? "，负重上限 " + maxBefore.toFixed(1) + " → " + maxAfter.toFixed(1)
+        : "，负重上限没变（还是 " + maxAfter.toFixed(1) + "）";
+      yield ctx.emit("背上 " + name + gain, "gain");
+      return;
+    }
+    if (isIntentLost(put.result, ctx.raw() || {})) {
+      yield ctx.emit("指令被拒，背包先留在包里", "warn");
+      return;
+    }
+    yield ctx.emit("背不上 " + name + "（wear_item 没上身），先留在包里", "warn");
+    return;
+  }
+
+  // ② 背上已经有一只：只有「严格更强」才换，规则走 upgradeOf（= lib.weapon.compareUpgrade）。
+  const cmp = upgradeOf(item, wornBagOf(after), bagScoreOf, bagDetailed);
+  if (cmp.kind === "unclear" || num(cmp.have, 0) <= 0) {
+    // 读不到背上那只的容量：不知道就别换（宁可留着已经背着的）。
+    yield ctx.emit("背上已经背着 " + beforeBag + "，容量读不到，不凭猜换成 " + name, "act");
+    return;
+  }
+  if (cmp.kind !== "better") {
+    yield ctx.emit(
+      "背上 " + beforeBag + " 更大（" + num(cmp.have, 0).toFixed(0) + " ≥ " + bagScoreOf(item).toFixed(0) +
+        "），不换 " + name,
+      "act"
+    );
+    return;
+  }
+
+  const put = yield* wearBagNow(ctx, itemId, confirm);
+  if (put.ok) {
+    const maxAfter = num((((ctx.raw() || {}).state) || {}).maxWeight, maxBefore);
+    const gain = maxAfter > maxBefore + 0.05
+      ? "，负重上限 " + maxBefore.toFixed(1) + " → " + maxAfter.toFixed(1)
+      : "，负重上限没变（还是 " + maxAfter.toFixed(1) + "）";
+    yield ctx.emit("换上 " + name + "（比 " + beforeBag + " 大）" + gain, "gain");
+    return;
+  }
+  if (isIntentLost(put.result, ctx.raw() || {})) {
+    yield ctx.emit("指令被拒，背包先留在包里", "warn");
+    return;
+  }
+  yield ctx.emit("换不上 " + name + "，继续背 " + beforeBag, "warn");
 }
 
 /**
@@ -1938,9 +2199,14 @@ function* lootPhase(ctx, cfg) {
   const takes = cfg.takes || {};
   const badBoxes = cfg.badBoxes || {};
   const lost = cfg.lost && typeof cfg.lost === "object" ? cfg.lost : { count: 0, code: "" };
-  const grades = idx.grades;
   const already = Math.max(0, Math.round(num(cfg.taken, 0)));
   const stats = { seen: 0, unfit: 0, empty: 0, work: 0, calls: 0, rounds: 0 };
+  /**
+   * 这一趟已经拿过的货色（fullType / 名字，和 lib.loot.candKeyOf 同一个粒度）。
+   * 背包穿上之后就变成 equipped，若同一趟里又被挑出来一次，会白走一趟、
+   * 还会对一件穿在身上的东西再发一次搬运 —— 所以拿过就记下，同名的这一趟不再碰。
+   */
+  const selected = {};
 
   let carried = num(cfg.carried, 0);
   let taken = 0;
@@ -2028,6 +2294,10 @@ function* lootPhase(ctx, cfg) {
       const name = String(pick.item.name || pick.item.fullType || "东西");
       const label = GRADE_LABEL[pick.grade] || "";
       const boxKey = String(pick.box.containerKey);
+      const takeKey = String(pick.item.fullType || pick.item.name || itemId);
+
+      // 这一趟已经拿过的货色不再拿第二次（背包穿上之后它就变成 equipped 了）。
+      if (selected[takeKey] === true) continue;
 
       // 太远就先走过去。走不过去有两种完全不同的原因，必须分开记：
       //   真的够不到 → 这个容器记下跳过（真的白跑一趟）；
@@ -2106,15 +2376,22 @@ function* lootPhase(ctx, cfg) {
       carried = num((after.state || {}).inventoryWeight, carried + pick.weight);
       taken += 1;
       takes[pick.grade] = num(takes[pick.grade], 0) + 1;
+      selected[takeKey] = true;
       // 这本容器已经给了东西：这一趟不再回头（下一件去别的箱子找）。
       if (idx.takes && idx.takes.perContainer) idx.takes.perContainer[boxKey] = true;
       yield ctx.emit("+1 " + name + (label ? "（" + label + "）" : ""), "gain");
+
+      // 捡到背包：穿上（wear_item），背上有包时只在严格更大的情况下才换。
+      // 背包是穿在身上的容器，不是手里的家伙 —— 这里绝不许走 equip_weapon 那条分支。
+      if (pick.grade === "bag") {
+        yield* swapBagIfBetter(ctx, pick.item, itemId, name, after);
+      }
 
       // 捡到能打的近战武器：**先比分数再决定要不要换手**，绝不许把更好的换下来。
       // 判据只认 lib.weapon.meleeScore（候选和 state.equippedWeapon 走同一个函数），
       // 手头空着才无条件握上；打平、更差、或两侧数据不齐就留在包里，并说清为什么。
       if (pick.grade === "weapon") {
-        yield* swapWeaponIfBetter(ctx, pick.item, itemId, name, after);
+        yield* swapWeaponIfBetter(ctx, itemId, itemId, name, after);
       }
       break; // 搬成一件就交回控制权，下一回合再来
     }
@@ -2166,11 +2443,13 @@ export function* run(params, ctx) {
 
   const first = ctx.raw() || {};
   const startState = first.state || {};
-  const maxWeight = num(startState.maxWeight, 8);
-  const budget = Math.max(0.5, maxWeight * ratio);
+  const startMaxWeight = num(startState.maxWeight, 8);
+  // 背包会把负重上限抬上去，所以这两个数不是常量：每一轮都回读，抬了就当场重算预算。
+  let maxWeight = startMaxWeight;
+  let budget = Math.max(0.5, maxWeight * ratio);
   let carried = num(startState.inventoryWeight, 0);
 
-  const takes = { weapon: 0, food: 0, water: 0, medical: 0 };
+  const takes = { bag: 0, weapon: 0, food: 0, water: 0, medical: 0 };
   const badBoxes = {};
   /** 全趟共用的档位记忆表：同一件东西（按容器 + 名字）一趟只跑一遍 gradeOf 的正则。 */
   const grades = newGradeMemo();
@@ -2279,6 +2558,14 @@ export function* run(params, ctx) {
       seen += num(loot.stats && loot.stats.seen, 0);
       unfit += num(loot.stats && loot.stats.unfit, 0);
 
+      // 背包穿上之后负重上限会变：当场回读，后面的软预算 / 硬线 / 收工判据全按新的算，
+      // 同一趟里新腾出来的负重立刻能用（不必等到下一趟）。
+      const nowMax = num((((ctx.raw() || {}).state) || {}).maxWeight, maxWeight);
+      if (nowMax > maxWeight + 0.05) {
+        maxWeight = nowMax;
+        budget = Math.max(0.5, maxWeight * ratio);
+      }
+
       if (loot.aborted) {
         yield ctx.emit("有僵尸，撤", "warn");
         return ctx.done(threatText(loot.threat, taken, takes));
@@ -2357,6 +2644,12 @@ export function* run(params, ctx) {
   if (emptyBoxes > 0) parts.push(emptyBoxes + " 个柜子是空的");
   if (seen > 0 && unfit >= seen) parts.push("看到 " + seen + " 件但都装不下");
   if (armed(ctx.raw() || {})) parts.push("手上有家伙");
+  // 背上有没有包、负重上限动没动，如实写出来 —— 这是这一趟最该看的那两个数。
+  const bagNow = bagLabelOf(ctx.raw() || {});
+  if (bagNow !== null) parts.push("背着 " + bagNow);
+  if (maxWeight > startMaxWeight + 0.05) {
+    parts.push("负重上限 " + startMaxWeight.toFixed(1) + " → " + maxWeight.toFixed(1));
+  }
   if (legsLast > 0) {
     const span = walkedLast > 0 ? "（约 " + Math.round(walkedLast) + " 格）" : "";
     parts.push(
