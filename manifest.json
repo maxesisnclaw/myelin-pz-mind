@@ -97,9 +97,9 @@
       "summary": "travel.js 里两处（离楼兜底与途中遇怪）直接 yield combat_stance，绕过了 lib.requestStance，导致第 65 代实测中 peel_retreat 494ms 被 preempt、8ms 后又被 clear_pocket 顶掉、整段赶路原地抽搐。改为统一走 lib.reques…"
     },
     "knowledge/engine_facts.md": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "第 65 代把 endurance:1 误读成「体力只剩 1 点」，但同帧 fatigue 0.3 且正在正常跑技能，矛盾暴露了量纲错误。补记 0..1 归一化量纲与「只有 bodyHealth 是百分制」，并顺带记入武器 reach 的权威字段 control.combat.weaponReach、transfer…"
+      "summary": "第 66 代最致命的结构性问题：反射的下发优先级高于技能导航意图，任何「僵尸在附近就持续下发移动」的反射都会让角色永远无法进入建筑（nav_goto/nav_head 全 nav_failed、navigator.reason 反复 stuck、位移方向与目标相反）。补记实测证据与四条铁律，供后续世代所有移动类反射遵…"
     },
     "knowledge/survival_playbook.md": {
       "version": 4,
