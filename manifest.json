@@ -7,9 +7,9 @@
       "summary": "travel 需要一个专门的离楼候选表：实测二楼窗 locked:true + climbable:false 时必须剔除并改走楼下的门，否则技能会反复选到不可用的窗。exitCandidates 把「通外的门 > 可翻窗 > 内部门 > 内部窗」排成显式优先级并过滤掉封死/爬不上去的开口。"
     },
     "lib/geo.js": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "几何、8向罗盘、昼夜时钟与伤情汇总"
+      "summary": "第 65/67 代的直接死因都是傍晚没进屋：15:30 后才开始找房子、被 peel 反复抛出去，18:30 天黑时仍在开阔地。lib/geo.js 增加 isEveningRush(raw)（15:30 之后 + isOutside，按 timeOfDay 优先、gameTime 字符串缓存解析）、eveningR…"
     },
     "lib/items.js": {
       "version": 3,
