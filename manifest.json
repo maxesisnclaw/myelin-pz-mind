@@ -280,6 +280,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "lib.weapon / lib.doors / lib.stamina 这类子对象取用在本仓已经踩过三次（view.js 的 sharedDoorHint、flee.js 的 staminaApi、guard+tactics 的 canKillNow），每次都是静默失效。把形状事实、正确回退写法、以及「取不到时兜底…"
+    },
+    "lib/firearm.js": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "第 57 代握着已上膛的霰弹枪和 25 发子弹，被一只僵尸从 1.56 米贴到 0.39 米咬到 27% 死亡，一枪没放，击杀数 0——这已是连续第三代被单只僵尸咬死而毫无击杀。根因是枪的能力完全没有通路：lib/weapon 的 killPowerOf/usableForCombat 对 ranged 一律返回 0…"
     }
   }
 }
