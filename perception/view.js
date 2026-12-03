@@ -14,16 +14,95 @@ function dayPhaseLabel(hour, fatiguePct) {
 
 function containerHighlights(raw) {
   const list = Array.isArray(raw && raw.containers && raw.containers.containers) ? raw.containers.containers : [];
-  const highlights = [];
+  const top = [];
   const lootCtx = lib.makeLootContext(raw);
-  for (let i = 0; i < list.length && i < 12; i += 1) {
-    const items = Array.isArray(list[i] && list[i].items) ? list[i].items : [];
-    for (let j = 0; j < items.length && j < 20 && highlights.length < 5; j += 1) {
+  for (let i = 0; i < list.length && i < 16; i += 1) {
+    const box = list[i];
+    if (!box) continue;
+    const items = Array.isArray(box.items) ? box.items : [];
+    const loc = box.room ? String(box.room) : (typeof box.containerKey === "string" ? box.containerKey : "");
+    const cKey = typeof box.containerKey === "string" ? box.containerKey : loc;
+    for (let j = 0; j < items.length && j < 24; j += 1) {
       const grade = lib.lootGrade(items[j], raw, lootCtx);
-      if (grade !== null) highlights.push(grade.tier + ":" + String(items[j].name || items[j].fullType));
+      if (grade === null) continue;
+      const entry = {
+        tier: grade.tier,
+        priority: grade.priority,
+        score: grade.score,
+        name: String(items[j].name || items[j].fullType),
+        where: cKey || loc || "未知容器",
+        room: box.room ? String(box.room) : "",
+      };
+      if (top.length < 3) {
+        top.push(entry);
+      } else {
+        let minIdx = 0;
+        for (let k = 1; k < top.length; k += 1) {
+          if (top[k].priority < top[minIdx].priority || (top[k].priority === top[minIdx].priority && top[k].score < top[minIdx].score)) {
+            minIdx = k;
+          }
+        }
+        if (entry.priority > top[minIdx].priority || (entry.priority === top[minIdx].priority && entry.score > top[minIdx].score)) {
+          top[minIdx] = entry;
+        }
+      }
     }
   }
+  top.sort((a, b) => b.priority - a.priority || b.score - a.score);
+  const highlights = top.map((e) => e.tier + ":" + e.name + "@" + e.where + (e.room && e.room !== e.where ? "(" + e.room + ")" : ""));
   return { count: list.length, highlights };
+}
+
+function bodyControlText(raw, state) {
+  const intent = raw && raw.control && raw.control.intent;
+  const intentTag = intent && typeof intent === "object"
+    ? "执行中:" + String(intent.kind || "?") + (intent.stance ? "/" + String(intent.stance) : "")
+    : "空闲";
+  const queueLen = Array.isArray(state.currentActions) ? state.currentActions.length : 0;
+  return queueLen > 0 ? intentTag + "(队列" + queueLen + ")" : intentTag;
+}
+
+function injuryPartSummary(state) {
+  const injuries = Array.isArray(state && state.injuries) ? state.injuries : [];
+  const list = [];
+  for (let i = 0; i < injuries.length && list.length < 4; i += 1) {
+    const inj = injuries[i];
+    if (!inj || typeof inj !== "object") continue;
+    const tags = [];
+    if (inj.bleeding === true || lib.numOf(inj.bleedingTime, 0) > 0) tags.push(inj.bandaged === true ? "已包" : "流血");
+    if (inj.bitten === true) tags.push("咬伤");
+    else if (inj.deepWounded === true) tags.push("深伤");
+    else if (inj.cut === true) tags.push("割伤");
+    else if (inj.scratched === true) tags.push("抓伤");
+    if (inj.haveGlass === true) tags.push("碎玻璃");
+    if (inj.bandaged === true && inj.bandageDirty === true) tags.push("脏绷带");
+    if (tags.length > 0) list.push(String(inj.part || "未知部位") + "(" + tags.join("/") + ")");
+  }
+  return list;
+}
+
+function tearableNames(raw) {
+  const items = lib.inventoryItems(raw);
+  const names = [];
+  for (let i = 0; i < items.length && names.length < 3; i += 1) {
+    if (lib.isTearableGarment(items[i])) {
+      names.push(String(items[i].name || items[i].fullType));
+    }
+  }
+  return names;
+}
+
+function exteriorDoorSummary(raw) {
+  const exits = lib.exteriorExits(raw);
+  const out = [];
+  for (let i = 0; i < exits.length && out.length < 2; i += 1) {
+    const e = exits[i];
+    const flags = [e.open ? "开" : "关"];
+    if (e.locked) flags.push("锁");
+    if (e.type === "window") flags.push("可翻");
+    out.push(e.objectKey + "(" + flags.join("/") + ")");
+  }
+  return out;
 }
 
 export function project(raw) {
@@ -49,6 +128,10 @@ export function project(raw) {
   const ui = lib.uiInspect(safeRaw);
   const boxes = containerHighlights(safeRaw);
   const doors = lib.entryCandidates(safeRaw);
+  const extDoors = (!pos.isOutside || doors.length > 0) ? exteriorDoorSummary(safeRaw) : [];
+  const tearables = tearableNames(safeRaw);
+  const injuryParts = injuryPartSummary(state);
+  const bodyCtrl = bodyControlText(safeRaw, state);
   const marks = Array.isArray(safeRaw.landmarks) ? safeRaw.landmarks.slice(0, 4) : [];
   const landmarks = marks.filter(Boolean).map((mk) => String(mk.name || mk.kind) + "(" + mk.direction + Math.round(Number(mk.distance) || 0) + "格)");
 
@@ -58,7 +141,8 @@ export function project(raw) {
     : "室内:" + (pos.roomName || "无名房") + (indoorSafe ? "(安全)" : "") +
       (pos.buildingRooms.length > 0 ? " 建筑房间[" + pos.buildingRooms.slice(0, 8).join(",") + "]" : "");
   parts.push(
-    "位置(" + Math.round(pos.x) + "," + Math.round(pos.y) + ",z" + pos.z + ") " + roomTag +
+    "位置(" + roundOne(pos.x) + "," + roundOne(pos.y) + ",z" + pos.z + ") " + roomTag +
+    " | 身体:" + bodyCtrl +
     " | " + dayPhaseLabel(lib.clockHour(safeRaw), fatiguePct) + (lib.isPlayerAsleep(safeRaw) ? "[睡眠中]" : "")
   );
 
@@ -67,13 +151,15 @@ export function project(raw) {
     : "空手";
   parts.push(
     "装备:" + wepText + " | " + (bag ? bag.name + "(容" + bag.capacity + ")" : "无背包") +
-    " | 干净敷料" + cleanBandages + (lib.numOf(state.shoesCondition, 20) <= 0 ? " | 赤脚!" : "")
+    " | 干净敷料" + cleanBandages + (tearables.length > 0 ? " 可撕衣:" + tearables.join(",") : "") +
+    (lib.numOf(state.shoesCondition, 20) <= 0 ? " | 赤脚!" : "")
   );
 
-  if (wounds.unbandaged > 0 || wounds.dirty > 0 || wounds.glass > 0 || wounds.bitten > 0) {
+  if (wounds.unbandaged > 0 || wounds.dirty > 0 || wounds.glass > 0 || wounds.bitten > 0 || injuryParts.length > 0) {
     parts.push(
       "伤情:未包" + wounds.unbandaged + " 流血" + wounds.bleeding + " 脏绷带" + wounds.dirty +
-      (wounds.glass > 0 ? " 碎玻璃" + wounds.glass : "") + (wounds.bitten > 0 ? " 咬伤" + wounds.bitten : "")
+      (wounds.glass > 0 ? " 碎玻璃" + wounds.glass : "") + (wounds.bitten > 0 ? " 咬伤" + wounds.bitten : "") +
+      (injuryParts.length > 0 ? " 部位[" + injuryParts.join(",") + "]" : "")
     );
   }
 
@@ -94,8 +180,9 @@ export function project(raw) {
   }
 
   const envBits = [];
-  if (boxes.count > 0) envBits.push("容器" + boxes.count + (boxes.highlights.length > 0 ? "[" + boxes.highlights.join(",") + "]" : ""));
-  if (doors.length > 0) envBits.push("可通门窗" + doors.length);
+  if (boxes.count > 0) envBits.push("容器" + boxes.count + (boxes.highlights.length > 0 ? " 高价值[" + boxes.highlights.join(",") + "]" : ""));
+  if (extDoors.length > 0) envBits.push("外门窗[" + extDoors.join(",") + "]");
+  else if (doors.length > 0) envBits.push("可通门窗" + doors.length);
   if (landmarks.length > 0) envBits.push("地标:" + landmarks.join(" "));
   if (envBits.length > 0) parts.push(envBits.join(" | "));
 

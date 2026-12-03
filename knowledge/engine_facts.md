@@ -1,92 +1,47 @@
-# 引擎机制与 L1 技能速查（Route A · 第 76 代后校准）
+# 引擎机制与 L1 技能速查（Bridge 0.7.10 + L1 加固版）
 
 ## 0. 核心模型：单动作队列 + 抢占
-```
-[74] abort(call) nav_goto reason = guard preempted a sustained call
-[74] abort(peel)            reason = a new call took the body
-[76] abort(peel)            reason = a new call took the body   ← 我亲手取消了一场正在成功的逃脱
-[76] recentActions: 8 次 ISInventoryTransferAction → 6 cancelled / 2 completed
-```
-引擎对身体只有一条执行权。任何新调用都夺取身体。
-- 排队型动作（搬运/穿戴/开窗/翻窗/包扎/交互）**必须给完整时间窗，期间零调用**。
-- `accepted:true` / `queued:[...]` 只代表排队，不代表执行完。**必须回读状态。**
+引擎对身体只有一条执行权，任何新调用都会抢占当前持续动作：
+- 排队型动作（搬运/穿戴/开窗/翻窗/包扎/交互）必须等待 `waitUntil` / `waitQuiet` 完成，避免被新调用打断。
+- `accepted:true` / `queued:[...]` 只代表入队，不代表执行完；L1 技能内部已用 `waitUntil` 回读 `inventory.items` / `isOutside` / `cleanBandages` 确认结果。
 
-## 1. ★ 两条独立的扣血通道（旧版只写了第一条）
-
-| 通道 | 触发 | 速率 | 外观 |
+## 1. 两条独立的扣血通道（Gen 75–76 实测）
+| 通道 | 触发 | 速率 | 说明 |
 |---|---|---|---|
-| **接触伤害** | 僵尸贴身 | 每次 **-7~13%** | `bleeding:false`，抓一下就掉 |
-| **失血** | `流血N` 未包扎 | **每处约 -5.5%/分钟**（3 处合计 -17%/分钟） | `3.5m内0只` 也照样掉 |
+| **接触伤害** | 僵尸贴身 | 每次 **-7~13%** | `bleeding:false`，抓咬瞬时掉血 |
+| **失血** | 流血伤口未包扎 | **每处约 -5.5% / 分钟**（3 处约 -17%/分钟） | 无僵尸接触也会持续掉血直至流干 |
 
-第 76 代实测（3 处咬伤，全程无僵尸接触）：
-```
-12:26 86% → 12:27 77% → 12:28 60% → 12:29 35% → 12:30 18% → 12:31 1%
-```
-**5~6 分钟流干，`pain` 直接顶 100。**
-→ 有敷料时立刻 `bandage`；无敷料时第 76 代证明了：**站着等死。**
-→ 这就是"开局先撕衣服"的理由。
+- 有干净敷料且 `nearestStandingDist > 1.8m` 时，应立即紧急包扎（`care_self` 已支持 `> 1.8m` 紧急止血）。
+- 无敷料时必须先在安全处（`> 3.5m`）撕布备足敷料。
 
-## 2. 敷料：可撕衣物清单（第 76 代背包实测）
-`rippable` / `rippableWorn` 字段标在物品上，不是所有衣服都有：
-- **可撕**：长运动短裤 `rippable`、长袖T恤 `rippableWorn`、汗衫 `rippableWorn`
-- 撕法是 `interact_invoke` 的菜单项 **"RipClothing"**（装备中的衣服走 `rippableWorn`）。
-- **五代以来 `干净敷料` 恒为 0 —— 一次都没撕过。这是最便宜的救命动作。**
+## 2. 敷料：可撕衣物（`rippable` / `rippableWorn`）
+- 背包内闲置或身上穿着的 `rippable` / `rippableWorn` 衣物（长袖T恤、汗衫、短裤等）可通过 `RipClothing` 撕成干净布条。
+- `care_self(mode="prepare")`（以及 `auto` 模式下 `cleanBandages < 2` 且周围 `> 3.5m` 安全时）会优先撕背包闲置衣物，不足再脱下非必要上衣/内衣撕布，并用 `waitUntil` 回读确认入包。
 
-## 3. ★ 导航失控的精确触发器（第 76 代定位）
-```
-(2153,6090) 出发 → (2118,6051)：最近僵尸 >10m，55 格位移**精确无误**
-(2118,6051) 一只到 1.9m
-此后每一次 nav 都是 40~80 格失控跳跃，方向与指令无关：
-  E dist25 → 实到西 47 格 ； E dist14 → 实到北 78 格 ； E dist8 → 实到东 51 格
-```
-`control.navGuard = {threat:true, interrupts:99, detourActive:false, detours:0}`，
-`navigator.blockedEdges: [{kind:"hop_low"}]` —— 卡在**翻矮栅栏**。
-`reflex/guard.js` 只在 `nearestStandingDist <= 1.5` 才介入 `point_blank_escape`
-→ 所以 5m~1.5m 这段的失控来自**导航层自身的威胁规避**，不是 guard。
-→ **规则：任何僵尸进 10m，停发一切 nav_*。只允许 `peel_retreat` 或进屋。**
+## 3. Bridge 0.7.10 关键行为
+- **HTTP 线程池**：已扩容至 8 线程，4Hz 观测不会饿死 `/health` 与 `/ctl/release`。
+- **会话计数重置**：玩家实例变化（新局/重开）或死亡释放时自动重置 `navInterrupts` 等会话计数，不再跨局累加。
+- **室外 `peel_retreat` 止损**：累计直线/路径位移达到 `max(peelDistance * 1.8, peelDistance + 12)` 且 `nearestReachable > 3.0m` 时主动结束 `peeled` 交还控制权给 L2。
+- **导航平滑侧偏**：`onThreat="stop"` 时，Bridge 会在 1.6–5.5m 范围内做平滑侧偏；持武器、高体力遇落单僵尸可使用 `onThreat="fight_single", maxDetours=2`。
 
-## 3b. 安全半径（实测）
-| 离家距离 | 表现 |
-|---|---|
-| 0~55 格 | 位移精确，血满，可控 |
-| 60~80 格 | 开始被粘，方向失控 |
-| 80 格以上 | 被甩向 200+ 格，回不来 |
-
-## 4. 已验证的建筑出入口
-| 坐标 | objectKey | 状态 | 备注 |
-|---|---|---|---|
-| **(2152,6086)** | `window:2152,6086,0:2` | **`climbable:true, locked:false, exterior:true`** | ★ 出生屋最可靠出口，第 76 代用它成功出门 |
-| (2156,6086) | `window:2156,6086,0:3` | `locked:true, climbable:false` | 别试 |
-| (2152,6094) | `door:2152,6094,0:3` | `locked:true`，有钥匙可开 | 备用 |
-| (2336,5963) | `door:2336,5963,0:3` | `open:true, locked:false, exterior:true` | building 94，已成功开过 |
-| (2262,6015~6018) | `door:2262,60xx,0:1` ×4 | 全部 `open:true, locked:false` | building 61，四扇连排 |
-
-**`exit_building` 的坑（第 76 代实测）**：它挑的是**最近的**门，出生屋最近的是
-`door:2158,6088,0:4`（`exterior:false` 的**内门**），出门后仍在 `hall` 里。
-→ **出生屋出门：不要用 `exit_building`，直接 `nav_approach` 到 `window:2152,6086,0:2` 再 `climb_window`。**
-
-## 5. 原语半径（决定了"看得见 ≠ 够得着"）
+## 4. 原语半径（决定了“看得见 ≠ 够得着”）
 | 原语 | 半径 |
 |---|---|
-| `containers` | **4 格**（第 75 代摘要报 5 件武器，原地查返回空数组） |
+| `containers` | **4 格** |
 | `doors` | **5 格** |
 | `fixtures` | 8 格 |
 | `beds` | 16 格 |
-| 摘要 `容器N[...]` / `可通门窗N` | **远大于以上任何一个**，是指针不是承诺 |
 
-## 6. 7 个 L1 技能速查
-| 技能 | 职责 | 已知坑 |
+## 5. 7 个 L1 技能速查（均已加固）
+| 技能 | 职责 | 关键行为 |
 |---|---|---|
-| `travel` | 安静步行 | 有僵尸时同样会失控；只有无敌情时才精确 |
-| `enter_building` | 挑最近可通门窗进屋 | 依赖过期的"可通门窗 N"摘要 |
-| `exit_building` | 下楼出外门 + 查门外 6 格 | **会挑 interior 门，出生屋用不了** |
-| `loot_building` | 逐房搜容器 | 有 `waitQuiet` + 回读验证，**可靠**；搜不出武器是常态 |
-| `combat_engage` | clear_pocket / peel_retreat | 空手 clear 击杀 +0 |
-| `care_self` | 吃喝/灌水/包扎/撕衣 | `fill_water`/`eat_drink` 探测常失败，别把命押在它上面 |
-| `rest_night` | 关门拉帘睡床 | 需真在室内 |
+| `care_self` | 急救/备敷料/吃喝/灌水 | 支持 `mode="prepare"` 与 `auto` 自动备 `>= 2` 敷料；真实流血时 `> 1.8m` 立即紧急包扎 |
+| `exit_building` | 下楼并安全出门 | 严格只走 `exterior === true` 一楼外门/可翻外窗；5 格未扫到时巡检最多 3 间一楼外墙房间 |
+| `enter_building` | 挑最近可通门窗进屋 | 检查未封木板、可开锁/可翻窗 |
+| `loot_building` | 逐房搜刮高价值容器 | `waitQuiet` + 回读验证，按背包>武器>敷料>医疗>饮食排序 |
+| `travel` | 安静赶路 | 仅在 `<= 1.6m` 贴脸或 `3.5m` 内 `>= 2` 只围堵时中止；持武器高体力遇落单僵尸自动 `fight_single` |
+| `combat_engage` | 清怪与脱离 | `clear_pocket` / `peel_retreat`（Bridge 0.7.10 已防无限甩飞） |
+| `rest_night` | 关门拉帘睡觉 | 需在室内安全处 |
 
-## 7. 判据速记
-- **东西拿到了吗？** 回读 `inventory.items` / `inventoryWeight` / `equippedWeapon`。不看 `accepted`。
-- **能进这栋楼吗？** `barricaded:false` 且（`locked:false` | `climbable:true` | `haveKey:true`）。
-- **现在危险吗？** 僵尸 ≤10m → 只做两件事：进屋 或 `peel_retreat`。**禁发 nav_*。**
-- **有伤口吗？** `流血>0 且 干净敷料=0` → **最高优先级是找布撕，不是找武器。**
+## 6. 减少 `inspect_raw` 站桩
+`perception/view.js` 摘要已直接提供：1 位小数坐标、身体控制态（`执行中` / `空闲` + 队列数）、具体流血/受伤部位、最多 3 件可撕衣物、最近 2 个外门窗 `objectKey` 与状态、以及前 3 件高价值可拾取物品及所在 `containerKey`/房间。常规决策优先直接读取摘要与调用 L1 技能。

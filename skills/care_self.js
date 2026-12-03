@@ -1,12 +1,13 @@
 export const SKILL_META = {
   name: "care_self",
   description:
-    "Unified self-care skill: action='first_aid' (bandage wounds + unequip/tear clean garments to stockTarget), 'eat_drink' (probed onEatItems/onDrinkFluid), 'fill_water' (probed indoor sink onTakeWater), or 'all'.",
+    "Unified self-care skill: mode='auto'|'prepare' (prepare tears garments to >=2 clean dressings when safe >3.5m), action='first_aid' (emergency bandage bleeding when >1.8m + rip clothing), 'eat_drink', 'fill_water', or 'all'.",
   params: {
+    mode: "'auto' | 'prepare' (default 'auto'; 'prepare' or auto when cleanBandages<2 and safe >3.5m stocks >=2 clean dressings)",
     action: "'eat_drink' | 'fill_water' | 'first_aid' | 'all' (default 'all')",
     hungerThreshold: "eat when hunger >= this (default 0.15)",
     thirstThreshold: "drink when thirst >= this (default 0.15)",
-    stockTarget: "craft clean rags until carrying at least this many clean dressings (default 0)",
+    stockTarget: "craft clean rags until carrying at least this many clean dressings (default 0; >=2 in prepare/auto-prepare)",
     radius: "tile scan radius for indoor water source (default 3)",
     maxItems: "max actions per category (default 4)",
   },
@@ -38,30 +39,62 @@ function spiralOffsets(radius) {
   return out;
 }
 
-function* doFirstAid(ctx, stockTarget, maxTears) {
-  const woundsStart = lib.woundSummary(ctx.raw());
+function garmentTearPriority(item) {
+  if (!item) return 99;
+  if (item.equipped !== true) return 0;
+  const loc = String((item.clothing && item.clothing.bodyLocation) || "");
+  if (/underwear|tank|tshirt|shirt/i.test(loc)) return 1;
+  if (/sweater|hoodie|vest/i.test(loc)) return 2;
+  return 3;
+}
+
+function* doFirstAid(ctx, stockTarget, maxTears, mode) {
+  const startRaw = ctx.raw() || {};
+  const woundsStart = lib.woundSummary(startRaw);
   const hasWork = woundsStart.unbandaged > 0 || woundsStart.dirty > 0 || woundsStart.glass > 0;
   let bandaged = false;
   let needMore = hasWork ? woundsStart.unbandaged + woundsStart.dirty + woundsStart.glass : 0;
 
-  if (hasWork && lib.countCleanBandages(ctx.raw()) > 0) {
-    const reply = yield ctx.call("bandage", { emergency: false });
-    bandaged = true;
-    yield* lib.waitQuiet(ctx, 10);
-    needMore = reply && reply.data && Array.isArray(reply.data.untreatedForLackOfBandages)
-      ? reply.data.untreatedForLackOfBandages.length : 0;
+  if (hasWork && lib.countCleanBandages(startRaw) > 0) {
+    const startDist = lib.activeThreats(startRaw).nearestStandingDist;
+    if (woundsStart.bleeding > 0 && startDist > 1.8) {
+      const emergency = startDist <= 3.5;
+      const reply = yield ctx.call("bandage", { emergency });
+      bandaged = true;
+      yield* lib.waitQuiet(ctx, 10);
+      needMore = reply && reply.data && Array.isArray(reply.data.untreatedForLackOfBandages)
+        ? reply.data.untreatedForLackOfBandages.length : 0;
+    } else if (startDist > 2.5) {
+      const reply = yield ctx.call("bandage", { emergency: false });
+      bandaged = true;
+      yield* lib.waitQuiet(ctx, 10);
+      needMore = reply && reply.data && Array.isArray(reply.data.untreatedForLackOfBandages)
+        ? reply.data.untreatedForLackOfBandages.length : 0;
+    }
   }
 
-  const targetCount = Math.max(stockTarget, needMore);
+  const nowRaw = ctx.raw() || {};
+  const safeDist = lib.activeThreats(nowRaw).nearestStandingDist;
+  const autoPrepare = (mode === "prepare") || (mode === "auto" && lib.countCleanBandages(nowRaw) < 2 && safeDist > 3.5);
+  const targetCount = Math.max(stockTarget, needMore, autoPrepare ? 2 : 0);
   const torn = [];
   const tried = {};
   for (let round = 0; round < maxTears + 4; round += 1) {
     const raw = ctx.raw() || {};
-    if (lib.activeThreats(raw).nearestStandingDist <= 2.5) return "僵尸贴近中止急救";
+    const dist = lib.activeThreats(raw).nearestStandingDist;
+    const curWounds = lib.woundSummary(raw);
+    if (curWounds.bleeding > 0 && lib.countCleanBandages(raw) > 0 && dist > 1.8) {
+      yield ctx.call("bandage", { emergency: dist <= 3.5 });
+      bandaged = true;
+      yield* lib.waitQuiet(ctx, 10);
+    }
     if (torn.length >= maxTears || lib.countCleanBandages(raw) >= targetCount) break;
+    if (dist <= (curWounds.bleeding > 0 ? 2.2 : 3.5)) {
+      return "僵尸贴近(" + (Math.round(dist * 10) / 10) + "m)中止撕布(包扎=" + (bandaged ? "是" : "否") + ",敷料=" + lib.countCleanBandages(raw) + ")";
+    }
     const cands = lib.inventoryItems(raw)
       .filter((item) => item && tried[item.id] !== true && lib.isTearableGarment(item))
-      .sort((left, right) => (left.equipped === true ? 1 : 0) - (right.equipped === true ? 1 : 0));
+      .sort((left, right) => garmentTearPriority(left) - garmentTearPriority(right));
     if (cands.length === 0) break;
     const garment = cands[0];
     tried[garment.id] = true;
@@ -79,13 +112,14 @@ function* doFirstAid(ctx, stockTarget, maxTears) {
     if (!tearHit) continue;
     const cleanBefore = lib.countCleanBandages(ctx.raw());
     yield ctx.call("interact_invoke", { target: { kind: "item", itemId: garment.id }, path: tearHit.path, expectFn: CRAFT_FN });
-    const gotRag = yield* lib.waitUntil(ctx, (snap) => lib.countCleanBandages(snap) > cleanBefore || !lib.findItemById(snap, garment.id), 32);
+    const gotRag = yield* lib.waitUntil(ctx, (snap) => lib.countCleanBandages(snap) > cleanBefore, 32);
     if (gotRag) torn.push(garment.name || garment.fullType);
   }
 
   const woundsNow = lib.woundSummary(ctx.raw());
-  if ((woundsNow.unbandaged > 0 || woundsNow.dirty > 0 || woundsNow.glass > 0) && lib.countCleanBandages(ctx.raw()) > 0) {
-    yield ctx.call("bandage", { emergency: false });
+  const distEnd = lib.activeThreats(ctx.raw()).nearestStandingDist;
+  if ((woundsNow.unbandaged > 0 || woundsNow.dirty > 0 || woundsNow.glass > 0) && lib.countCleanBandages(ctx.raw()) > 0 && distEnd > (woundsNow.bleeding > 0 ? 1.8 : 2.5)) {
+    yield ctx.call("bandage", { emergency: woundsNow.bleeding > 0 && distEnd <= 3.5 });
     bandaged = true;
     yield* lib.waitQuiet(ctx, 10);
   }
@@ -154,14 +188,15 @@ function* doFillWater(ctx, radius) {
 
 export function* run(params, ctx) {
   const opts = params || {};
-  const action = String(opts.action || "all").toLowerCase();
+  const mode = String(opts.mode || "auto").toLowerCase();
+  const action = String(opts.action || (mode === "prepare" ? "first_aid" : "all")).toLowerCase();
   const hungerFloor = lib.numOf(opts.hungerThreshold, 0.15);
   const thirstFloor = lib.numOf(opts.thirstThreshold, 0.15);
-  const stockTarget = Math.max(0, Math.min(6, Math.round(lib.numOf(opts.stockTarget, 0))));
+  const stockTarget = Math.max(0, Math.min(6, Math.round(lib.numOf(opts.stockTarget, mode === "prepare" ? 2 : 0))));
   const radius = Math.max(1, Math.min(4, Math.round(lib.numOf(opts.radius, 3))));
   const maxItems = Math.max(1, Math.min(6, Math.round(lib.numOf(opts.maxItems, 4))));
   const notes = [];
-  if (action === "first_aid" || action === "all") notes.push(yield* doFirstAid(ctx, stockTarget, maxItems));
+  if (action === "first_aid" || action === "all" || mode === "prepare") notes.push(yield* doFirstAid(ctx, stockTarget, maxItems, mode));
   if (action === "eat_drink" || action === "all") notes.push(yield* doEatDrink(ctx, hungerFloor, thirstFloor, maxItems));
   if (action === "fill_water" || action === "all") notes.push(yield* doFillWater(ctx, radius));
   return ctx.done("自理完成：" + notes.join("；"));

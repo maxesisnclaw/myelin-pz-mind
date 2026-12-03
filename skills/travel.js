@@ -1,7 +1,7 @@
 export const SKILL_META = {
   name: "travel",
   description:
-    "Walk quietly (run=false, threatGuard=true) to (x, y) or along (dir, dist). Exits current building first if indoors. Stops honestly on blocked_by_zombies or stalls and reports position, threats, and safe escape direction.",
+    "Walk quietly (run=false, threatGuard=true) to (x, y) or (dir, dist). Exits indoors first. Aborts on <=1.6m or >=2 within 3.5m; uses fight_single (maxDetours=2) when armed & rested vs solo zombie, else stop.",
   params: {
     x: "optional target X coordinate",
     y: "optional target Y coordinate",
@@ -47,7 +47,16 @@ export function* run(params, ctx) {
   for (let leg = 0; leg < maxLegs; leg += 1) {
     raw = ctx.raw() || {};
     pos = lib.playerPos(raw);
-    if (lib.activeThreats(raw).nearestStandingDist <= 3.0) return ctx.done(formatStop("前方僵尸贴近，主动停步回报", raw));
+    const threats = lib.activeThreats(raw);
+    if (threats.nearestStandingDist <= 1.6 || threats.standingWithin(3.5) >= 2) {
+      return ctx.done(formatStop("前方僵尸贴脸或围堵，主动停步回报", raw));
+    }
+    const vit = lib.vitalsPct(raw);
+    const hasWeapon = lib.isCombatWeapon(lib.equippedMeleeWeapon(raw));
+    const soloThreat = threats.standing.length <= 1;
+    const navThreat = hasWeapon && vit.endurancePct >= 45 && soloThreat
+      ? { onThreat: "fight_single", maxDetours: 2 }
+      : { onThreat: "stop" };
 
     const startX = pos.x;
     const startY = pos.y;
@@ -59,11 +68,11 @@ export function* run(params, ctx) {
         return ctx.done("已安静步行到达(" + Math.round(pos.x) + "," + Math.round(pos.y) + ",z" + pos.z + ")，距目标" + Math.round(gap) + "格");
       }
       reply = gap <= 28
-        ? yield ctx.call("nav_goto", { x: opts.x, y: opts.y, z: targetZ, run: false, threatGuard: true, arrivalRadius: arrival })
-        : yield ctx.call("nav_head", { dir: lib.dirBetween(pos.x, pos.y, opts.x, opts.y), dist: Math.min(25, Math.round(gap)), run: false, threatGuard: true });
+        ? yield ctx.call("nav_goto", Object.assign({ x: opts.x, y: opts.y, z: targetZ, run: false, threatGuard: true, arrivalRadius: arrival }, navThreat))
+        : yield ctx.call("nav_head", Object.assign({ dir: lib.dirBetween(pos.x, pos.y, opts.x, opts.y), dist: Math.min(25, Math.round(gap)), run: false, threatGuard: true }, navThreat));
     } else {
       if (remainingDist <= 2) return ctx.done("已向 " + dir + " 安静步行完成，现位于(" + Math.round(pos.x) + "," + Math.round(pos.y) + ")");
-      reply = yield ctx.call("nav_head", { dir, dist: Math.min(22, Math.round(remainingDist)), run: false, threatGuard: true });
+      reply = yield ctx.call("nav_head", Object.assign({ dir, dist: Math.min(22, Math.round(remainingDist)), run: false, threatGuard: true }, navThreat));
     }
 
     const afterRaw = ctx.raw() || {};
