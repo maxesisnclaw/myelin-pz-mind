@@ -107,9 +107,9 @@
       "summary": "睡觉时用 nav_approach 充当“等一帧”，移动意图把睡眠动作顶掉，导致不断 ISWaitWhileGettingUp、疲劳从 0.79 涨到 0.82。这和当初 idle 反复关门打断包扎是同一类错误。新增只打浮字、不碰身体的安全等待原语。"
     },
     "lib/threats.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
+      "summary": "第 62 代逐帧实测：进屋成功后 transfer_item 连续两次 accepted 但物品不落地，随后黑盒出现「打断了一个正在进行的长动作 unarmed_exit_run」，isOutside 变回 true、x 从 2134 到 2139.45；当时最近三只僵尸是 5.01m/visible:false、5…"
     },
     "lib/flee.js": {
       "version": 18,
