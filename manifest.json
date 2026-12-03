@@ -97,9 +97,9 @@
       "summary": "第 1 世实测出一批精确阈值（导航 2.8/4.5 格中断、doors 5 格、急救 2.5 米、climb_window 假成功、空手 clear 零击杀）。整理成表，让下一世不必再用命去试。"
     },
     "knowledge/survival_playbook.md": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "第 1 世黑盒轨迹暴露两个此前未记录的技术细节：①残血时在可通门窗旁边原地犹豫 5 秒，浪费了唯一活命窗口；②enter_building 的 nav_approach 失败后 door_toggle/climb_window 仍报 ok 但角色并未进屋，随后被护栏 peel 推进人堆咬死。另补充该街区 2030~2…"
+      "summary": "第 73 代开局：把第 1 世死亡链条、实测阈值、7 个地标的精确坐标与物资点位合并成一份可直接执行的攻略，替换原先偏重单次死亡复盘的版本。"
     }
   }
 }
