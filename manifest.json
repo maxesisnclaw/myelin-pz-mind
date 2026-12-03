@@ -112,9 +112,9 @@
       "summary": "现场 trek 连续三次在 2119–2146/6028–6040 被 zombie_at_arm 打断，僵尸群压在西北/西 4.5–11 米、北/东北/东空旷，而身体每段都朝尸群走，因为挑方位只看「离目标最近」。把避让判据收进 threats：avoidBearing 在「目标方位 ±45° 内有 12 米内真威胁…"
     },
     "lib/flee.js": {
-      "version": 17,
+      "version": 18,
       "revertCount": 0,
-      "summary": "第52代：逃生节奏（冲/走）不再由本文件各自决定，新增 escapePace() 直接复用 lib/stamina 的耐力闸门（isExhausted / canWalk），耐力见底时 escape() 落 run:false 并带 low_endurance_walk 标记；方向打分、SPRINT_DIST、FLE…"
+      "summary": "第 59 代实测：武器报废后仍被当武器，peel 连推一小时、零伤害、漂出 100 多米、耐力 1.0→0.3。空手时推打是纯赔本动作，本模块新增唯一一份「空手脱离」判据（zombies===0 且 clearDist>=10 的扇区、16~20 格、endurance>0.35 才跑），供 guard 与 tact…"
     },
     "lib/weapon.js": {
       "version": 4,
