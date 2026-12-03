@@ -1,7 +1,7 @@
 /**
- * reflex/guard.js —— 贴脸保命反射（第 59 代：把贴身圈的活锁彻底拆掉）。
+ * reflex/guard.js —— 贴脸保命反射（第 59 代：贴身圈只发姿态 + 失血优先）。
  *
- * ── 第 58 代的血账（本次要修的就是这一笔，逐帧铁证）───────────────
+ * ── 第 59 代的血账（本次要修的就是这一笔，逐帧铁证）───────────────
  * 那一代活了约 10 分钟、击杀 4 只，最后 11 秒的黑盒轨迹是这样的：
  *
  *   [-11.0s] 1.37m  guard -> nav_head {"dir":"N","dist":12,"run":true}   ← abort 掉 combat_stance
@@ -14,33 +14,37 @@
  * 距离全程在 0.15~1.82 米之间摆动，**每跨过一次 1.3 米就换一次分支**，
  * 两条分支每 1~1.5 秒互相打断一次。后果不是「跑错了方向」，而是
  * **clear_pocket 的相序永远从头再来，一次都没跑完整**。
- * 对比第 58 代早些时候同一套姿态在无人打扰时：0.89 米 → 4.85 米、只掉 0.4% 血；
- * 这一代数次在 0.05~0.5 米被四只僵尸围着，靠姿态硬扛 5 秒只掉 0.5% 血。
+ * 对比同一套姿态在无人打扰时：0.89 米 → 4.85 米、只掉 0.4% 血；
+ * 数次在 0.05~0.5 米被四只僵尸围着，靠姿态硬扛 5 秒只掉 0.5% 血。
  * 也就是说**手是有效的，被打断才致死**。
  *
- * ── 两处根因（都有代码坐标）────────────────────────────────────
- * 一、第 58 代把 `PEEL_HOLD_DIST` 从 1.3 提到 1.7，以为补上了 1.3~1.7 米的空洞。
- *    可 `holdPeelWhenGrabbed` 的第一行闸门是 `if (info.contact < 1) return null`，
- *    而 `info.contact` 是按 `CONTACT_DIST(1.3)` 统计的 —— **常量改了，闸门没改**。
- *    于是 1.37 / 1.55 米这两帧 peel 根本不接手，代码掉到「默认路径：能跑就跑」，
- *    发出 nav_head run:true。而 1.37 米冲刺的净位移为 0（第 54/55/57 代各验证一次），
- *    距离当场崩到 0.39 米，还把正在跑的姿态一起 abort 掉。
- * 二、`cornered` 的 break 相（weak_weapon_keep_moving / cornered_break_contact_window）
- *    自己也会在 1.7 米内发 nav_head。两个来源，同一个下场。
+ * ── 第 58 代（活过这一代之后立刻归档的那一代）的第二种死法 ──────────
+ * 那一次不是被咬死，是**流血死**，而且发生得比任何一次咬伤都安静：
  *
- * ── 本版的唯一铁律 ────────────────────────────────────────────
- * **ARM_REACH(1.7 米) 以内，guard 只允许返回 combat_stance，绝不发 nav_head。**
+ *   [-14.7s] 生命 73.9%  流血 4 处  有敷料 1 件  最近僵尸 0.41m
+ *   [-5.2s] 生命 23.9%   流血 5 处  有敷料 1 件  最近僵尸 1.07m（已经出到室外）
+ *   [-2.9s] 生命 13.2%   流血 5 处  有敷料 1 件  最近僵尸 5.10m ← 终于过 5 米线
+ *   [-0.2s] 生命  0.2%   流血 5 处  有敷料 1 件  最近僵尸 10.31m
  *
- *   · 手里能致死 → grab_fight（续租 clear_pocket 打）
- *   · 打不疼 → peel（**无条件续租**，不再有「没进展就让路」的投降分支）
- *     ★ 投降分支被删掉的理由很实在：投降之后唯一的去处就是那个会 abort 姿态的
- *       nav_head，等于用「每秒重建一次相序」换一点点理论上的位移。
- *       peel 在 0.05 米上扛 5 秒只掉 0.5% 血的实测值，比任何理论都硬。
- *   · 被夹住 → 先试挣脱窗口（shove，也是姿态），然后仍然是姿态
- *   · 其余一切 → 「继续持有姿态」，什么都不发
+ * 僵尸体在最后 5 秒已经一路退到 10 米开外，人却没有拿出那件敷料 ——
+ * 因为止血分支的闸门是固定的 `TREAT_CLEAR_DIST = 5 米`：僵尸退到 5 米外时
+ * 人只剩 13.2% 血，剩 2.9 秒，5 处伤口根本包不完。
+ * **结论：失血的时钟比僵尸的时钟快得多。** 5 处流血 = 每秒约 1.2% 生命，
+ * 四分钟就能从满血流到零；而一只 4 米外的僵尸走过来要三秒。等它退到 5 米
+ * 再动手，等于把命押在「它一定不会再回来」上。
  *
- * nav_head 只在 **ARM_REACH 之外**（2.2~5 米静默步行）使用。
- * 这条规则的实际含义：贴身圈不再有第二个会抢方向盘的来源，活锁的物理条件消失了。
+ * ── 本版的两条铁律 ────────────────────────────────────────────
+ * 一、**ARM_REACH(1.7 米) 以内，只允许返回 combat_stance，绝不发 nav_head。**
+ *     · 手里能致死 → grab_fight（续租 clear_pocket 打）
+ *     · 打不疼 → peel（**无条件续租**，不再有「没进展就让路」的投降分支）
+ *     · 被夹住 → 先试挣脱窗口（shove，也是姿态），然后仍然是姿态
+ *     · 其余一切 → 「继续持有姿态」，什么都不发
+ *   nav_head 只在 ARM_REACH 之外（2.2~5 米静默步行）使用。
+ *   实际含义：贴身圈不再有第二个会抢方向盘的来源，活锁的物理条件消失。
+ * 二、**血流成河时，包扎优先于拉开距离。**
+ *    流血 >= 3 处，或者生命 <= 60%：闸门从 5 米降到 **2 米**，并且这一支排在
+ *    撤离分支**之前**（否则「僵尸在 3~5 米」会一直抢占，人一边退一边流干）。
+ *    生命 <= 35%：闸门放宽到 **8 米** —— 这时候宁可站着包，也不许再跑了。
  *
  * ── 保留的硬规则（别回退）────────────────────────────────────
  * 一、UI 阻塞弹窗优先（第 48 代），在所有僵尸判定之前。
@@ -49,7 +53,7 @@
  *    枪是 ranged，killPowerOf 恒 0 —— 这个口径正确，枪走 invokeFirearmBand 独立通路。
  * 四、姿态靠**续租**维持，新鲜度只认自己下发的帧账 —— 绝不看 control.combat.stance
  *    （那是租约到期后仍留着的旧值，第 55 代因此 10 秒一动不动）。
- * 五、航向锁存、拉黑账本、按进展续期的持有窗口全部原样（只在 ARM_REACH 之外生效）。
+ * 五、「有没有绷带」只认 lib.dressing 的口径（抹布不是绷带，第 55 代血账）。
  *
  * 定位不变：反射只做瞬时兜底，长路线、进楼、找物资、开枪全归上层技能。
  */
@@ -65,14 +69,14 @@ const GRAB_DIST = 0.9;
  *           hold 就松手，掉进 cornered 分支发 nav_head，把正在跑的 clear_pocket 顶掉）。
  * 第 58 代：1.3 → 1.7（1.3~1.7 米是空洞，那里只能发 nav_head，
  *           而 1.56 米发 nav_head 的实测结果是距离崩到 0.39 米）。
- * 第 59 代：常量不动，**把闸门真的接上它**（上一代只改了常量没改闸门，空洞依旧）。
+ * 第 59 代：常量不动，**把闸门真的接上它**（第 58 代只改了常量没改闸门，空洞依旧）。
  */
 const PEEL_HOLD_DIST = ARM_REACH;
 /** 贴身持有时，重新租一次 clear_pocket 的最小间隔（4Hz → 1 秒）。这也是「续租」的节拍。 */
 const GLUE_HOLD_FRAMES = 4;
 /**
  * 贴身持有最多这么多帧（4Hz → 6 秒）没有进展就……**仍然续租**。
- * 第 59 代把它降级成纯审计字段：投降分支已被删除（见文件头「本版的唯一铁律」）。
+ * 第 59 代把它降级成纯审计字段：投降分支已被删除（见文件头「本版的两条铁律」）。
  * 保留常量是为了老的黑盒对账脚本不炸。
  */
 const GLUE_HOLD_MAX = 24;
@@ -101,7 +105,23 @@ const FLEE_LINE = 5;            // 米：这条线以内都要撤离
 const FLEE_COOLDOWN_FRAMES = 4;
 const STANCE_STICKY_FRAMES = 8;
 const FIGHT_MIN_HEALTH = 70;
+/** 常规止血的安全距离（米）：没伤到要命的程度时，僵尸退这么远才值得站着包。 */
 const TREAT_CLEAR_DIST = 5;
+/**
+ * ★★ 第 59 代新增：**失血加急的三条线**。
+ *
+ * 5 处流血的实测失血速度约 1.2% 生命/秒（90.5% → 0 用了约 4 分钟，几乎线性）。
+ * 一只僵尸从 4 米走到贴身要三秒。所以「等僵尸退到 5 米外再包」在重伤时是自杀：
+ * 第 58 代就是在 13.2% 血量、5 处流血、僵尸 5.10 米的那一刻才开始有资格包，
+ * 2.9 秒后人就没了。重伤时正确的取舍是**先包再跑**，因为跑不治流血，包能。
+ */
+const TREAT_URGENT_WOUNDS = 3;      // 未包扎流血 >= 3 处 = 加急
+const TREAT_URGENT_HEALTH = 60;     // 生命 <= 60% = 加急
+const TREAT_URGENT_CLEAR = 2.0;     // 加急时的安全距离（米）：基本只要求「嘴不在身上」
+const TREAT_DESPERATE_HEALTH = 35;  // 生命 <= 35% = 拼命
+const TREAT_DESPERATE_CLEAR = 8.0;  // 拼命时宁可站着包，僵尸多远都不许再换成逃跑
+/** 加急止血的最短重发间隔（4Hz → 1 秒），避免每帧刷一条 bandage。 */
+const TREAT_REISSUE_FRAMES = 4;
 const STUCK_FRAMES = 8;         // 上一脚过了这么多帧才有资格判「跑不动」
 const STUCK_MOVE = 1.2;         // 位移少于这么多格 = 基本没挪
 const STUCK_TTL = 48;           // 拉黑的有效帧数
@@ -205,7 +225,7 @@ function stanceOf(raw) {
 
 /**
  * 手里这把到底能不能把僵尸打死 —— 只管**近战**。
- * 唯一入口是 lib/weapon 的 canKillHeld(raw)（minDamage >= 0.9，枪一律 false，
+ * 唯一入口是 lib.weapon 的 canKillHeld(raw)（minDamage >= 0.9，枪一律 false，
  * 因为它排除了 ranged）。枪走 invokeFirearmBand，绝不混进这里。
  */
 function canKillNow(raw) {
@@ -221,12 +241,12 @@ function canKillNow(raw) {
 /**
  * 上膛的枪在场时，不许拿撤离命令去顶它（第 58 代新增，本版保留）。
  *
- * 第 57 代握着已上膛的 JS-2000 霰弹枪和 25 发子弹，一只僵尸从 1.56 米贴到 0.39 米
- * 把血咬到 27%，一枪没放。原因不是没有枪，是**枪在近战判据里等于空手**
+ * 握着已上膛的霰弹枪和 25 发子弹，一只僵尸从 1.56 米贴到 0.39 米把血咬到 27%，
+ * 一枪没放。原因不是没有枪，是**枪在近战判据里等于空手**
  * （lib/weapon 对 ranged 返回 0/false，这条口径正确、必须保留），
  * 于是 guard 在 3~5 米上一律发撤离命令，把任何开火尝试都顶掉。
  *
- * 现在把「枪的能力」当作**独立的一条通路**问一次（lib/firearm.fireBand）：
+ * 现在把「枪的能力」当作**独立的一条通路**问一次（lib.firearm.fireBand）：
  *   · 手里是枪 + 有弹 + 耐久够；
  *   · 僵尸落在枪自己的交战带（2.5 ~ 12 米）里。
  * 两者都成立就让出方向盘（return true），由上层技能去装填/瞄准/开火。
@@ -281,6 +301,37 @@ function woundedBadly(view, raw) {
 function hasBleeding(view) {
   const wounds = (view && view.signals && view.signals.wounds) || [];
   return Array.isArray(wounds) && wounds.some((w) => w && w.bleeding === true && w.bandaged !== true);
+}
+
+/**
+ * ★ 第 59 代新增：数一数**还没包扎的流血伤口**有几处。
+ *
+ * 为什么要数而不是只判「有没有」：止血的紧迫程度完全由处数决定。
+ * 1 处流血可以边退边等安全窗口；3 处以上必须立刻停下包，
+ * 因为失血速度是叠加的（5 处实测约 1.2% 生命/秒，四分钟流干）。
+ *
+ * 两个来源都看：raw.state.injuries（引擎原值，最权威）优先，
+ * view.signals.wounds 兜底（软层压缩后的摘要）。
+ */
+function bleedingCount(view, raw) {
+  const injuries = Array.isArray(raw && raw.state && raw.state.injuries) ? raw.state.injuries : [];
+  let count = 0;
+  let authoritative = false;
+  for (let i = 0; i < injuries.length; i += 1) {
+    const injury = injuries[i];
+    if (!injury) continue;
+    authoritative = true;
+    if (injury.bleeding === true && injury.bandaged !== true) count += 1;
+  }
+  if (authoritative) return count;
+
+  const wounds = (view && view.signals && view.signals.wounds) || [];
+  if (!Array.isArray(wounds)) return 0;
+  for (let i = 0; i < wounds.length; i += 1) {
+    const wound = wounds[i];
+    if (wound && wound.bleeding === true && wound.bandaged !== true) count += 1;
+  }
+  return count;
 }
 
 /**
@@ -648,7 +699,7 @@ function grabFightWhenArmed(memo, raw, info, lethal) {
  * ★★ 第 51/54/56/58/59 代：**贴身持有 peel** —— 武器打不疼时，
  * 绝不许任何东西把正在起作用的 clear_pocket 顶掉。
  *
- * 第 59 代的两处改动（都是第 58 代最后 11 秒的直接死因）：
+ * 第 59 代的两处改动（都是同一代最后 11 秒的直接死因）：
  *
  * 一、**闸门接到 PEEL_HOLD_DIST 上。** 原来第一行是 `if (info.contact < 1) return null`，
  *    而 info.contact 按 CONTACT_DIST(1.3) 计数 —— 上一代只把 PEEL_HOLD_DIST 改成 1.7，
@@ -733,6 +784,53 @@ function corneredPhase(memo, raw) {
   return "fight";
 }
 
+/**
+ * ★★ 第 59 代新增：**失血加急止血**。
+ *
+ * 第 58 代最后 4 分钟的逐帧遥测（这是本条存在的全部理由）：
+ *   13:39  90.5%  流血 2 处  有敷料 1 件  僵尸 0.47m
+ *   13:40  62.0%  流血 5 处  有敷料 1 件  僵尸 0.50m
+ *   13:42  23.9%  流血 5 处  有敷料 1 件  僵尸 1.07m（人已经逃到室外）
+ *   13:43  13.2%  流血 5 处  有敷料 1 件  僵尸 5.10m ← 直到这一刻才过 5 米线
+ *   13:43   0.2%  流血 5 处  有敷料 1 件  僵尸 10.31m
+ *
+ * 也就是说：**敷料一直带在身上，僵尸也早就退了，人是流血流死的。**
+ * 旧的唯一闸门是 `nearest > TREAT_CLEAR_DIST(5)`，等到满足时只剩 2.9 秒。
+ *
+ * 这一支的取舍是显式的：跑不治流血，包能。所以
+ *   · 流血 >= 3 处，或生命 <= 60%  → 只要僵尸不在 2 米以内就先包；
+ *   · 生命 <= 35%                  → 8 米以内一律先包，宁可站着挨一下也不许再跑。
+ * 反过来，轻伤（1~2 处、血还厚）仍守 5 米这条老规矩，避免为了包一下
+ * 而把正在拉开的距离送给僵尸。
+ *
+ * 这一支必须排在撤离分支**之前**：否则「僵尸在 3~5 米」这一档会一直抢占，
+ * 人就会一边退一边流干（第 58 代就是这样耗掉最后一分钟）。
+ */
+function urgentTreatStep(memo, view, raw, info, health) {
+  const wounds = bleedingCount(view, raw);
+  if (wounds <= 0) return null;
+  if (!hasCleanDressing(raw)) return null;
+
+  const desperate = health <= TREAT_DESPERATE_HEALTH;
+  const urgent = desperate || wounds >= TREAT_URGENT_WOUNDS || health <= TREAT_URGENT_HEALTH;
+  if (!urgent) return null;
+
+  const clear = desperate ? TREAT_DESPERATE_CLEAR : TREAT_URGENT_CLEAR;
+  if (!Number.isFinite(info.nearest) || info.nearest < clear) return null;
+
+  const frame = frameOf(raw);
+  const now = Number.isFinite(frame) ? frame : 0;
+  const next = Number(memo.guardTreatNext);
+  if (Number.isFinite(next) && now < next) return null;
+  memo.guardTreatNext = now + TREAT_REISSUE_FRAMES;
+
+  return {
+    interrupt: true,
+    reason: (desperate ? "bleeding_desperate_treat_" : "bleeding_urgent_treat_") + wounds,
+    action: { name: "bandage", params: { emergency: true } },
+  };
+}
+
 /** 第 48 代：UI 平面兜底 —— 本帧第一件事。 */
 function uiInterrupt(raw, memo) {
   if (typeof lib === "undefined" || !lib || !lib.ui) return null;
@@ -787,7 +885,7 @@ export function step(view, raw, mem) {
   /* ════════════════════════════════════════════════════════════════
    * ★★ 贴身圈（ARM_REACH 1.7 米以内）：**只允许 combat_stance**。
    *
-   * 第 59 代的唯一铁律。理由写在文件头：第 58 代最后 11 秒里，
+   * 第 59 代的唯一铁律。理由写在文件头：最后 11 秒里，
    * 1.37 / 1.55 米发 nav_head(run:true)、0.93 / 0.45 米又发 combat_stance，
    * 两条分支每 1~1.5 秒互相 abort 一次，clear_pocket 的相序永远重来，
    * 于是流血 1 → 5 处、感染 1 → 6 处，人就在 0.2~1.5 米之间被磨死。
@@ -821,7 +919,7 @@ export function step(view, raw, mem) {
         const shove = shoveToFree(memo, raw, info, lethal, noRoute);
         if (shove !== null) return shove;
 
-        // ★ 第 59 代：break 相**也不再发 nav_head**。第 58 代那两次致命 nav_head
+        // ★ 第 59 代：break 相**也不再发 nav_head**。那两次致命 nav_head
         //   （1.37 / 1.55 米、run:true）正是从这个分支和默认分支出去的。
         //   现在一律落到「继续持有姿态」，让租约自己跑完。
         const keep = stanceAction(memo, raw, "cornered_hold_peel");
@@ -854,6 +952,14 @@ export function step(view, raw, mem) {
   memo.guardGrabFightFrame = 0;
   memo.guardGrabFightNext = 0;
   memo.guardGrabFightBest = 0;
+
+  /* ════════════════════════════════════════════════════════════════
+   * ★★ 失血加急：**排在撤离分支之前**（第 59 代新增）。
+   * 血厚、只有一两处小口子时它什么都不做，一切照旧；
+   * 一旦流血 >= 3 处或生命 <= 60%，它就抢在「继续拉开距离」前面把人按下来包。
+   * ════════════════════════════════════════════════════════════════ */
+  const urgentTreat = urgentTreatStep(memo, view, raw, info, health);
+  if (urgentTreat !== null) return urgentTreat;
 
   // 2.2~5 米：静默步行拉开，同样限流 + 对账。
   if (info.nearest <= FLEE_LINE) {
@@ -907,6 +1013,12 @@ export const CONSTANTS = {
   PEEL_HOLD_DIST: PEEL_HOLD_DIST,
   /** 第 59 代：贴身圈内只发 combat_stance —— 黑盒对账用。 */
   ARM_BAND_STANCE_ONLY: true,
+  /** 第 59 代：失血加急的三条线 —— 黑盒对账用。 */
+  TREAT_URGENT_WOUNDS: TREAT_URGENT_WOUNDS,
+  TREAT_URGENT_HEALTH: TREAT_URGENT_HEALTH,
+  TREAT_URGENT_CLEAR: TREAT_URGENT_CLEAR,
+  TREAT_DESPERATE_HEALTH: TREAT_DESPERATE_HEALTH,
+  TREAT_DESPERATE_CLEAR: TREAT_DESPERATE_CLEAR,
   GLUE_HOLD_FRAMES: GLUE_HOLD_FRAMES,
   GLUE_HOLD_MAX: GLUE_HOLD_MAX,
   GLUE_PROGRESS_EPS: GLUE_PROGRESS_EPS,

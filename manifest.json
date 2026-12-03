@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 58,
+      "version": 59,
       "revertCount": 3,
-      "summary": "第 58 代最后 11 秒黑盒铁证：距离在 0.15~1.82 米摆动，每跨 1.3 米就换分支——1.37 米发 nav_head(run:true)、0.93 米又发 combat_stance，两条分支每 1~1.5 秒互相 abort，clear_pocket 相序永远重来，一次都没跑完整，最终流血 1→5 …"
+      "summary": "第 58 代死于失血而非被咬：僵尸在最后 5 秒已退到 10.31 米，生命仍从 90.5% 线性掉到 0，5 处流血一处未包，而遥测每帧都显示有敷料 1 件。根因是止血分支的距离闸门是固定的 TREAT_CLEAR_DIST=5，等到僵尸退到 5 米外时人只剩 13.2% 血，只剩 2.9 秒，包不完 5 处伤口。…"
     },
     "reflex/tactics.js": {
       "version": 18,
