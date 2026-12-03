@@ -12,9 +12,9 @@
       "summary": "第 65/67 代的直接死因都是傍晚没进屋：15:30 后才开始找房子、被 peel 反复抛出去，18:30 天黑时仍在开阔地。lib/geo.js 增加 isEveningRush(raw)（15:30 之后 + isOutside，按 timeOfDay 优先、gameTime 字符串缓存解析）、eveningR…"
     },
     "lib/items.js": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "isCombatWeapon 用 minDamage>=0.5 且 maxDamage>=0.8 的绝对伤害硬卡，厨房刀(0.3/0.7, score≈0.396)和木桩(score≈0.296)全被判不可战，反射层每次只会 peel_retreat，zombieKills 永远是 0，占着房子的尸群清不掉。新增 i…"
+      "summary": "实测 maxRange<1.1 的近战武器整代击杀恒为 0（厨房刀 0.9 反复空挥、管钳 1.1 单代 9 杀零伤），空手 meleeReach 即 1.1。原逻辑只用武器分判定，匕首(0.349)刚过 needScore(0.33) 就会被捡起并装备，导致整代空挥被咬。加入 MELEE_MIN_RANGE 硬底线…"
     },
     "lib/menu.js": {
       "version": 1,
