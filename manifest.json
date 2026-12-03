@@ -142,9 +142,9 @@
       "summary": "进屋那一段已经走 lib/doors.pickEntries，但「有僵尸就翻窗走」的 climbOut 还留着自己写的筛法：不看 locked、不看判词，窗不行就换下一个，最后还拿 entry.x/entry.y 硬走。现场（building 18 livingroom）六处出入口里两扇窗能翻、三扇门 locked:…"
     },
     "skills/scavenge_run.js": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "第二次 5ms 超预算的根因不是 gradeOf，而是每回合的固定开销：lootPhase 每回合用 asList 重建整张容器表、scanBest 每回合从下标 0 重扫、且每本容器每回合都要重新取 items 逐件判档，三者都随容器数线性增长（厨房 14 个容器即复发）。另有一条被忽略的同步热点：pickEntr…"
+      "summary": "修武器降级 bug：lootPhase 原来只要 pick.grade === \"weapon\" 且 armed() 为假就 equipNow，而 armed() 走 usableForCombat（minDamage ≥ 0.9），擀面杖(0.2)恒判未武装，于是把均伤 0.4 的开罐器(老式)握上、换掉了均伤 0…"
     },
     "skills/enter_and_loot.js": {
       "version": 3,

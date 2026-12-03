@@ -13,10 +13,32 @@
  *   3) 走到门口、开门、走进 insideSquare，再用 isOutside 验收「真的进屋了」；
  *   4) 屋里把 lootRadius 内的容器逐个打开，按 近战武器 > 食物 > 饮料 > 绷带/纱布/可撕衣物 拿，
  *      空容器直接记下跳过，装不下就换下一件，一直拿到接近负重上限或没有目标；
- *   5) 拿到第一把能打的近战武器就顺手握上（空着手把整栋楼搜完等于白搜）；
+ *   5) 手里空着就把捡到的近战武器顺手握上（空着手把整栋楼搜完等于白搜）；
+ *      手里已经有家伙时，只有 lib.weapon.meleeScore 严格更高的候选才换，
+ *      否则原样留在包里，并打一行浮字说清「手里 X 更强，不换 Y」；
  *   6) 这栋楼翻空了就**出屋**，然后接着找下一栋（最多 maxBuildings 栋，见下节）。
  *
- * ══ 这一版修的账：第二条热路径 —— 每一回合从头重建整张扫描表 ══════
+ * ══ 这一版修的账：用「更差的武器」把好武器换下来 ══════════════════
+ * 现场铁证：人手里握着擀面杖（maxDamage 0.5 / minDamage 0.2 / maxRange 1.1，
+ * 平均伤害 0.5），技能却把架子上「开罐器 (老式)」（maxDamage 0.4 / minDamage 0.3，
+ * 平均约 0.4）当成武器握上了 —— 一换，能打的换成了打不疼的。
+ *
+ * 根因只有一行：`if (pick.grade === "weapon" && !armed(after))`。
+ * gradeOf 只问「这件东西有没有武器数据」，从来不问「比手里那件强不强」；
+ * 而 armed() 走的是 lib.weapon.usableForCombat，门槛是 minDamage ≥ 0.9，
+ * 擀面杖（0.2）根本过不了 —— 于是「没武装」永远成立，
+ * 每捡到一件能算武器的破烂都要重新握一次，握着的东西于是越换越烂。
+ *
+ * 现在的规矩（equipNow 之前必须先过这一关）：
+ *   · 两侧分数都只由 **lib.weapon.meleeScore 同一个函数**给出：容器里的物品把伤害放在
+ *     item.weapon 子对象里，state.equippedWeapon 是扁平字段，lib.weapon.statsOf 两种形状都认，
+ *     所以同一行调用对「候选」和「手头那件」都成立；本文件不抄任何伤害公式；
+ *   · 候选分数**严格高于**手头那件才切（差值在 1e-6 以内当相等，不折腾）；
+ *   · 手头根本没武器（equippedWeapon 为空）时照常握 —— 空手开局那一把必须先握上；
+ *   · 打平或更低就跳过，并打一行浮字说明「手里 X 更强（a > b），不换 Y」，两侧分数一起报出来。
+ * 捡还是照旧捡（开罐器当工具、当备用都是正经东西），只是**不许再往上换**。
+ *
+ * ══ 更早那一版修的账：第二条热路径 —— 每一回合从头重建整张扫描表 ══════
  * 现场：同一世代里上一版刚把 pickBest 改成 scanBest 增量协程 + grade memo，
  * 结果在 kitchen（14 个容器）里又被 '#next: execution exceeded 5 ms' 打断。说明
  * 「逐件打分」确实被切成几段了，但 5ms 预算仍然被另一段吃光。审完全部循环之后，
@@ -110,7 +132,7 @@
  * 现在本文件对「桥到底还接不接指令」一个字都不自己抄，全部走 lib.bridge 的唯一出口
  * （bridgeDown / isBridgeRefusal / refusalText / armedHint）。armed = false 只打一行提示。
  *
- * ── 这一版修的账：能喝的牛奶被判成危险食物 ─────────────────────
+ * ── 这一版修的账：能喝的牛奶被判成危险食物 ────────────────────
  * gradeOf 原来「energyOf > 0 就直接按 isSafeFood 定生死」，而牛奶 / 巧克力奶没有
  * food 字段，isSafeFood 恒为 false，于是一瓶能喝的奶永远拿不到。
  * 现在：有 food 字段才按食物判，纯液体（fluid.amount > 0 且非毒液）直接判饮料。
@@ -162,10 +184,14 @@ export const SKILL_META = {
     "allocated once per phase, never rebuilt per round), each container keeps its own cursor so a " +
     "floor that has been emptied is not re-walked, grading is memoised by container + item name, and " +
     "the resync / target collection loops yield every few containers, so a single resume stays far " +
-    "below the 5 ms sandbox budget no matter how much furniture stands around. maxLegs / maxBuildings " +
-    "/ maxTakes / lootRadius are all clamped to hard caps. Aborts at once if any zombie targets the " +
-    "player or is within melee reach. Poisonous or tainted fluids (bleach, hair dye) are never taken " +
-    "as drink, while milk (fluid only, no food field) is a proper drink.",
+    "below the 5 ms sandbox budget no matter how much furniture stands around. A melee weapon found " +
+    "in a container is only equipped when lib.weapon.meleeScore(candidate) is strictly greater than " +
+    "meleeScore(state.equippedWeapon) — with nothing in hand it is gripped as usual, otherwise the " +
+    "weaker find stays in the pack and one line spells out which one in hand is stronger, so a can " +
+    "opener never replaces a rolling pin. maxLegs / maxBuildings / maxTakes / lootRadius are all " +
+    "clamped to hard caps. Aborts at once if any zombie targets the player or is within melee reach. " +
+    "Poisonous or tainted fluids (bleach, hair dye) are never taken as drink, while milk (fluid only, " +
+    "no food field) is a proper drink.",
   params: {
     maxDist: "how far to accept a door or window, in tiles (default 14). The door snapshot itself only reaches 5 tiles, so scouting is what really expands the view.",
     maxLegs: "how many 8-10 tile scouting legs to walk per hunt when nothing usable is nearby before giving up (default 5, hard cap 12)",
@@ -197,6 +223,11 @@ const DEFAULT_LOOT_RADIUS = 6;
 const MAX_CANDIDATES = 4;
 /** 一趟最多进几栋楼（防止「进屋 → 翻空 → 出屋 → 再找楼」无限绕圈）。 */
 const DEFAULT_MAX_BUILDINGS = 3;
+/**
+ * 换武器时的分数容差：两侧 meleeScore 差在这个范围内就当相等，不折腾。
+ * 浮点数比较必须留这一格，否则「同一个分数」会被算成「略高」而白白换一次手。
+ */
+const SCORE_EPS = 1e-6;
 
 /* ── 增量账本：一次 resume 里最多干多少活（全部是硬上界）───────────── */
 
@@ -740,6 +771,32 @@ function armed(raw) {
   const weapon = weaponOf();
   if (weapon && typeof weapon.usableForCombat === "function") return weapon.usableForCombat(held);
   return true;
+}
+
+/**
+ * 一件东西的近战评分 —— **只走 lib.weapon.meleeScore 这一份实现**，
+ * 绝不在本文件里再抄一遍「平均伤害 × 耐久折扣」的公式（那正是判据开始漂的起点）。
+ *
+ * 为什么同一个调用对两侧都成立：容器里的物品把伤害 / 射程放在 item.weapon 子对象里，
+ * 而 state.equippedWeapon 是扁平字段（name / maxDamage / minDamage / condition…），
+ * lib.weapon.statsOf 用 fieldOf(nested, flat, key) 两种形状都认。
+ * 取不到 lib.weapon（加载顺序踩空）时统一返回 0：宁可当空手，也不凭猜测换武器。
+ */
+function meleeScoreOf(item) {
+  if (!item) return 0;
+  const weapon = weaponOf();
+  if (!weapon || typeof weapon.meleeScore !== "function") return 0;
+  return num(weapon.meleeScore(item), 0);
+}
+
+/** 手里现在那把武器：{ name, score }；空手返回 null。 */
+function heldWeaponOf(raw) {
+  const held = ((raw || {}).state || {}).equippedWeapon;
+  if (!held) return null;
+  return {
+    name: String(held.name || held.fullType || "手里的家伙"),
+    score: meleeScoreOf(held)
+  };
 }
 
 /**
@@ -1787,6 +1844,38 @@ function* equipNow(ctx, itemId, name) {
 }
 
 /**
+ * 捡到武器之后的两条路（唯一决定「换不换手」的地方）：
+ *   · 手里空着 → 照常握上（空手开局那一把必须先握上）；
+ *   · 手里有家伙 → 只有候选的 lib.weapon.meleeScore **严格高于**手头那件才换，
+ *     否则留在包里，并打一行浮字说清「手里 X 更强，不换 Y」，两侧分数一起报出来。
+ * 现场这笔账：握着擀面杖（均伤 0.5）却被换成了开罐器 (老式)（约 0.4）——
+ * 根因是旧代码只看 armed()（= usableForCombat，minDamage ≥ 0.9），擀面杖永远过不了，
+ * 于是「没武装」恒真，每捡到一件带武器数据的破烂都重握一次，越换越烂。
+ */
+function* swapWeaponIfBetter(ctx, item, itemId, name, after) {
+  const held = heldWeaponOf(after);
+  const gain = meleeScoreOf(item);
+  const current = held ? held.score : 0;
+
+  if (held === null) {
+    const got = yield* equipNow(ctx, itemId, name);
+    if (!got) yield ctx.emit("握不住 " + name, "warn");
+    return;
+  }
+  if (gain > current + SCORE_EPS) {
+    yield ctx.emit("换上 " + name + "（比 " + held.name + " 强）", "act");
+    const got = yield* equipNow(ctx, itemId, name);
+    if (!got) yield ctx.emit("握不住 " + name, "warn");
+    return;
+  }
+  // 候选不比手里的强（打平也算）：不换，一句话说清谁更强。
+  yield ctx.emit(
+    "手里 " + held.name + " 更强（" + current.toFixed(2) + " > " + gain.toFixed(2) + "），不换 " + name,
+    "act"
+  );
+}
+
+/**
  * 屋里翻柜子这一段（一个地点一轮）。只负责「把这一栋能拿的拿完」，不负责收工。
  *
  * 每一回合的活是「同步扫描表 → 挑这一轮的候选 → 走过去 → 搬一件」，
@@ -1976,10 +2065,11 @@ function* lootPhase(ctx, cfg) {
       if (idx.takes && idx.takes.perContainer) idx.takes.perContainer[boxKey] = true;
       yield ctx.emit("+1 " + name + (label ? "（" + label + "）" : ""), "gain");
 
-      // 拿到能打的近战武器就顺手握上 —— 空着手把整栋楼搜完等于白搜。
-      if (pick.grade === "weapon" && !armed(after)) {
-        const got = yield* equipNow(ctx, itemId, name);
-        if (!got) yield ctx.emit("握不住 " + name, "warn");
+      // 捡到能打的近战武器：**先比分数再决定要不要换手**，绝不许把更好的换下来。
+      // 判据只认 lib.weapon.meleeScore（候选和 state.equippedWeapon 走同一个函数），
+      // 手头空着才无条件握上；打平或更差就留在包里，并说清手里那把更强。
+      if (pick.grade === "weapon") {
+        yield* swapWeaponIfBetter(ctx, pick.item, itemId, name, after);
       }
       break; // 搬成一件就交回控制权，下一回合再来
     }
