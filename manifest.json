@@ -12,9 +12,9 @@
       "summary": "现场铁证：control.armed=false、paused=false 的同一帧里 nav_goto 回 started、transfer_item/door_toggle 回 accepted，人从 livingroom 走到 kitchen、物品真的进包，而摘要结尾仍写「⚠桥未接管(frame …) 动作发不…"
     },
     "reflex/guard.js": {
-      "version": 50,
+      "version": 51,
       "revertCount": 3,
-      "summary": "第 52 代最后 30 秒轨迹：一只僵尸从 -12 秒贴到 0 秒（0.28~1.04 米），期间 guard 与 tactics 交替下发相反方向的三次 nav_head run:true（S12 / E20 / S12），最近距离反复摆动、净位移≈0；而实测唯一有效的手法是 clear_pocket 的 peel…"
+      "summary": "第 53 代最后 30 秒轨迹显示：-9.6s 角斗脱离分支下发 SW、-8.6s 默认逃跑分支下发 S、-7.4s 又 SW、-7.1s 又 SW，1 秒内两次 abort 自己刚下发的 nav_head。原因是 ARM_REACH 内的默认逃跑路径缺少第 49 代为 2.2~5 米档加的「已在移动且威胁未逼近就不…"
     },
     "reflex/tactics.js": {
       "version": 15,
