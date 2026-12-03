@@ -17,9 +17,9 @@
       "summary": "第 43 代黑盒轨迹：僵尸 3.1→1.7→1.07 米逼近时 tactics 给的是 run:false 步行 8 格（拉不开），随后 guard 打断切 clear_pocket，身体在 0.4~0.5 米原地站了 5 秒，伤口 1→7 处含 Neck，生命 55%→8% 倒地。规则改为：血量<=70 或有感染伤…"
     },
     "reflex/tactics.js": {
-      "version": 12,
+      "version": 13,
       "revertCount": 0,
-      "summary": "复位回轻量安全反射种子，不再全速乱跑引尸潮，把控制权交回高层"
+      "summary": "轨迹证明 tactics 的 quiet_step_away 下发 run:false 步行 8 格，僵尸同步追近 3.11→1.07 米，随后切战斗姿态导致原地站桩被咬死。改为：tactics 永不进 combat_stance（只由 guard 严格条件接管），2~9 米统一用 lib.flee.action 朝…"
     },
     "reflex/motion.js": {
       "version": 13,
