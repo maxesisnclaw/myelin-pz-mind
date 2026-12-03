@@ -21,6 +21,14 @@ export const SKILL_META = {
   },
 };
 
+// ── 甩怪幅度：全仓唯一值 6 格（第 66/67 代死因链之一）────────────────────────────────
+// 这里曾经写死 22（途中遇怪）和 18（离楼兜底），而 reflex/guard.js 与 reflex/tactics.js 都是 6。
+// 实测 peel_retreat 传 distance 22 会真的把角色甩出 14~25 格：peel 的目的是「脱离贴身」，
+// 不是「逃到半个街区外」；幅度一大，同一段赶路就整段作废，同一个街区要重走几十遍，
+// 尤其是「朝门口走的最后几格」会被自己的甩怪反复作废（control.lastRelease.reason 反复是
+// "peeled"，人一次次被从门口投送出去）。统一成 6 格后，甩完立刻还在原街区，赶路继续。
+const PEEL_DIST = 6;
+
 function sameBuilding(entry, pos) {
   if (!entry) return false;
   const homeId = pos.buildingId;
@@ -89,7 +97,7 @@ function* peelIfAllowed(ctx, raw, dir, distance, label) {
 }
 
 // 离楼子流程：门口格 nav_goto（楼梯交给导航器）→ 开门/翻窗 → 迈到室外 → 校验 isOutside。
-// 门窗口都不行时退到 60Hz peel_retreat（室内会自己找出口），仍出不去就带原因返回失败。
+// 门窗口都不行时退到 60Hz peel_retreat（室内会自己找出口，幅度同样只用 PEEL_DIST），仍出不去就带原因返回失败。
 function* leaveBuilding(ctx, targetX, targetY) {
   let via = "";
   let lastReason = "附近没有可用的通外门窗";
@@ -164,7 +172,7 @@ function* leaveBuilding(ctx, targetX, targetY) {
 
     const escBase = lib.playerPos(ctx.raw() || {});
     const escDir = lib.pickEscapeDir(ctx.raw() || {}, lib.dirBetween(escBase.x, escBase.y, targetX, targetY));
-    const peelled = yield* peelIfAllowed(ctx, ctx.raw() || {}, escDir, 18, "门口走不通，交给自动脱离找出口");
+    const peelled = yield* peelIfAllowed(ctx, ctx.raw() || {}, escDir, PEEL_DIST, "门口走不通，交给自动脱离找出口");
     if (isOutsideNow(ctx)) return { ok: true, via: peelled ? "自动脱离找到出口" : "已到室外" };
     lastReason = lastReason + (peelled ? "；自动脱离也没能带出建筑" : "；自动脱离没拿到节奏（姿态闸门未放行）");
   }
@@ -252,7 +260,8 @@ export function* run(params, ctx) {
       const prefDir = lib.dirBetween(nowX, nowY, targetX, targetY);
       const escapeDir = lib.pickEscapeDir(raw, prefDir);
       // 闸门返回 false 不是失败：同一姿态在跑 / 别人握着身体 / 切换窗口没到，都不该重下发去顶掉它。
-      const sent = yield* peelIfAllowed(ctx, raw, escapeDir, 22, "遇怪，先甩开再赶路");
+      // 幅度只用 PEEL_DIST(6)：够脱离贴身即可，甩到 20 格外等于把这一整段赶路作废。
+      const sent = yield* peelIfAllowed(ctx, raw, escapeDir, PEEL_DIST, "遇怪，先甩开再赶路");
       if (sent) {
         peels += 1;
         continue;

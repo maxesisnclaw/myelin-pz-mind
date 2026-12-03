@@ -92,9 +92,9 @@
       "summary": "实测证明 sleep 的 objectKey 格式是 \"bed:<x>,<y>,<z>:<index>\"，直接对玩家当前格/周边格试键即可命中（\"bed:2152,6092,1:1\" 直接 accepted:true, bedType goodBed）。原实现把 probeWorldPath 当唯一前提，探不到就退化…"
     },
     "skills/travel.js": {
-      "version": 5,
+      "version": 6,
       "revertCount": 0,
-      "summary": "travel.js 里两处（离楼兜底与途中遇怪）直接 yield combat_stance，绕过了 lib.requestStance，导致第 65 代实测中 peel_retreat 494ms 被 preempt、8ms 后又被 clear_pocket 顶掉、整段赶路原地抽搐。改为统一走 lib.reques…"
+      "summary": "travel.js 的两处 peelIfAllowed 分别写死 22 和 18，与 reflex/guard.js、reflex/tactics.js 及知识库实测结论（6 格）不一致。实测 distance 22 会把角色甩出 14~25 格，导致整段赶路作废、同街区反复重走（第 65/67 代死因链之一），尤其…"
     },
     "knowledge/engine_facts.md": {
       "version": 5,
