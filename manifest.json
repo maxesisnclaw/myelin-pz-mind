@@ -122,9 +122,9 @@
       "summary": "第 13 代实测：手持木桩（近战均伤 0.53、触及 0.85 米、5/5 满耐久），usableForCombat 靠「伤害或射程二选一」的射程支路放行，tactics 于是反复下发 clear_pocket，人站在原地被 4 只僵尸轮流咬，3 分钟 66%→0%，control.combat.targetId 恒…"
     },
     "lib/loot.js": {
-      "version": 4,
+      "version": 5,
       "revertCount": 0,
-      "summary": "厨房 14 个容器复发 5ms 超预算的 lib 侧成因：判档记忆按物品 id 存，而 id 每件都不同，14 本摆同样货的架子就要把同一种罐头拆 14 遍正则，记忆等于没有。新增 fillBoxKey（容器货色签名，只看前 12 件、最多 8 个 fullType，成本与箱子大小无关，签名原地写回槽位）与 cand…"
+      "summary": "现场证据：一趟搜了 2 栋楼、看过 185 件、拿了 8 件（3 武器 3 食物 2 饮料），背包一件都没拿，因为选货表里根本没有「category=Container 且有 bag 字段」这一档，背包被直接判成 null 跳过；而角色负重上限只有 12、已经 6.18。另一头必须同时挡住钥匙圈这种 capacity…"
     },
     "skills/march.js": {
       "version": 4,
