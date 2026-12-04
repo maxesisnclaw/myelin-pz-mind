@@ -200,6 +200,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen97 与 Gen98 死因同型：身体在角落里被 peel_retreat 来回抖动，pocket 递增，而同一份现场快照里就写着 5 米外有「开/可翻」的窗。现有 evade/peeled 两篇文档只讲开阔地让位与先清追兵，缺「无退路时位置优先、门窗即出口」这条可判定规则，导致连续两代在同一处犯错。用本代最后 …"
+    },
+    "knowledge/d2_east_side_is_empty.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen100 D2 花两小时实测东侧 x2190-2220 已搜空，唯一有货点位是 (2211,6049) 那栋厨房。同时复证了跟随型尸群甩不掉、血满就地清怪、回屋进门需 unlock→open 三步。这些是下一代出门决策的直接依据，避免重复空跑两小时。"
     }
   }
 }
