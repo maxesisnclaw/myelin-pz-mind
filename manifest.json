@@ -97,9 +97,9 @@
       "summary": "Gen 79 黑盒轨迹提供了两条新的机制事实：1) nearestZombies 会把 live:false 的尸体照样列为 standing，真实威胁要看 control.pocket.live；2) 抢身体是双向的，我的调用会 abort reflex，reflex 又会在同一帧抢回，导致该帧位移为 0。同时记录…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 18,
+      "version": 19,
       "revertCount": 0,
-      "summary": "Gen 79 白天满血起步仍只活 11 分钟：核心失误是没在安全屋先备够 3~4 条干净敷料，就进入高密度居民带跨镇推进，导致流血 3 处时再也找不到 3.5m 空隙撕布；同时违反了自己写下的「peel_retreat 期间不要抢身体」纪律，同一帧内 nav_head 抢走身体又被 guard 抢回，白扔位移。据此重…"
+      "summary": "Gen 80 死于\"户外撤离—包扎—再撤离\"的取消循环：bandage 的多个排队动作会被 reflex guard 在僵尸贴近 1.5m 触发 peel_retreat 时整队取消，导致 3 处流血在 20 多分钟里一次都没包上，血量从 64% 流干。同时记录：被咬=几乎必死、废车场因 containers 扫描不…"
     }
   }
 }
