@@ -200,6 +200,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen100 D2 花两小时实测东侧 x2190-2220 已搜空，唯一有货点位是 (2211,6049) 那栋厨房。同时复证了跟随型尸群甩不掉、血满就地清怪、回屋进门需 unlock→open 三步。这些是下一代出门决策的直接依据，避免重复空跑两小时。"
+    },
+    "knowledge/static_loot_ceiling_and_stove_residual.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 用三轮搜刮实测证明：loot_building 的武器门槛(weaponScore>=0.33且必须比现有武器高1.1倍)会漏掉剔骨刀/面包刀这类可用武器，以及开罐器/过滤器等长期硬通货，此时应直接 inspect_raw containers.containers 全量看一遍（一次调用换回10个容器清…"
     }
   }
 }
