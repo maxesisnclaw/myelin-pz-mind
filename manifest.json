@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 6,
+      "version": 7,
       "revertCount": 0,
-      "summary": "第 76 代推翻了旧机制表的一条核心结论：旧版写\"bleeding:false 的抓伤不会自动掉血\"，但未记录流血通道的速率。实测 3 处流血伤口约 -17%/分钟、5~6 分钟流干且全程无僵尸接触。同时定位了导航失控的精确触发器（僵尸进入约 5m 内）、control.navGuard.interrupts=99 …"
+      "summary": "Gen 79 黑盒轨迹提供了两条新的机制事实：1) nearestZombies 会把 live:false 的尸体照样列为 standing，真实威胁要看 control.pocket.live；2) 抢身体是双向的，我的调用会 abort reflex，reflex 又会在同一帧抢回，导致该帧位移为 0。同时记录…"
     },
     "knowledge/survival_playbook.md": {
       "version": 18,
