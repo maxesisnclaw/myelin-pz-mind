@@ -97,9 +97,9 @@
       "summary": "Gen 80 黑盒轨迹暴露了两条此前没记录的引擎事实：(1) bandage/transfer 等排队动作在 reflex guard 触发 peel_retreat 时会被整队 cancelled，5 轮 15 个包扎动作全部取消，这是本代直接死因；(2) containers 扫描 includeVehicles…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 19,
+      "version": 20,
       "revertCount": 0,
-      "summary": "Gen 80 死于\"户外撤离—包扎—再撤离\"的取消循环：bandage 的多个排队动作会被 reflex guard 在僵尸贴近 1.5m 触发 peel_retreat 时整队取消，导致 3 处流血在 20 多分钟里一次都没包上，血量从 64% 流干。同时记录：被咬=几乎必死、废车场因 containers 扫描不…"
+      "summary": "Gen 81 在 100% 血、7 条干净敷料、撬棍在手的情况下，被单处脖子割伤在 7 分钟内流干（约 -12%/分钟，远快于旧攻略的 -5.5%/分钟），而这 7 分钟里一次 bandage 都没下发，甚至多次出现 nearestStanding>20m、身体空闲的安全窗口仍选择继续走。必须把\"流血即为第一优先、3…"
     }
   }
 }
