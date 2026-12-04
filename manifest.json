@@ -97,9 +97,9 @@
       "summary": "Gen 84 死于学校门厅，黑盒轨迹证明 control.pocket 与摘要「威胁/最近Xm」在大建筑内部会系统性漏报同房间追兵（摘要 21.4m 时原始数据为 2.39m 同房间 targetsPlayer）。同时记录 clear_pocket 的 fuseReason too_many:3 降级、原地被 pee…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 27,
+      "version": 28,
       "revertCount": 0,
-      "summary": "Gen 88 证明七代以来的真正死因是\"决策优先级\"：有 4 条敷料、有 8 米净空窗口，却把包扎排在移动之后，颈部流血 3 分钟流死。同时把餐厅\"南门可进\"证伪、新增连续 nav_failed 的换轴规则、补入验证成功的南侧绕行走廊与出生屋最优开局产出。"
+      "summary": "Gen 90 暴露了攻略最大的一个空白：所有逃跑规则都是按室外写的（看罗盘净空），而近三代死亡全部发生在室内。室内 clearDist 量的只是墙内可走距离，走廊越空越长反而僵尸越多；真正的出口要靠 doors 列表里的 open:true 门。同时 loot_building 的 4.5m 停手回报被我当成\"继续\"…"
     },
     "knowledge/gen85_fieldnotes.md": {
       "version": 3,
