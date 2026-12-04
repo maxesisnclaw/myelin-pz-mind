@@ -157,9 +157,9 @@
       "summary": "Gen99 死于前代攻略未覆盖的两个缺口：①据点已完备仍外出探路，被 point_blank_escape 链式放逐 2758 格；②被推进 small storage 后屋内挤入 5 只僵尸仍在 peel，2 分钟内 8 处咬伤。把这两条并入开局必读，并新增「看到强武器≠能拿到」一条。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen93 D1 12:20-13:26 血满零伤却因连续 peeled 中断漂移约 100 格，最终离目标更远。这是 evade 漂移之外的第二类漂移（物理推挤），已有文档未覆盖，且解法（先清掉 15m 内追兵再移动）经本代 5 次零伤实战验证有效。"
+      "summary": "Gen99 用 2758 格位移和一条命验证：point_blank_escape 护栏连续触发会造成净位移为零的链式放逐；且在室内 peel_retreat 没有让位空间，是必死动作。原文档只覆盖开阔地 peeled 漂移，缺少「护栏漂移」与「屋内禁 peel」两条，需补入。"
     },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
