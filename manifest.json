@@ -175,6 +175,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen92 全代最致命失误：nav_goto+onThreat:evade 导致约 200 格无意义漂移、3 小时零收益，最终被推入镇中心尸巢边缘围死（6 处咬伤）。此循环与既有 nav_head_beats_nav_goto 互补，必须沉淀为独立警示文档。"
+    },
+    "knowledge/gen92_loot_and_shelter_map.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen92 现场实测产物：确认门窗皆开的可用掩体建筑及其具体物资坐标、验证锁死仓库（含四门全锁/无砸门选项）永久无解、标记东侧/东南整片空区。这些都是坐标级可复用情报，下一代可直接取用，避免重演两天攻坚失败的浪费。"
     }
   }
 }
