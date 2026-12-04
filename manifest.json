@@ -101,11 +101,6 @@
       "revertCount": 0,
       "summary": "Gen 90 暴露了攻略最大的一个空白：所有逃跑规则都是按室外写的（看罗盘净空），而近三代死亡全部发生在室内。室内 clearDist 量的只是墙内可走距离，走廊越空越长反而僵尸越多；真正的出口要靠 doors 列表里的 open:true 门。同时 loot_building 的 4.5m 停手回报被我当成\"继续\"…"
     },
-    "knowledge/gen85_fieldnotes.md": {
-      "version": 3,
-      "revertCount": 0,
-      "summary": "Gen 86 在同一栋出生屋复核，推翻了 Gen 85 笔记里两条会误导下一代的结论：①z1 的「宝库清单」（金属管/猎狐步枪）是随机掉落而非固定内容；②「出生屋够开局 1 天，不用急着出门」与两代都翻不出背包的事实冲突，应改为拿完武器+敷料就离开。同时补入南侧农田空白区与学校外围尸群的新情报。"
-    },
     "knowledge/gen86_fieldnotes.md": {
       "version": 1,
       "revertCount": 0,
