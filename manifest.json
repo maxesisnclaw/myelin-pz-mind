@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 7,
+      "version": 8,
       "revertCount": 0,
-      "summary": "Gen 79 黑盒轨迹提供了两条新的机制事实：1) nearestZombies 会把 live:false 的尸体照样列为 standing，真实威胁要看 control.pocket.live；2) 抢身体是双向的，我的调用会 abort reflex，reflex 又会在同一帧抢回，导致该帧位移为 0。同时记录…"
+      "summary": "Gen 80 黑盒轨迹暴露了两条此前没记录的引擎事实：(1) bandage/transfer 等排队动作在 reflex guard 触发 peel_retreat 时会被整队 cancelled，5 轮 15 个包扎动作全部取消，这是本代直接死因；(2) containers 扫描 includeVehicles…"
     },
     "knowledge/survival_playbook.md": {
       "version": 19,
