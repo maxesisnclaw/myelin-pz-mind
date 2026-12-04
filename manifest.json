@@ -115,6 +115,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen 87 用命测绘出镇中开阔地（x2000-2075, y5990-6120）doors=0/containers=0 且是跟随型尸群猎场，并首次量化了\"peel_retreat 连续 30 秒净位移<3 格即已失效\"的判据；同时确认了几个可进屋点与站定包扎的成功模式，需要沉淀给下一代。"
+    },
+    "knowledge/gen88_fieldnotes.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen 88 的死因是决策优先级错误（有 8 米净空窗口却去移动而不是包扎），并将之前攻略里\"餐厅南门可进\"的结论证伪，同时沉淀了出生屋→镇西南的验证路线与 loot_building 漏拿长杆武器的问题。"
     }
   }
 }
