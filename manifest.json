@@ -195,6 +195,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen97 用一小时实测确认冷冻肉放灶台不会变熟，并复核了「开火必须守着」和「灌满要贴身站」两条操作细节，这些都能让后来者少烧焦一顿肉、少浪费一个上午。"
+    },
+    "knowledge/corner_trap_use_the_window.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen97 与 Gen98 死因同型：身体在角落里被 peel_retreat 来回抖动，pocket 递增，而同一份现场快照里就写着 5 米外有「开/可翻」的窗。现有 evade/peeled 两篇文档只讲开阔地让位与先清追兵，缺「无退路时位置优先、门窗即出口」这条可判定规则，导致连续两代在同一处犯错。用本代最后 …"
     }
   }
 }
