@@ -245,11 +245,6 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D2 在护栏 point_blank_escape 死锁中，nav_goto/nav_head/nav_approach/combat_stance/sleep 全部失效或返回 stale，最后用 interact_menu 查世界菜单拿到 onWalkTo(\"移动至\")，再 interact_invo…"
-    },
-    "knowledge/scratch_infection_is_death_sentence.md": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "本世 D3 14:35 起被三处抓伤感染，血从 94% 匀速掉到 9%，全程 bleeding:false，9 次 bandage 排队全部被护栏意图覆盖而未执行。这是\"抓伤=死刑倒计时\"与\"bandage 队列被 combat_stance 覆盖\"两条机制事实的首个完整实测记录，对后续世代价值极高。"
     }
   }
 }
