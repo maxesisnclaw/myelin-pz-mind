@@ -132,9 +132,9 @@
       "summary": "Gen 91 黑盒轨迹显示：颈部等多处流血长达 7 分钟、血 91%→1%，背包里 8 条干净敷料一次 bandage 都没调用，而期间有两次 3.5m 内 0 只的完美包扎窗口被用于下发连续失败（4 次 nav_failed）的 nav_head。这与 Gen 88/Gen 90 是同一死法，说明规则被埋在长攻略里…"
     },
     "knowledge/town_geography_and_skip_list.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen104 全代被 peel 推到东侧空街区致死，补测了 x2200–2450 一带 doors=0/containers=0 的死亡区，并记录东侧唯一可进建筑（48号车库 bldg 6473958824083496，货架有金属棒/棘轮扳手/羊角锤）与 43 号楼床位位置，供下一代决定「能不能往东走」时有据可依。"
+      "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
     "knowledge/evade_drift_death_loop.md": {
       "version": 1,
