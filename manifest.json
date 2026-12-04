@@ -97,9 +97,9 @@
       "summary": "Gen 84 死于学校门厅，黑盒轨迹证明 control.pocket 与摘要「威胁/最近Xm」在大建筑内部会系统性漏报同房间追兵（摘要 21.4m 时原始数据为 2.39m 同房间 targetsPlayer）。同时记录 clear_pocket 的 fuseReason too_many:3 降级、原地被 pee…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 25,
+      "version": 26,
       "revertCount": 0,
-      "summary": "Gen 86 暴露出三个前代攻略没覆盖的判定错误：①pocket 里的 id 稳定性可以区分「驻扎型」与「跟随型」尸群，跟随型走 45 格也甩不掉，只能进建筑或短跑；②3.5m 内 ≥3 只时 bandage 成功率为 0，下包扎只是浪费逃生时间；③sectors 净空 ≠ 有资源，选方向必须看 containers…"
+      "summary": "Gen 87 死于在无门开阔地被跟随型尸群遛死，\"回出生屋\"这个既定计划直接导致走进猎场。需要把「被追时的动作排序」升级为 playbook 的独立铁律（§0.0f），并补入量化失效判据、doors=0/containers=0 的最强地理判据、以及车库储物间与餐厅两个已验证可进屋点。"
     },
     "knowledge/gen85_fieldnotes.md": {
       "version": 3,
