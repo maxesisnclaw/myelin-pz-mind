@@ -220,6 +220,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D2 实测：被动僵尸让 clear_pocket 返回 calm 击杀 0，而主动靠近到 2m 内会触发 point_blank_escape 把人顶出屋外。此前知识库只有\"有追兵先清\"的一面，缺\"不要自己制造追兵\"这一半，导致本世白白冒险 18 分钟。"
+    },
+    "knowledge/bandage_beats_skill_near_zombies.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D2 实测：care_self{first_aid} 因 1.8m 内有僵尸而两次返回\"包扎=否\"，导致角色在护栏卡死的一格上流血 24 分钟（96%→91%）。直接调 bandage{emergency:true} 则无条件成功。这补上了 bleed_bandage_now.md 的一个致命缺口——它…"
     }
   }
 }
