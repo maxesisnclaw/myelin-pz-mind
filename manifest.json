@@ -140,6 +140,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen91 用整整两天找不到背包（民宅搜不出、危险区进不去），最后发现用一块窗帘布右键「制作窗帘布挎包」就能直接得到 capacity 10 / 减重 50% 的可装备背包（canBeEquipped: base:back）。这是打破前期搬运死循环的关键配方，任何一代开局都用得上，必须沉淀。"
+    },
+    "knowledge/base_water_fixtures.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen91 D2 实测出生屋楼上卫生间/厨房有 3 个 state=有水 的水源设施，这是长期据点的核心价值，前几代从未记录。沉淀为据点选址检查清单，供后续世代直接复用。"
     }
   }
 }
