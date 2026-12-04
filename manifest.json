@@ -152,9 +152,9 @@
       "summary": "D2 亲测废车场三个分区的 containers 与 doors 全为 0，属纯空地；把它写成明确的「跳过类地标」清单和判定规则（doors=0 即露天），避免下一代再浪费时间跑往返。"
     },
     "knowledge/nav_head_beats_nav_goto.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "D2 回程连续多次 nav_goto nav_failed 且坐标零位移，改用 nav_head 后四次全部成功走完 40+ 格。把「开阔地用 nav_head、建筑内用 nav_goto」的分工和失败后的接手流程沉淀为可复用规律。"
+      "summary": "Gen 91 最后四分钟 nav_head 在摘要显示「净空 20 格」的北方向连续 4 次 nav_failed、净位移不到 10 格，同期血流致死。说明之前的结论只适用于真正开阔地，需要补充反面边界与「同一方向最多试 2 次」「有流血时钟时移动只试 1 次」的硬规则。"
     },
     "knowledge/grocery_highest_calorie_loot.md": {
       "version": 1,
