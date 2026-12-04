@@ -120,6 +120,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen 88 的死因是决策优先级错误（有 8 米净空窗口却去移动而不是包扎），并将之前攻略里\"餐厅南门可进\"的结论证伪，同时沉淀了出生屋→镇西南的验证路线与 loot_building 漏拿长杆武器的问题。"
+    },
+    "knowledge/gen90_fieldnotes.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen 90 提供了两条互斥的重要情报：(1) 实证 buildingId 37 小学+食堂一体楼可从南侧低栅栏进入且食堂食物极肥，推翻 Gen 88「永久放弃」的结论；(2) 致死原因是 loot_building 的 4.5m 停手窗口被我当成继续前进的信号，往走廊深处跑，而右侧 1 米处就有一扇 open:tr…"
     }
   }
 }
