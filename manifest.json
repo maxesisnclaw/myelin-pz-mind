@@ -165,6 +165,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen 91 黑盒轨迹显示：颈部等多处流血长达 7 分钟、血 91%→1%，背包里 8 条干净敷料一次 bandage 都没调用，而期间有两次 3.5m 内 0 只的完美包扎窗口被用于下发连续失败（4 次 nav_failed）的 nav_head。这与 Gen 88/Gen 90 是同一死法，说明规则被埋在长攻略里…"
+    },
+    "knowledge/town_geography_and_skip_list.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "把三代累积的地理情报合并成一张可直接查的表：跳过类目标（废车场/锁死的邻居/超 100 格单日目标）、六个已确认雷区的精确坐标（新增学校西南建筑死角）、以及已验证的可用资产。同时纠正学校墙外取货点刷点可变的问题，避免下一代盲目 transfer_item。"
     }
   }
 }
