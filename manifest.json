@@ -152,9 +152,9 @@
       "summary": "Gen104 暴露了一个此前攻略完全没有覆盖的死因：被 peel 推入 doors=0/containers=0 的开阔街区后，第 11b 条的两条活路（peel 朝家、冲进 5 格内的门）同时失效，pocket 从 1 只涨到 8 只只用一帧，最终 8 只贴身咬死。同时新增三条实测结论：①combat_engage…"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "Gen100 死因是前代文档未覆盖的第三层漂移：护栏连续接管期间 L2 的 nav 指令全部被判 stale 丢弃，导致 6 小时内 20+ 次纠正决策全部落空，从据点漂到 doors=0 的空白街区并被咬死。同时新增「回程警惕」——搜刮完成的瞬间是最危险时刻，而非最安全时刻。"
+      "summary": "Gen104 给漂移话题补上第四层：被 peel 推进 doors=0 的开阔地后，A~E 全部解法失效（没门可冲、没屋可进、peel 只会更空），这是唯一必须提前避免的死局。同时记录三条新实测：combat_engage{clear} 在被贴住时 4 次全报「9m 内无可交战僵尸」；sleep 床在别楼会被 gua…"
     },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
