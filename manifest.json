@@ -102,9 +102,9 @@
       "summary": "Gen 86 暴露出三个前代攻略没覆盖的判定错误：①pocket 里的 id 稳定性可以区分「驻扎型」与「跟随型」尸群，跟随型走 45 格也甩不掉，只能进建筑或短跑；②3.5m 内 ≥3 只时 bandage 成功率为 0，下包扎只是浪费逃生时间；③sectors 净空 ≠ 有资源，选方向必须看 containers…"
     },
     "knowledge/gen85_fieldnotes.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen 85 新测绘了西侧民宅据点（1897,6106，好床+活水）与警局/诊所内部结构，并踩出两个新坑：transfer_item 排队期间被 guard 抢断则整批作废；nav_room 在大建筑内常失败需改为 approach+开门+goto。这些是坐标级情报，留给下一代直接用。"
+      "summary": "Gen 86 在同一栋出生屋复核，推翻了 Gen 85 笔记里两条会误导下一代的结论：①z1 的「宝库清单」（金属管/猎狐步枪）是随机掉落而非固定内容；②「出生屋够开局 1 天，不用急着出门」与两代都翻不出背包的事实冲突，应改为拿完武器+敷料就离开。同时补入南侧农田空白区与学校外围尸群的新情报。"
     },
     "knowledge/gen86_fieldnotes.md": {
       "version": 1,
