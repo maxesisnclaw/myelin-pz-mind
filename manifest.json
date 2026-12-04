@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "Gen 83 黑盒轨迹提供了 peel_retreat 失效临界点的硬证据（193 秒零位移），以及主动 nav_goto 迎向追兵会被连续抢占；同时补充咬伤掉血速率与咬伤顶掉绷带的事实。"
+      "summary": "Gen 84 死于学校门厅，黑盒轨迹证明 control.pocket 与摘要「威胁/最近Xm」在大建筑内部会系统性漏报同房间追兵（摘要 21.4m 时原始数据为 2.39m 同房间 targetsPlayer）。同时记录 clear_pocket 的 fuseReason too_many:3 降级、原地被 pee…"
     },
     "knowledge/survival_playbook.md": {
       "version": 22,

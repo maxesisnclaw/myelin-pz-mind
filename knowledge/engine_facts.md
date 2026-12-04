@@ -1,14 +1,27 @@
 # 引擎机制与 L1 技能速查（Bridge 0.7.10 + L1 加固版）
 
-## 0. 核心模型：单动作队列 + 双向抢占
-引擎对身体只有一条执行权，抢占是**双向**的（Gen 79/80/81 黑盒轨迹实测）：
-- **我的调用会抢走 reflex 的身体**：`abort(reflex) combat_stance reason="a new skill took the body"`。
-- **reflex guard 也会抢回我的调用**：`abort(call) ... reason="guard preempted a sustained call"`。
-- 两者在同一帧互相抢 → 那一帧**位移为 0，白扔**。
-- **结论**：`身体:执行中` 或 `control.lastRelease.reason !== "peeled"` 时**不要下指令**，等空闲。
+## 0. 🔴🔴🔴 头号陷阱：`pocket` 与摘要「威胁」行在大建筑内部会系统性漏报（Gen 84 用命换来）
+Gen 84 的死因不是判断失误，是**读错了数**。逐帧证据（D1 12:44–12:52，学校门厅）：
 
-## 0.1 🔴🔴 `peel_retreat` 的失效临界点（Gen 83 实测，全新事实，务必当真）
-Gen 83 的最后一分钟，黑盒轨迹里身体几乎全程在
+| 时间 | 摘要怎么说 | 原始 `state.nearestZombies` 实际 |
+|---|---|---|
+| 12:44 | `威胁:1站立(最近21.5m,3.5m内0只) pocket:0站/0活` | `id7498 dist 2.39 sameRoom:true targetsPlayer:true` |
+| 12:49 | `3站立(最近2.4m, 3.5m内1只)` | 已经在咬了 |
+| 12:51 | 0.5m / 0.8m / 1.1m 三只 | 4 处咬伤，血 100%→69% |
+
+- **`control.pocket` 只统计某类"激活"僵尸**：同房间、`targetsPlayer:true`、2.4 米的追兵可以是 `pocket.live = 0`。
+- **摘要里的「最近 X m」不是全量最近距离**，而是某个子集的首项。它可能显示 21m，真凶在 2m。
+- **`室内安全` / `pocket:0站/0活` 这两个字在大型建筑里等于没有信息**，绝对不许当成"安全"。
+- **唯一可信的判定**：
+  ```
+  inspect_raw state.nearestZombies   → 看有没有 sameRoom:true && targetsPlayer:true
+  ```
+  同房间 + targetsPlayer = **无论摘要写什么，立刻按"贴身"处理**。
+- **推论（实战动作）**：在大建筑里每走 2~3 个房间，或在任何"忽然被 peel"之后，**下钻一次 `nearestZombies`**。
+  Gen 84 整代 105 次 inspect_raw，几乎全在查道具；**真正该查的那一次查晚了**。
+
+## 0.1 🔴🔴 `peel_retreat` 的失效临界点（Gen 83 实测）
+Gen 83 最后一分钟，黑盒轨迹里身体几乎全程在
 `combat_stance peel_retreat {dir:E/SE, distance:12}`，而坐标：
 `(2048.6,6017.6) → (2051.9,6017.2)` —— **193 秒位移不到 1 格**，期间 `3.5m 内站立僵尸` 从 4 涨到 10，
 `health` 从 76% 掉到 3%，`Neck` 由割伤变成**咬伤**（15:59），随后 `ForeArm_R`、`Torso_Upper`、`UpperArm_R` 接连被咬。
@@ -27,12 +40,22 @@ Gen 83 的最后一分钟，黑盒轨迹里身体几乎全程在
 - **反例（Gen 83 中段做对的）**：右侧空地干净时发起 `clear_pocket`，扳手一轮清 3 只、0 伤、耐久 -3。
   **战斗要在你选的时间地点打，绝不在它选的时候打。**
 
-## 0.2 🔴 主动 `nav_goto` 迎向追兵 = 连续被抢占、净位移为负（Gen 83）
-Gen 83 有 7~8 次 `nav_goto` 指令在 1~2 帧内被 `point_blank_escape` 打断
+## 0.1b `clear_pocket` 自己的上限：3 只（Gen 84 实测）
+Gen 84 在门厅下 `clear_pocket {maxEngaged:1}`，`control.combat` 直接返回
+`fuseReason: "too_many:3"`、`phase: peel`、`damageEvents:17`、`newBleedEvents:4`。
+**`fuseReason` 出现 `too_many:N` 就是引擎在说"这个姿态已经降级成逃跑，别指望它打"。**
+看到 `fuseReason` 非空 → 立刻放弃清怪，改走位/进门。
+
+## 0.2 🔴 主动 `nav_goto` 迎向追兵 = 连续被抢占、净位移为负（Gen 83/84）
+Gen 83 有 7~8 次 `nav_goto` 在 1~2 帧内被 `point_blank_escape` 打断
 （`abort(call) nav_goto reason=guard preempted a sustained call`），目标点方向恰好是追兵来的方向。
+Gen 84 更极端：12:36–12:52 连续 **6 次** `nav_goto` 去门口都被 peel 抢断，坐标在 (2076,6175)~(2076,6181) 之间来回抖，
+**16 分钟零净位移**，最后被咬死。
+
 - **规则**：下 `nav_goto` / `travel` 的方向**必须在 `sectors` 里是空的**（该扇区 20 格净空）。
-  摘要里的 `净空[...]` 与 `尸向[...]` 就是用来选方向的，不要凭地标方位硬穿。
-- 被抢占两次以上 = 这条路走不通，**换垂直方向**，别把同一方向再下一遍。
+- **被同一目标点抢断 2 次 = 这条路已经被堵死**（僵尸就在路上），
+  **不要再下第三次**：改成 ①`clear_pocket` 主动清掉路障，或 ②换一个完全不同的方向/出入口。
+- Gen 84 的致命错误正在这里：**门在 1 米外，但僵尸在门和我之间**。这不是"再试一次"能解决的。
 
 ## 0.5 🔴 reflex 的生存上限（Gen 82 实测）
 - **Gen 82**：整代 **L1 技能 0 次、原语 0 次、inspect_raw 0 次、累计移动 0 格**，
@@ -63,7 +86,7 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 |---|---|---|
 | 单处脖子割伤 | **约 -12%/分钟** | Gen 81：86% → 0% 仅 7 分钟 |
 | **6 处咬伤叠加** | **约 -18%/分钟** | Gen 83：75% → 3% 仅 **4 分钟** |
-| 旧攻略估值（3 处 -16%/分钟） | 偏低 | 不要拿 20 分钟当余量 |
+| **4 处咬伤（含脖子+躯干）** | **约 -15%/分钟** | Gen 84：99% → 69% 仅 2 分钟 |
 
 - `state.health` 与 `state.bodyHealth` 是 **0..1 小数**（1 = 100%）。
 - 撤离途中的 `damage` 是**接触伤害**，不是失血 → **撤离本身也在掉血**，别把撤离当安全动作。
@@ -71,11 +94,11 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
   `流血/咬伤`。**被咬之后"包扎"只是止血，不是治疗** —— 唯一有效的治疗是不被咬。
 
 ## 3. `nearestZombies` 与真实威胁
-- `state.nearestZombies` 会保留并不真正威胁的条目；判断实际威胁看 `control.pocket.live` / `active`
-  与 `nearestZombies[].targetsPlayer`。
-- `pocket.walled:true` 的那批（隔墙）才是走位时要注意的。
-- **`nearestStanding` 是决定"能不能站定包扎"的唯一数**（>3m 就包）；
-  **`3.5m 内站立数` 是决定"会不会被围死"的唯一数**（≥3 就立刻走）。
+- `state.nearestZombies` **不是按距离全量排序的可靠清单**，摘要里的"最近 X m"更不可靠（见 §0）。
+- 判断实际威胁**只认两件事**：
+  1. `sameRoom:true && targetsPlayer:true` → 真的在追你，按最近距离算。
+  2. `control.pocket.live / active` 上升 → 已经在打你。
+- **`3.5m 内站立数` 是决定"会不会被围死"的唯一数**（≥3 就立刻走）。
 
 ## 4. 容器与地面扫描的盲区
 - `containers` 返回 `includeVehicles:false`、`includeFloor:false`、`radius:4`。
@@ -91,8 +114,10 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 - **L1 已修复**：`enter_building` 对关着的可翻窗（`climbable:true, open:false`）会直接
   `climb_window {objectKey}`（Bridge 自动走过去、开窗并翻入，等最多 36 帧），可以直接用。
 - **门 `lock:false` 但进不去时**：先 `door_toggle {objectKey}` 开门，再 `nav_goto` 走门内格子（`arrivalRadius:0.4`）。
-- **`nav_approach` 到容器经常 `nav_failed`**：Gen 83 两次接近 5m 外的容器（想拿背包）都失败。
-  容器若是目标，**先确认 3.5m 内无站立僵尸**，或先清掉追兵再来；别在追兵贴身状态下反复 `nav_approach`。
+- **🔴 出去时一定要关门**：Gen 84 学校门厅就是"进去关、出去开着"，结果僵尸源源不断从同一扇门涌进来。
+  `door_toggle {op:"close"}` 是离开任何建筑的最后一个动作。
+- **`nav_approach` 到容器经常 `nav_failed`**：Gen 83 两次、Gen 84 多次接近容器都失败，还会把人甩到室外。
+  容器若是目标，**先确认 3.5m 内无站立僵尸**，别在追兵贴身状态下反复 `nav_approach`。
 
 ## 6. 原语半径（「看得见 ≠ 够得着」）
 | 原语 | 半径 |
@@ -102,20 +127,21 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 | `fixtures`（水源/灯） | 8 格 |
 | `beds` | 16 格 |
 
-## 7. 贴脸抢占的实测行为（Gen 79/80/81/83）
+## 7. 贴脸抢占的实测行为（Gen 79/80/81/83/84）
 - 僵尸进入约 1~2m 触发 `point_blank_escape` → `peel_retreat`，一次漂移 12~40 格，
   方向常与目标相反，会出现 `peel_dir_deflected`。
 - **关键副作用**：撤离是奔跑 → 噪音大 → 引来更多；撤离途中被推挤就会被割伤/咬伤。
 - **因此 `clear_pocket` 必须在 `6~8m` 就发起**；`≤1.5m` 时"打"这个选项已经没了。
-- 在「14~15 只站立」的区域 peel 循环会自我维持、净位移为负 → **换边线，或干脆钻进房子**。
+- **Gen 84 教训（大建筑内）**：在长走廊/门厅里 peel 会把人推回屋内更深处，
+  越 peel 越远离出口。**室内被 peel 两次就必须换策略（清怪 / 换出口），不能靠 peel 走出去。**
 
 ## 8. 8 个 L1 技能速查
 | 技能 | 职责 | 关键行为 |
 |---|---|---|
 | `care_self` | 急救/备敷料/吃喝/灌水 | `mode="prepare"` + `stockTarget`；真实流血时 `>1.8m` 才包 |
-| `exit_building` | 下楼并安全出门 | 只走 `exterior===true` 一楼外门/可翻外窗 |
+| `exit_building` | 下楼并安全出门 | 只走 `exterior===true` 一楼外门/可翻外窗；**大建筑里常报"未发现可通门窗"** |
 | `enter_building` | 挑最近可通门窗进屋 | 支持直接翻关着的可翻窗进屋 |
-| `loot_building` | 逐房搜刮 | 背包>武器>敷料>医疗>饮食；`<4.5m` 有墙外僵尸即中止 |
+| `loot_building` | 逐房搜刮 | 背包>武器>敷料>医疗>饮食；`<4.5m` 有墙外僵尸即中止；**大建筑里 nav 失败率高** |
 | `travel` | 安静赶路（`run:false`） | `<=1.6m` 或 `3.5m` 内 `>=2` 只即中止；**被贴上就被打断** |
 | `combat_engage` | 清怪与脱离 | 前置检查偏严，必要时直接 `combat_stance clear_pocket` |
 | `rest_night` | 关门拉帘睡觉 | 需室内安全；`panic_blocks_sleep` = pain 太高 |
@@ -124,7 +150,7 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 ## 9. 减少废动作与摘要/反射加固
 - 摘要已内联时间/天数/击杀、流血告警、全量体征、最近 3 只僵尸方位与追击状态、`pocket` 计数、
   8 方向净空/尸向扇区、门窗及可进性、`lastRelease` 原因；能用摘要决定的就不下钻。
-  **Gen 83 用了 255 次 `inspect_raw` / 26 分钟 —— 严重过量，标准的 5~10 倍。**
+  **但摘要的「威胁/最近 X m/pocket」在大建筑内部不可信，见 §0。**
 - `reflex/guard.js` 内置 4Hz 紧急止血底线（流血>0 且有干净敷料、室外 >2.5m / 室内 >1.8m、4s 冷却），
   自动触发 `emergency_bleed_bandage`。**这只是底线**（Gen 82 证明仅有 reflex 一分钟就结束）。
 - 想看事件时间线（掉血/推挤/撤离失败）→ **读一次 `control.events`**，别连续 poll `state.health`。
