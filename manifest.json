@@ -195,6 +195,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen93 严格执行了\"先清干净再移动\"却仍被咬死：低伤害武器(螺丝刀0.3-0.7)下 clear_pocket 连续+0杀，16分钟内 pocket 从3站涨到18站，血100%直到最后1分钟才崩。现有 peeled_drift_and_clear_first.md 缺少失效边界，且把教堂误标为好目的地。新增本文…"
+    },
+    "knowledge/climb_window_is_a_walk.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen94 死因与既有全部文档都不同：我 10:55 已经脱离（最近 8m、3.5m 内 0 只），却因为把 9 格外的窗户当逃生口、又发了第二次 climb_window，主动走回 7 站尸群被咬 5 口致死。此前攻略只说\"翻窗要提前\"，没说明 climb_window 是带寻路的步行动作、距离 >2 格即等于自杀…"
     }
   }
 }
