@@ -25,11 +25,14 @@ function containerHighlights(raw) {
     for (let j = 0; j < items.length && j < 24; j += 1) {
       const grade = lib.lootGrade(items[j], raw, lootCtx);
       if (grade === null) continue;
+      const itemId = items[j].id !== undefined && items[j].id !== null && items[j].id !== ""
+        ? "#" + String(items[j].id)
+        : "";
       const entry = {
         tier: grade.tier,
         priority: grade.priority,
         score: grade.score,
-        name: String(items[j].name || items[j].fullType),
+        name: String(items[j].name || items[j].fullType) + itemId,
         where: cKey || loc || "未知容器",
         room: box.room ? String(box.room) : "",
       };
@@ -53,6 +56,19 @@ function containerHighlights(raw) {
   return { count: list.length, highlights };
 }
 
+function hasBandageAction(state) {
+  const actions = Array.isArray(state && state.currentActions) ? state.currentActions : [];
+  for (let i = 0; i < actions.length; i += 1) {
+    const act = actions[i];
+    if (typeof act === "string" && act.indexOf("ISApplyBandage") >= 0) return true;
+    if (act && typeof act === "object") {
+      const tag = String(act.type || act.name || act.action || "");
+      if (tag.indexOf("ISApplyBandage") >= 0) return true;
+    }
+  }
+  return false;
+}
+
 function bodyControlText(raw, state) {
   const intent = raw && raw.control && raw.control.intent;
   const intentTag = intent && typeof intent === "object"
@@ -60,11 +76,34 @@ function bodyControlText(raw, state) {
     : "空闲";
   const queueLen = Array.isArray(state.currentActions) ? state.currentActions.length : 0;
   const base = queueLen > 0 ? intentTag + "(队列" + queueLen + ")" : intentTag;
+  const bandageTag = hasBandageAction(state) ? "[包扎中,勿打断]" : "";
   const lastReason = raw && raw.control && raw.control.lastRelease && raw.control.lastRelease.reason;
   if (base === "空闲" && typeof lastReason === "string" && lastReason !== "") {
-    return base + "(上次:" + lastReason + ")";
+    return base + "(上次:" + lastReason + ")" + bandageTag;
   }
-  return base;
+  return base + bandageTag;
+}
+
+function nearestBedBit(raw, isOutside) {
+  if (isOutside) return "";
+  const beds = raw && raw.beds && Array.isArray(raw.beds.beds) ? raw.beds.beds : [];
+  if (beds.length === 0) return "";
+  let best = null;
+  let bestInside = false;
+  let bestDist = Infinity;
+  for (let i = 0; i < beds.length; i += 1) {
+    const b = beds[i];
+    if (!b || typeof b !== "object" || !b.objectKey) continue;
+    const inside = b.inside !== false;
+    const dist = lib.numOf(b.distance, 999);
+    if (best === null || (inside && !bestInside) || (inside === bestInside && dist < bestDist)) {
+      best = b;
+      bestInside = inside;
+      bestDist = dist;
+    }
+  }
+  if (!best) return "";
+  return "床[" + best.objectKey + "(" + Math.round(bestDist) + "m," + (best.bedType || "bed") + ")]";
 }
 
 function injuryPartSummary(state) {
@@ -215,7 +254,8 @@ export function project(raw) {
     " | 身体:" + bodyCtrl
   );
   parts.push(
-    "血" + hp + "% 体" + endurancePct + "% 疲" + fatiguePct + "% 饥" + hungerPct + "% 渴" + thirstPct + "% 负" + weight + "/" + maxWeight
+    "血" + hp + "% 体" + endurancePct + "% 疲" + fatiguePct + "% 饥" + hungerPct + "% 渴" + thirstPct + "% 负" + weight + "/" + maxWeight +
+    (pain > 0 ? " 痛" + pain + "%" : "")
   );
 
   const wepText = weapon
@@ -245,13 +285,23 @@ export function project(raw) {
       const zDir = lib.dirBetween(pos.x, pos.y, zItem.x, zItem.y);
       return zDir + roundOne(zItem.dist) + "m" + (zItem.targetsPlayer ? "(追)" : "") + (zItem.knockedDown ? "(倒)" : "");
     });
+    const sbExtra = threats.sameBuildingWalled > 0
+      ? " 同栋隔墙" + threats.sameBuildingWalled + "只(最近" + roundOne(threats.nearestSameBuildingWalledDist) + "m)"
+      : "";
     parts.push(
       "威胁:" + threats.standing.length + "站立(最近" + roundOne(threats.nearestStandingDist) + "m,3.5m内" +
       threats.standingWithin(3.5) + "只) 最近[" + nearDetails.join(",") + "]" +
+      sbExtra +
       (threats.walledCount > 0 ? " 墙外" + threats.walledCount : "") + outTag + pocketTag
     );
+  } else if (threats.sameBuildingWalled > 0) {
+    const sbText = "同栋隔墙" + threats.sameBuildingWalled + "只(最近" + roundOne(threats.nearestSameBuildingWalledDist) + "m)";
+    const otherWalled = threats.walledCount - threats.sameBuildingWalled;
+    const otherTag = otherWalled > 0 ? " 墙外" + otherWalled + "只" : "";
+    parts.push("威胁:" + sbText + otherTag + outTag + pocketTag);
   } else if (threats.walledCount > 0 || outdoorNear6 > 0) {
-    parts.push("威胁:室内安全(墙外" + threats.walledCount + "只" + outTag + ")" + pocketTag);
+    const label = indoorSafe ? "室内安全" : "墙外警戒";
+    parts.push("威胁:" + label + "(墙外" + threats.walledCount + "只" + outTag + ")" + pocketTag);
   } else {
     parts.push("威胁:无" + pocketTag);
   }
@@ -265,6 +315,8 @@ export function project(raw) {
     : [];
   const envBits = [];
   if (boxes.count > 0) envBits.push("容器" + boxes.count + (boxes.highlights.length > 0 ? " 高价值[" + boxes.highlights.join(",") + "]" : ""));
+  const bedBit = nearestBedBit(safeRaw, pos.isOutside);
+  if (bedBit) envBits.push(bedBit);
   if (extDoors.length > 0) envBits.push("门窗[" + extDoors.join(",") + "]");
   else if (doors.length > 0) envBits.push("可通门窗" + doors.length);
   for (let i = 0; i < sectorBits.length; i += 1) envBits.push(sectorBits[i]);

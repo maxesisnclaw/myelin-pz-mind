@@ -1,7 +1,7 @@
 // 路线 A 唯一反射层：仅守 4 条最薄物理底线，绝不越权抢方向盘。
 const POINT_BLANK_DIST = 1.5;
 const SLEEP_SAFE_DIST = 3.5;
-const BLEED_BANDAGE_COOLDOWN_TICKS = 16;
+const BLEED_BANDAGE_COOLDOWN_TICKS = 32;
 const guardState = { ticks: 0, lastBleedTick: -999 };
 
 function isBandagingNow(state) {
@@ -54,12 +54,14 @@ export function step(view, raw, mem) {
     };
   }
 
-  // 4. 紧急止血反射（安全距离内有流血伤口且有干净敷料，4s 冷却）
-  if (!combatActive && lib.woundSummary(safeRaw).bleeding > 0 && lib.countCleanBandages(safeRaw) > 0) {
+  // 4. 紧急止血反射（无活跃意图且安全距离内有流血伤口且有干净敷料，8s 冷却，不强行打断）
+  if (!intent && lib.woundSummary(safeRaw).bleeding > 0 && lib.countCleanBandages(safeRaw) > 0) {
     const state = safeRaw.state && typeof safeRaw.state === "object" ? safeRaw.state : {};
     if (!isBandagingNow(state)) {
       const pos = lib.playerPos(safeRaw);
-      const safeDistOk = pos.isOutside ? threats.nearestStandingDist > 2.5 : threats.nearestStandingDist > 1.8;
+      const safeDistOk = pos.isOutside
+        ? (threats.nearestStandingDist > 7.5 && threats.chasingWithin(9) === 0)
+        : threats.nearestStandingDist > 2.5;
       const lastMemBleed = mem && typeof mem === "object" && Number.isFinite(Number(mem._lastBleedBandageGuardTick))
         ? Number(mem._lastBleedBandageGuardTick)
         : -999;
@@ -68,7 +70,7 @@ export function step(view, raw, mem) {
         guardState.lastBleedTick = tickNow;
         if (mem && typeof mem === "object") mem._lastBleedBandageGuardTick = tickNow;
         return {
-          interrupt: true,
+          interrupt: false,
           reason: "emergency_bleed_bandage",
           action: { name: "bandage", params: { emergency: true } },
         };
