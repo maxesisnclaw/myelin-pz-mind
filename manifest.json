@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 9,
+      "version": 10,
       "revertCount": 0,
-      "summary": "Gen 81 黑盒轨迹给出四条此前不准确的引擎事实：(1) 单处脖子割伤失血约 -12%/分钟，86%→0% 仅 7 分钟，旧值 -5.5%/分钟严重低估了要害伤口的致命速度；(2) 僵尸贴近到 1.0-1.2m 时 guard 的 point_blank_escape 会先抢走身体，clear_pocket 的有效…"
+      "summary": "Gen 82 提供了关于 reflex-only 生存能力上限的关键事实：0 次技能/原语/检查的情况下，reflex 能在 60 秒内打出 9 杀，但最终仍被围死；同时出生点可能直接落在尸群里。把这两点写进引擎事实，供下一代开场即决策。"
     },
     "knowledge/survival_playbook.md": {
       "version": 21,
