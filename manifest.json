@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 10,
+      "version": 11,
       "revertCount": 0,
-      "summary": "Gen 82 提供了关于 reflex-only 生存能力上限的关键事实：0 次技能/原语/检查的情况下，reflex 能在 60 秒内打出 9 杀，但最终仍被围死；同时出生点可能直接落在尸群里。把这两点写进引擎事实，供下一代开场即决策。"
+      "summary": "Gen 83 黑盒轨迹提供了 peel_retreat 失效临界点的硬证据（193 秒零位移），以及主动 nav_goto 迎向追兵会被连续抢占；同时补充咬伤掉血速率与咬伤顶掉绷带的事实。"
     },
     "knowledge/survival_playbook.md": {
       "version": 22,
