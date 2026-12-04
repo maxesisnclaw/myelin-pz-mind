@@ -190,6 +190,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen93 D1 12:20-13:26 血满零伤却因连续 peeled 中断漂移约 100 格，最终离目标更远。这是 evade 漂移之外的第二类漂移（物理推挤），已有文档未覆盖，且解法（先清掉 15m 内追兵再移动）经本代 5 次零伤实战验证有效。"
+    },
+    "knowledge/clear_has_a_ceiling.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen93 严格执行了\"先清干净再移动\"却仍被咬死：低伤害武器(螺丝刀0.3-0.7)下 clear_pocket 连续+0杀，16分钟内 pocket 从3站涨到18站，血100%直到最后1分钟才崩。现有 peeled_drift_and_clear_first.md 缺少失效边界，且把教堂误标为好目的地。新增本文…"
     }
   }
 }
