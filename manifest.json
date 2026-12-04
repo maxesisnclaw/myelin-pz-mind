@@ -97,9 +97,9 @@
       "summary": "Gen 84 死于学校门厅，黑盒轨迹证明 control.pocket 与摘要「威胁/最近Xm」在大建筑内部会系统性漏报同房间追兵（摘要 21.4m 时原始数据为 2.39m 同房间 targetsPlayer）。同时记录 clear_pocket 的 fuseReason too_many:3 降级、原地被 pee…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 26,
+      "version": 27,
       "revertCount": 0,
-      "summary": "Gen 87 死于在无门开阔地被跟随型尸群遛死，\"回出生屋\"这个既定计划直接导致走进猎场。需要把「被追时的动作排序」升级为 playbook 的独立铁律（§0.0f），并补入量化失效判据、doors=0/containers=0 的最强地理判据、以及车库储物间与餐厅两个已验证可进屋点。"
+      "summary": "Gen 88 证明七代以来的真正死因是\"决策优先级\"：有 4 条敷料、有 8 米净空窗口，却把包扎排在移动之后，颈部流血 3 分钟流死。同时把餐厅\"南门可进\"证伪、新增连续 nav_failed 的换轴规则、补入验证成功的南侧绕行走廊与出生屋最优开局产出。"
     },
     "knowledge/gen85_fieldnotes.md": {
       "version": 3,
