@@ -152,9 +152,9 @@
       "summary": "Gen95 实测出一栋比原文档更实用的据点（东侧八房间大屋：可翻窗进入、有 averageBed、三处有水的水槽、门窗关好后墙外 14 只也进不来），并确认其二楼货架的管钳被锁门永久封死（6 次导航失败）。同时用三次血证定出镇心尸群边界 x≈2110，这是决定去哪搜刮最关键的坐标事实。这些坐标级情报必须能被下一代直接…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "Gen99 死于前代攻略未覆盖的两个缺口：①据点已完备仍外出探路，被 point_blank_escape 链式放逐 2758 格；②被推进 small storage 后屋内挤入 5 只僵尸仍在 peel，2 分钟内 8 处咬伤。把这两条并入开局必读，并新增「看到强武器≠能拿到」一条。"
+      "summary": "Gen100 的死因链是：搜刮成功后直线返程 → 被追兵 peel 顶离 → 连续 20+ 次 nav 指令被 stale 拒绝（前代文档未覆盖这一层）→ 漂进 doors=0 空白街区 6 小时 → 咬伤 7 处敷料未用。同时补入「体力<30% 不要 clear」和「据点内长时间干等会烧掉白天窗口」两条实测。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 3,
