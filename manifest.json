@@ -205,6 +205,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 用三轮搜刮实测证明：loot_building 的武器门槛(weaponScore>=0.33且必须比现有武器高1.1倍)会漏掉剔骨刀/面包刀这类可用武器，以及开罐器/过滤器等长期硬通货，此时应直接 inspect_raw containers.containers 全量看一遍（一次调用换回10个容器清…"
+    },
+    "knowledge/go_out_only_when_none_targets_you.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D2 用一趟零伤零杀的 40 格往返，暴露出此前七代一直在用错出门判据：所有文档只看「站立几只」「门外6格0只」，但这两个数字在「15只全部未追踪」和「14只正在围我」时几乎一样。真正可出门的信号是 state.nearestZombies 里 targetsPlayer:true 的数量为 0、且最近…"
     }
   }
 }
