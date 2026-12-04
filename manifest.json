@@ -116,11 +116,6 @@
       "revertCount": 0,
       "summary": "Gen91 D2 实测出生屋楼上卫生间/厨房有 3 个 state=有水 的水源设施，这是长期据点的核心价值，前几代从未记录。沉淀为据点选址检查清单，供后续世代直接复用。"
     },
-    "knowledge/junkyard_is_empty.md": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "D2 亲测废车场三个分区的 containers 与 doors 全为 0，属纯空地；把它写成明确的「跳过类地标」清单和判定规则（doors=0 即露天），避免下一代再浪费时间跑往返。"
-    },
     "knowledge/nav_head_beats_nav_goto.md": {
       "version": 2,
       "revertCount": 0,
