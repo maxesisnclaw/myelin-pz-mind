@@ -7,6 +7,22 @@
   - **18:00 之前必须已经在室内并关好门窗**；夜间只做一件事：睡觉或蹲守到天亮。
   - **严禁在安全屋原地空转刷天数**；同样**严禁夜间赶路**（Gen 77–78 连续两代死在夜行）。
 
+## 0.5 🔴 开场 30 秒协议（Gen 82 用命换来：1 分钟、9 杀、**0 个指令**）
+> **Gen 82 的死法**：存活约 60 秒，杀 9 只僵尸，但整代 **L1 技能 0 次、原语 0 次、inspect_raw 0 次、
+> 移动 0 格**。也就是说这一代从头到尾没有做过任何一个决策 —— 身体全靠 reflex 自动应战，
+> 在出生点被一群僵尸轮流咬死。**这是本系列最便宜的死亡：不是打输的，是没开始打。**
+
+- **硬规则：开局前 3 秒必须出现第一个工具调用**（技能或原语，二选一都要动手）：
+  1. `perception`/摘要已有信息，**先看三件事**：`nearestStanding`、`pocket.live`、手上有没有武器。
+  2. `pocket.live ≥ 3` 或 `nearestStanding ≤ 3m` → **不要试图清场**：
+     - 有 5 格内可通门/可翻窗 → `enter_building`（或直接 `climb_window`）进屋关门，**这是唯一正解**。
+     - 没有门窗 → `travel {run:false}` 沿最空扇区走，**绝不奔跑**，40~60 格后追兵会掉到 20m+。
+  3. `pocket.live ≤ 2` 且 `nearestStanding ≥ 5m` → 立刻 `combat_stance {stance:"clear_pocket", params:{maxEngaged:1, staminaFloor:0.3}}`。
+  4. 身边干净（`nearestStanding > 8m`）→ **马上做生产动作**，不要站着：`care_self {mode:"prepare", stockTarget:4}` → `loot_building`。
+- **不许用「先想清楚」当理由空转**：想一步、做一步，动作失败再换，比零动作强 100 倍。
+- **不要指望 reflex 替你打完整场**：reflex 只在贴身时自保（peel_retreat / point_blank_escape），
+  它能保命几秒，**但不会给你武器、不会带你进屋、不会包扎**。9 杀的代价是 60 秒内被围死。
+
 ## 1. 🔴 第一铁律：只要在流血，包扎就是当前唯一的任务（Gen 80 + Gen 81 两代用命换来）
 > **Gen 81 的死法（11 分钟，day1 11:54）**：100% 血、7 条干净敷料、撬棍在手；
 > 被一只僵尸在贴身处割伤**脖子**，血从 86% → 0% 用了 **7 分钟**，
@@ -50,6 +66,7 @@ Gen 81 统计：总时长约 11 分钟，**室外 72%、静止发呆 56%**、移
    而 `state.bodyHealth` 已是新角色的 1.0、`injuries` 为空。**换代后先 `inspect_raw state`（health/injuries/equippedWeapon）
    再决定要不要急救**，别对着幻影伤口下 bandage（会返回 `no_wounds`）。
 5. 没背包时**不要做 100 格以上的跨镇长途**；第 2 天起、有包有武器再谈地标。
+6. **出生点如果在尸群里（Gen 82）**：先用 1 格位移换到门边/窗边，再进楼；**不要站在原地连打**。
 
 ## 4. 战斗：发起时机比武器更重要（Gen 81）
 - **正确**：`6~8m` 就主动 `combat_stance {stance:"clear_pocket", params:{maxEngaged:1, staminaFloor:0.3}}`，
@@ -57,14 +74,17 @@ Gen 81 统计：总时长约 11 分钟，**室外 72%、静止发呆 56%**、移
 - **错误的**：等僵尸贴到 1.1~1.5m 才想起打 → guard 的 `point_blank_escape` 会**先抢走身体**变成 `peel_retreat`，
   你在撤离的混战里被割伤（Gen 81 脖子伤口就是这么来的）。**`≤1.5m` 时你已经失去了"打"的选项。**
 - **不打**：`3.5m 内 ≥2~3 只`、`0.2m 被 5~7 只包夹`、体力 <30%、正在流血未包扎。
+- **Gen 82 反证**：靠 reflex 在尸群里连续应战 → 60 秒 9 杀后仍被咬死。
+  **多杀几只不等于安全**，只有「断视线 + 关上门」才等于安全。
 - 想脱离就干脆脱离：`combat_engage {mode:"peel", dir:...}`；点了 `clear` 又中途被 reflex 抢走 = 白扔时间。
 
 ## 5. 进楼前的检查（Gen 80 教训，仍然有效）
 - `doors.doors`：`barricaded:true` 或 `locked:true` 且无钥匙/撬棍、`climbable:false` → **这栋进不去，立刻放弃，别绕墙**。
 - 有戏条件：存在 `exterior:true && (open:true || locked:false || climbable:true)`。
 - **注意 `enter_building` 会漏掉"关着的可翻窗"**：Gen 81 就是锁门 + 可翻窗（`climbable:true, open:false`），
-  `enter_building` 报"未能进入"，直接 `call_syscall climb_window {objectKey}` 一次就进去了。
-  **看到 `climbable:true` 先 `climb_window`，别指望 enter_building。**
+  报"未能进入"，直接 `call_syscall climb_window {objectKey}` 一次就进去了。
+  看到 `climbable:true` 先 `climb_window`，别指望 enter_building。
+- 门 lock:false 时先 `door_toggle` 开门，再 `nav_goto` 精确走到门内格子（`arrivalRadius:0.4`）（Gen 82 笔记验证）。
 
 ## 6. 目标地点价值排序（Gen 80/81 两次实测修正）
 | 地点 | 评价 |
@@ -73,7 +93,7 @@ Gen 81 统计：总时长约 11 分钟，**室外 72%、静止发呆 56%**、移
 | 消防局 / 警局 | ⭐⭐⭐⭐⭐ 真武器（斧/撬棍/警棍），但远，要有背包武器后再去 |
 | 超市 / 学校 | ⭐⭐⭐⭐ 食物、大书包；人流量大，尸也多 |
 | 诊所 | ⭐⭐⭐ 绷带/止痛药，但远 |
-| **废车场/汽修** | ⛔ **两次实测都白跑，不要再专程去**：`containers` 半径 4 且 `includeVehicles:false`，车里的东西根本扫不到；Gen 81 走到 `junkyard-10 (2278,6130)` 附近实测 **0 个容器、0 扇门窗**（只有空旷场地），还白白在途中被追兵割伤。除非顺路 20 格内且有重武器，否则跳过 |
+| **废车场/汽修** | ⛔ **两次实测都白跑，不要再专程去**：`containers` 半径 4 且 `includeVehicles:false`，车里的东西根本扫不到；Gen 81 走到 `junkyard-10 (2278,6130)` 附近实测 **0 个容器、0 扇门窗**，还白白在途中被追兵割伤。除非顺路 20 格内且有重武器，否则跳过 |
 
 ## 7. 效率：别用 `inspect_raw` 代替动作
 - Gen 81：11 分钟 96 次 `inspect_raw`、19 次 L1 技能、10 次原语 —— **查得比做得还多**。
@@ -83,6 +103,7 @@ Gen 81 统计：总时长约 11 分钟，**室外 72%、静止发呆 56%**、移
 - `身体:执行中` 或 `lastRelease.reason !== "peeled"` 时不下指令；一旦空闲**立刻**做下一件事，不许站着发呆。
 
 ## 8. 决策自查清单（每 10 秒默问一遍）
+- **我这 10 秒里有没有下过任何一个动作？** 没有 → 立刻下（Gen 82 全程零动作，1 分钟就死了）。
 - **我在流血吗？** → 在流就只做一件事：确认 3m 净空 → `bandage` → 等包上。
 - 我拿到敷料了吗？用掉了吗？（拿到≠用掉，Gen 81 就死在这条）
 - 这一步会不会让我进到"被咬/被割"的距离？→ 会就换成进建筑。
