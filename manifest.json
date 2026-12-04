@@ -107,9 +107,9 @@
       "summary": "Gen91 在西北城区耗费 1.5 小时零战果，但有极高价值的第一手情报：书店技能书库存清单、尸群密度递增机制、正确的进楼打法、以及从出生屋到该区的安全通道坐标。这些结论能直接让下一代少走弯路。"
     },
     "knowledge/bag_crafting_breakthrough.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen91 用整整两天找不到背包（民宅搜不出、危险区进不去），最后发现用一块窗帘布右键「制作窗帘布挎包」就能直接得到 capacity 10 / 减重 50% 的可装备背包（canBeEquipped: base:back）。这是打破前期搬运死循环的关键配方，任何一代开局都用得上，必须沉淀。"
+      "summary": "原文只有\"做包\"这一个用途，没说清布料该怎么分配。Gen98 实测：一块窗帘布撕开能出 10 条干净敷料（远比撕衣服高效），且屋内通常就有两块布；同时确认急救箱、钥匙圈这类带 bag 字段但无 canBeEquipped 的容器 wear_item 穿不上。补上这两点能让新世代开局 30 分钟就把包和敷料都备齐。"
     },
     "knowledge/base_water_fixtures.md": {
       "version": 1,
