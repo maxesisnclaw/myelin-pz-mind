@@ -32,12 +32,11 @@ export function* run(params, ctx) {
       }
       for (let i = 0; i < candidates.length && i < 3; i += 1) {
         const entry = candidates[i];
-        const standX = typeof entry.outsideX === "number" ? entry.outsideX : entry.x;
-        const standY = typeof entry.outsideY === "number" ? entry.outsideY : entry.y;
-        yield ctx.call("nav_approach", { x: standX, y: standY, z: entry.z, run: false, threatGuard: true });
-        if (!lib.playerPos(ctx.raw() || {}).isOutside) break;
-
         if (entry.type === "door") {
+          const standX = typeof entry.outsideX === "number" ? entry.outsideX : entry.x;
+          const standY = typeof entry.outsideY === "number" ? entry.outsideY : entry.y;
+          yield ctx.call("nav_approach", { x: standX, y: standY, z: entry.z, run: false, threatGuard: true });
+          if (!lib.playerPos(ctx.raw() || {}).isOutside) break;
           if (entry.locked && !entry.open) yield ctx.call("door_toggle", { objectKey: entry.objectKey, op: "unlock" });
           if (!entry.open) yield ctx.call("door_toggle", { objectKey: entry.objectKey, op: "open" });
           if (typeof entry.insideX === "number" && typeof entry.insideY === "number") {
@@ -46,9 +45,8 @@ export function* run(params, ctx) {
             yield ctx.call("nav_enter", { x: entry.x, y: entry.y, run: false, threatGuard: true });
           }
         } else {
-          if (!entry.open) yield ctx.call("door_toggle", { objectKey: entry.objectKey, op: "open" });
           yield ctx.call("climb_window", { objectKey: entry.objectKey });
-          yield* lib.waitUntil(ctx, (snap) => !lib.playerPos(snap).isOutside, 24);
+          yield* lib.waitUntil(ctx, (snap) => !lib.playerPos(snap).isOutside, 36);
         }
         if (!lib.playerPos(ctx.raw() || {}).isOutside) break;
       }

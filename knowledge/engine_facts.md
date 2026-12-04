@@ -50,9 +50,7 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 | 「附近未发现可通门窗」 | 5 格内没有可用门/可翻窗 → 别绕墙，放弃 |
 | 「未能进入建筑」 | 找到了但打不开（锁/钉板） |
 
-- **Gen 81 新增解法**：`enter_building` 对"关着的可翻窗"（`climbable:true, open:false`）会报"未能进入"，
-  但直接 `call_syscall climb_window {objectKey}` **一次就进去了**（它自己会先开窗再翻）。
-  **只要 `doors.doors` 里出现 `climbable:true`，优先 `climb_window`，不要浪费回合试 enter_building。**
+- **L1 已修复**：`enter_building` 对关着的可翻窗（`climbable:true, open:false`）不再冗余撞墙或预先开窗，而是直接调用 `climb_window {objectKey}`（Bridge 会自动走到窗边、开窗并翻入）并等待最多 36 帧，现在可以直接用 `enter_building` 翻窗进屋。
 
 ## 6. 原语半径（「看得见 ≠ 够得着」）
 | 原语 | 半径 |
@@ -75,16 +73,15 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 |---|---|---|
 | `care_self` | 急救/备敷料/吃喝/灌水 | `mode="prepare"` + `stockTarget`；真实流血时 `>1.8m` 才包 |
 | `exit_building` | 下楼并安全出门 | 只走 `exterior===true` 一楼外门/可翻外窗 |
-| `enter_building` | 挑最近可通门窗进屋 | 对"关着的可翻窗"会失败，改用 `climb_window` |
+| `enter_building` | 挑最近可通门窗进屋 | 已支持直接通过关着的可翻窗（`climb_window`）进屋 |
 | `loot_building` | 逐房搜刮 | 排序 背包>武器>敷料>医疗>饮食；`<4.5m` 有墙外僵尸即中止 |
 | `travel` | 安静赶路（`run:false`） | 仅 `<=1.6m` 或 `3.5m` 内 `>=2` 只时中止；**被贴上就会被打断** |
 | `combat_engage` | 清怪与脱离 | 前置检查偏严，必要时直接 `combat_stance {stance:"clear_pocket", params:{maxEngaged:1, staminaFloor:0.3}}` |
 | `rest_night` | 关门拉帘睡觉 | 需室内安全；`panic_blocks_sleep` 说明 pain 太高 |
 | `care_self {action:"fill_water"}` | 灌水 | **只扫半径 3~4 格内的 `water` fixture**，站厨房中央会返回「无可用水槽」 |
 
-## 9. 减少废动作（Gen 81 = 11 分钟 96 次 inspect_raw、室外 72%、发呆 56%）
-- 能用摘要决定的就不下钻；`inspect_raw` 每次只问「这一查会不会改变我下一个动作」。
+## 9. 减少废动作与摘要/反射加固（Gen 81 = 11 分钟 96 次 inspect_raw、室外 72%、发呆 56%）
+- 摘要 `summaryText` 现已直接内联精确时间/天数/击杀数、流血告警、全量核心体征（血/体/疲/饥/渴/负重）、最近 3 只僵尸方位与追击状态、`pocket` 计数、8 方向净空/尸向扇区、最多 4 个门窗及可进性标签、`lastRelease` 原因；能用摘要决定的就不下钻，`inspect_raw` 每次只问「这一查会不会改变我下一个动作」。
+- `reflex/guard.js` 现已内置 4Hz 安全距离自动紧急止血底线（流血>0 且有干净敷料、无战斗租约、无正在进行的 `ISApplyBandage`、室外 >2.5m / 室内 >1.8m、4s 冷却），自动触发 `emergency_bleed_bandage`。
 - 想看事件时间线（掉血/推挤/撤离失败）→ **读一次 `control.events`**，别连续 poll `state.health`。
-- **换代首帧可能残留上一世的伤情摘要**（Gen 81 开局显示"未包3 流血3 咬伤2、health 0%"，
-  而 `state.bodyHealth` 已是 1.0、`injuries` 为空，下 `bandage` 直接返回 `no_wounds`）。
-  → 开局先 `inspect_raw state` 核对 `health / injuries / equippedWeapon` 再决定动作。
+- 换代首帧残留上一世伤情摘要的问题已由内核修复，无需每世开局先 `inspect_raw state` 核对；仅在异常时再查。

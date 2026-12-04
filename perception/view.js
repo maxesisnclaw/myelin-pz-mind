@@ -59,7 +59,12 @@ function bodyControlText(raw, state) {
     ? "执行中:" + String(intent.kind || "?") + (intent.stance ? "/" + String(intent.stance) : "")
     : "空闲";
   const queueLen = Array.isArray(state.currentActions) ? state.currentActions.length : 0;
-  return queueLen > 0 ? intentTag + "(队列" + queueLen + ")" : intentTag;
+  const base = queueLen > 0 ? intentTag + "(队列" + queueLen + ")" : intentTag;
+  const lastReason = raw && raw.control && raw.control.lastRelease && raw.control.lastRelease.reason;
+  if (base === "空闲" && typeof lastReason === "string" && lastReason !== "") {
+    return base + "(上次:" + lastReason + ")";
+  }
+  return base;
 }
 
 function injuryPartSummary(state) {
@@ -92,17 +97,72 @@ function tearableNames(raw) {
   return names;
 }
 
+function formatClockText(raw) {
+  const state = (raw && raw.state) || {};
+  const text = typeof state.gameTime === "string" ? state.gameTime : "";
+  const match = /(\d{1,2}:\d{2})\s*$/.exec(text);
+  if (match) return match[1].length === 4 ? "0" + match[1] : match[1];
+  const hour = lib.clockHour(raw);
+  const hh = Math.floor(hour) % 24;
+  const mm = Math.floor((hour - Math.floor(hour)) * 60) % 60;
+  return (hh < 10 ? "0" + hh : String(hh)) + ":" + (mm < 10 ? "0" + mm : String(mm));
+}
+
 function exteriorDoorSummary(raw) {
-  const exits = lib.exteriorExits(raw);
+  const list = lib.nearbyDoors(raw);
+  const scored = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const e = list[i];
+    if (!e || typeof e.objectKey !== "string") continue;
+    const dist = lib.numOf(e.distance, 99);
+    const extRank = e.exterior === true ? 0 : 1;
+    scored.push({ entry: e, extRank, dist });
+  }
+  scored.sort((a, b) => a.extRank - b.extRank || a.dist - b.dist);
   const out = [];
-  for (let i = 0; i < exits.length && out.length < 2; i += 1) {
-    const e = exits[i];
+  for (let i = 0; i < scored.length && out.length < 4; i += 1) {
+    const e = scored[i].entry;
+    const distText = Math.round(scored[i].dist) + "m";
+    if (e.barricaded === true) {
+      out.push(e.objectKey + "(" + distText + ",钉板)");
+      continue;
+    }
     const flags = [e.open ? "开" : "关"];
     if (e.locked) flags.push("锁");
-    if (e.type === "window") flags.push("可翻");
-    out.push(e.objectKey + "(" + flags.join("/") + ")");
+    if (e.type === "window" && e.climbable !== false) flags.push("可翻");
+    if (e.haveKey) flags.push("有钥匙");
+    out.push(e.objectKey + "(" + distText + "," + flags.join("/") + ")");
   }
   return out;
+}
+
+function sectorSummaryBits(raw) {
+  const list = Array.isArray(raw && raw.sectors && raw.sectors.sectors) ? raw.sectors.sectors : [];
+  if (list.length === 0) return [];
+  const clearList = [];
+  const zombieList = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const sec = list[i];
+    if (!sec || typeof sec.dir !== "string") continue;
+    const zCount = Math.round(lib.numOf(sec.zombies, 0));
+    const clearDist = Math.round(lib.numOf(sec.clearDist, 0));
+    if (zCount <= 0) {
+      clearList.push({ dir: sec.dir, clearDist });
+    } else {
+      const nearZ = lib.numOf(sec.nearestZombie, 99);
+      zombieList.push({ dir: sec.dir, zCount, nearZ });
+    }
+  }
+  clearList.sort((a, b) => b.clearDist - a.clearDist);
+  zombieList.sort((a, b) => a.nearZ - b.nearZ || b.zCount - a.zCount);
+  const bits = [];
+  if (clearList.length > 0) {
+    bits.push("净空[" + clearList.slice(0, 4).map((s) => s.dir + s.clearDist).join(",") + "]");
+  }
+  if (zombieList.length > 0) {
+    bits.push("尸向[" + zombieList.slice(0, 3).map((s) => s.dir + s.zCount + "@" + Math.round(s.nearZ) + "m").join(",") + "]");
+  }
+  return bits;
 }
 
 export function project(raw) {
@@ -136,14 +196,26 @@ export function project(raw) {
   const landmarks = marks.filter(Boolean).map((mk) => String(mk.name || mk.kind) + "(" + mk.direction + Math.round(Number(mk.distance) || 0) + "格)");
 
   const parts = [];
+  if (wounds.bleeding > 0) {
+    parts.push(
+      "【流血告警:未包" + wounds.unbandaged + " 流血" + wounds.bleeding +
+      " 部位[" + (injuryParts.length > 0 ? injuryParts.join(",") : "未知") + "] 血" + hp + "% 敷料" + cleanBandages + "】"
+    );
+  }
+  const day = Math.max(1, Math.round(lib.numOf(state.gameDay, lib.numOf(state.daysSurvived, 0) + 1)));
+  const zombieKills = Math.max(0, Math.round(lib.numOf(state.zombieKills, 0)));
   const roomTag = pos.isOutside
     ? "室外"
     : "室内:" + (pos.roomName || "无名房") + (indoorSafe ? "(安全)" : "") +
       (pos.buildingRooms.length > 0 ? " 建筑房间[" + pos.buildingRooms.slice(0, 8).join(",") + "]" : "");
   parts.push(
-    "位置(" + roundOne(pos.x) + "," + roundOne(pos.y) + ",z" + pos.z + ") " + roomTag +
-    " | 身体:" + bodyCtrl +
-    " | " + dayPhaseLabel(lib.clockHour(safeRaw), fatiguePct) + (lib.isPlayerAsleep(safeRaw) ? "[睡眠中]" : "")
+    "D" + day + " " + formatClockText(safeRaw) + "(" + dayPhaseLabel(lib.clockHour(safeRaw), fatiguePct) + ")" +
+    (lib.isPlayerAsleep(safeRaw) ? "[睡眠中]" : "") + " 击杀" + zombieKills +
+    " | 位置(" + roundOne(pos.x) + "," + roundOne(pos.y) + ",z" + pos.z + ") " + roomTag +
+    " | 身体:" + bodyCtrl
+  );
+  parts.push(
+    "血" + hp + "% 体" + endurancePct + "% 疲" + fatiguePct + "% 饥" + hungerPct + "% 渴" + thirstPct + "% 负" + weight + "/" + maxWeight
   );
 
   const wepText = weapon
@@ -164,25 +236,38 @@ export function project(raw) {
   }
 
   const outTag = !pos.isOutside ? " 门外6格" + outdoorNear6 + "只" : "";
+  const pocket = safeRaw.control && safeRaw.control.pocket;
+  const pocketTag = pocket && typeof pocket === "object"
+    ? " pocket:" + Math.round(lib.numOf(pocket.standing, 0)) + "站/" + Math.round(lib.numOf(pocket.live, 0)) + "活"
+    : "";
   if (threats.list.length > 0) {
+    const nearDetails = threats.list.slice(0, 3).map((zItem) => {
+      const zDir = lib.dirBetween(pos.x, pos.y, zItem.x, zItem.y);
+      return zDir + roundOne(zItem.dist) + "m" + (zItem.targetsPlayer ? "(追)" : "") + (zItem.knockedDown ? "(倒)" : "");
+    });
     parts.push(
       "威胁:" + threats.standing.length + "站立(最近" + roundOne(threats.nearestStandingDist) + "m,3.5m内" +
-      threats.standingWithin(3.5) + "只)" + (threats.walledCount > 0 ? " 墙外" + threats.walledCount : "") + outTag
+      threats.standingWithin(3.5) + "只) 最近[" + nearDetails.join(",") + "]" +
+      (threats.walledCount > 0 ? " 墙外" + threats.walledCount : "") + outTag + pocketTag
     );
   } else if (threats.walledCount > 0 || outdoorNear6 > 0) {
-    parts.push("威胁:室内安全(墙外" + threats.walledCount + "只" + outTag + ")");
+    parts.push("威胁:室内安全(墙外" + threats.walledCount + "只" + outTag + ")" + pocketTag);
   } else {
-    parts.push("威胁:无");
+    parts.push("威胁:无" + pocketTag);
   }
 
   if (ui.paused || ui.blockingModal !== null) {
     parts.push("UI:" + (ui.paused ? "暂停中 " : "") + (ui.blockingModal ? "弹窗" + ui.blockingModal.windowId : ""));
   }
 
+  const sectorBits = (pos.isOutside || (safeRaw.sectors && Array.isArray(safeRaw.sectors.sectors)))
+    ? sectorSummaryBits(safeRaw)
+    : [];
   const envBits = [];
   if (boxes.count > 0) envBits.push("容器" + boxes.count + (boxes.highlights.length > 0 ? " 高价值[" + boxes.highlights.join(",") + "]" : ""));
-  if (extDoors.length > 0) envBits.push("外门窗[" + extDoors.join(",") + "]");
+  if (extDoors.length > 0) envBits.push("门窗[" + extDoors.join(",") + "]");
   else if (doors.length > 0) envBits.push("可通门窗" + doors.length);
+  for (let i = 0; i < sectorBits.length; i += 1) envBits.push(sectorBits[i]);
   if (landmarks.length > 0) envBits.push("地标:" + landmarks.join(" "));
   if (envBits.length > 0) parts.push(envBits.join(" | "));
 
