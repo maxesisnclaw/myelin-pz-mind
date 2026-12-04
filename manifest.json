@@ -101,11 +101,6 @@
       "revertCount": 0,
       "summary": "Gen 90 暴露了攻略最大的一个空白：所有逃跑规则都是按室外写的（看罗盘净空），而近三代死亡全部发生在室内。室内 clearDist 量的只是墙内可走距离，走廊越空越长反而僵尸越多；真正的出口要靠 doors 列表里的 open:true 门。同时 loot_building 的 4.5m 停手回报被我当成\"继续\"…"
     },
-    "knowledge/gen90_fieldnotes.md": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "Gen 90 提供了两条互斥的重要情报：(1) 实证 buildingId 37 小学+食堂一体楼可从南侧低栅栏进入且食堂食物极肥，推翻 Gen 88「永久放弃」的结论；(2) 致死原因是 loot_building 的 4.5m 停手窗口被我当成继续前进的信号，往走廊深处跑，而右侧 1 米处就有一扇 open:tr…"
-    },
     "knowledge/gen91_fieldnotes.md": {
       "version": 1,
       "revertCount": 0,
