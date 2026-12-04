@@ -215,6 +215,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 一天内五次实测到同一现象：任何跨房间移动（loot_building 的 sweepRooms、nav_goto、rest_night 走向床、care_self 走向水槽）都会把沿途内门推开且不关回，导致\"我已经关好门了\"的有效期只到下一次移动为止。此现象此前七代均无记录，而它直接决定据点是否真的封闭…"
+    },
+    "knowledge/never_provoke_passive_zombies.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D2 实测：被动僵尸让 clear_pocket 返回 calm 击杀 0，而主动靠近到 2m 内会触发 point_blank_escape 把人顶出屋外。此前知识库只有\"有追兵先清\"的一面，缺\"不要自己制造追兵\"这一半，导致本世白白冒险 18 分钟。"
     }
   }
 }
