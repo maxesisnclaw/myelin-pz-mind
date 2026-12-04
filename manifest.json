@@ -205,6 +205,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen94 用 4.5 小时游戏时间踩到两个从未被记录过的机制：①containers 半径计数不检查墙体，transfer_item 返回 accepted 但静默失败，导致误判「已拿到铁铲/断线钳」；②锁门的右键菜单只有「开门(disabled)/拆解(需金工+喷灯)」，没有撬锁/砸门；③buildingId:n…"
+    },
+    "knowledge/no_weapon_means_no_roaming.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen94 的核心事故不是战斗失败也不是逃跑技巧，而是\"没有可用武器就出门\"这个前置决策错误。全天血满、体满、零伤、0 杀，却因为一只尾随僵尸 + peel 打断，净位移 180 格反向并两次漂进禁区。此前的所有文档都在讲\"被追时怎么办\"，没有一条讲\"没武器时根本不该出门\"，也没有记录 run:true 是唯一能打破…"
     }
   }
 }
