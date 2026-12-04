@@ -170,6 +170,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "把三代累积的地理情报合并成一张可直接查的表：跳过类目标（废车场/锁死的邻居/超 100 格单日目标）、六个已确认雷区的精确坐标（新增学校西南建筑死角）、以及已验证的可用资产。同时纠正学校墙外取货点刷点可变的问题，避免下一代盲目 transfer_item。"
+    },
+    "knowledge/evade_drift_death_loop.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen92 全代最致命失误：nav_goto+onThreat:evade 导致约 200 格无意义漂移、3 小时零收益，最终被推入镇中心尸巢边缘围死（6 处咬伤）。此循环与既有 nav_head_beats_nav_goto 互补，必须沉淀为独立警示文档。"
     }
   }
 }
