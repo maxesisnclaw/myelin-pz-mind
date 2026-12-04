@@ -155,6 +155,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "D2 回程连续多次 nav_goto nav_failed 且坐标零位移，改用 nav_head 后四次全部成功走完 40+ 格。把「开阔地用 nav_head、建筑内用 nav_goto」的分工和失败后的接手流程沉淀为可复用规律。"
+    },
+    "knowledge/grocery_highest_calorie_loot.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "D2 实测超市 grocery 房间 25 个容器全满，按热量密度筛出一批极高价值食物（橄榄油 12400 卡/公斤等），同时记录了这次行程的巨大风险代价（5 次以上贴身撤离、负重满载跑不动），形成可复用的「超市作战时段+负重」规则。"
     }
   }
 }
