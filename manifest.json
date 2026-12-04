@@ -100,6 +100,11 @@
       "version": 23,
       "revertCount": 0,
       "summary": "Gen 84 的核心教训是读数错误而非战术错误：摘要与 pocket 在学校内部报安全，实际同房间 2.4m 有追兵，导致在门厅原地被 peel 打转 16 分钟被咬死。新增 §0.0（下钻 nearestZombies 的硬规则）、§0.1b（同一目标点被抢断 2 次即换路）、§0.3（大建筑双刃剑与进出纪律）、c…"
+    },
+    "knowledge/gen85_fieldnotes.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen 85 实测出生点周边测绘：出生屋 z1 有金属管/猎枪/工具，东侧街区门窗全锁死钉板为死胡同。避免后续世代重复绕墙与空跑。"
     }
   }
 }
