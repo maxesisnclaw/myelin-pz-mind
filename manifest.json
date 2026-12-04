@@ -101,11 +101,6 @@
       "revertCount": 0,
       "summary": "Gen 90 暴露了攻略最大的一个空白：所有逃跑规则都是按室外写的（看罗盘净空），而近三代死亡全部发生在室内。室内 clearDist 量的只是墙内可走距离，走廊越空越长反而僵尸越多；真正的出口要靠 doors 列表里的 open:true 门。同时 loot_building 的 4.5m 停手回报被我当成\"继续\"…"
     },
-    "knowledge/gen86_fieldnotes.md": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "Gen 86 用 15 分钟测绘出三条与前代相反/更精确的地理事实：①出生屋两代都搜不到背包，不该在那里耗时间；②出生点以南 y>6100 是纯农田空白区，sectors 净空≠有资源；③镇子西侧是跟随型尸群，走 45 格仍甩不掉，必须进建筑。同时记录了「静止 2 分钟 = 被咬死」和脖子咬伤 5 分钟掉 88% 血…"
-    },
     "knowledge/gen87_fieldnotes.md": {
       "version": 1,
       "revertCount": 0,
