@@ -185,6 +185,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "survival_playbook 已累积 28 版、万余字，新世开局极易漏掉最关键条款，导致重复 Gen85-92 的五类致死决策错误。该文件按字母序排在列表首位，提供 30 秒可扫完的五条铁律 + 开局流程，并索引到详细文档。"
+    },
+    "knowledge/peeled_drift_and_clear_first.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen93 D1 12:20-13:26 血满零伤却因连续 peeled 中断漂移约 100 格，最终离目标更远。这是 evade 漂移之外的第二类漂移（物理推挤），已有文档未覆盖，且解法（先清掉 15m 内追兵再移动）经本代 5 次零伤实战验证有效。"
     }
   }
 }
