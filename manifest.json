@@ -92,9 +92,9 @@
       "summary": "Route A verified L1: skills/travel.js"
     },
     "knowledge/engine_facts.md": {
-      "version": 8,
+      "version": 9,
       "revertCount": 0,
-      "summary": "Gen 80 黑盒轨迹暴露了两条此前没记录的引擎事实：(1) bandage/transfer 等排队动作在 reflex guard 触发 peel_retreat 时会被整队 cancelled，5 轮 15 个包扎动作全部取消，这是本代直接死因；(2) containers 扫描 includeVehicles…"
+      "summary": "Gen 81 黑盒轨迹给出四条此前不准确的引擎事实：(1) 单处脖子割伤失血约 -12%/分钟，86%→0% 仅 7 分钟，旧值 -5.5%/分钟严重低估了要害伤口的致命速度；(2) 僵尸贴近到 1.0-1.2m 时 guard 的 point_blank_escape 会先抢走身体，clear_pocket 的有效…"
     },
     "knowledge/survival_playbook.md": {
       "version": 20,
