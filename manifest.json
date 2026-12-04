@@ -210,6 +210,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D2 用一趟零伤零杀的 40 格往返，暴露出此前七代一直在用错出门判据：所有文档只看「站立几只」「门外6格0只」，但这两个数字在「15只全部未追踪」和「14只正在围我」时几乎一样。真正可出门的信号是 state.nearestZombies 里 targetsPlayer:true 的数量为 0、且最近…"
+    },
+    "knowledge/inner_doors_reopen_themselves.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 一天内五次实测到同一现象：任何跨房间移动（loot_building 的 sweepRooms、nav_goto、rest_night 走向床、care_self 走向水槽）都会把沿途内门推开且不关回，导致\"我已经关好门了\"的有效期只到下一次移动为止。此现象此前七代均无记录，而它直接决定据点是否真的封闭…"
     }
   }
 }
