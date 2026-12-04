@@ -60,7 +60,7 @@ export function step(view, raw, mem) {
     if (!isBandagingNow(state)) {
       const pos = lib.playerPos(safeRaw);
       const safeDistOk = pos.isOutside
-        ? (threats.nearestStandingDist > 7.5 && threats.chasingWithin(9) === 0)
+        ? (threats.nearestStandingDist > 5.5 && threats.chasingWithin(7) === 0)
         : threats.nearestStandingDist > 2.5;
       const lastMemBleed = mem && typeof mem === "object" && Number.isFinite(Number(mem._lastBleedBandageGuardTick))
         ? Number(mem._lastBleedBandageGuardTick)

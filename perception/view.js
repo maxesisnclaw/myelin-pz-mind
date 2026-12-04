@@ -69,6 +69,24 @@ function hasBandageAction(state) {
   return false;
 }
 
+function currentActionTypes(state) {
+  const actions = Array.isArray(state && state.currentActions) ? state.currentActions : [];
+  const types = [];
+  for (let i = 0; i < actions.length && types.length < 3; i += 1) {
+    const act = actions[i];
+    let tag = "";
+    if (typeof act === "string") {
+      tag = act.trim();
+    } else if (act && typeof act === "object") {
+      tag = String(act.type || act.name || act.action || "").trim();
+    }
+    if (tag !== "" && types.indexOf(tag) < 0) {
+      types.push(tag);
+    }
+  }
+  return types;
+}
+
 function bodyControlText(raw, state) {
   const intent = raw && raw.control && raw.control.intent;
   const intentTag = intent && typeof intent === "object"
@@ -77,11 +95,13 @@ function bodyControlText(raw, state) {
   const queueLen = Array.isArray(state.currentActions) ? state.currentActions.length : 0;
   const base = queueLen > 0 ? intentTag + "(队列" + queueLen + ")" : intentTag;
   const bandageTag = hasBandageAction(state) ? "[包扎中,勿打断]" : "";
+  const actionTypes = currentActionTypes(state);
+  const actionsTag = actionTypes.length > 0 ? " 动作[" + actionTypes.join(",") + "]" : "";
   const lastReason = raw && raw.control && raw.control.lastRelease && raw.control.lastRelease.reason;
   if (base === "空闲" && typeof lastReason === "string" && lastReason !== "") {
-    return base + "(上次:" + lastReason + ")" + bandageTag;
+    return base + "(上次:" + lastReason + ")" + bandageTag + actionsTag;
   }
-  return base + bandageTag;
+  return base + bandageTag + actionsTag;
 }
 
 function nearestBedBit(raw, isOutside) {

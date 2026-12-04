@@ -148,8 +148,8 @@ seq 22/23/24 ISApplyBandage cancelled tick 37998
 | `care_self {action:"fill_water"}` | 灌水 | **只扫半径 3~4 格内的 `water` fixture**，站厨房中央会返回「无可用水槽」 |
 
 ## 9. 减少废动作与摘要/反射加固（第三轮 L1 定向加固）
-- 摘要已内联时间/天数/击杀、流血告警、全量体征（`pain > 0` 时追加 `痛X%`）、高价值容器物品 `#itemId`（可直接用于 `transfer_item`）、室内最近床位 `床[objectKey(Xm,bedType)]`、`ISApplyBandage` 排队时的 `[包扎中,勿打断]` 提醒、最近 3 只僵尸方位与追击状态、`pocket` 计数、8 方向净空/尸向扇区、门窗及可进性、`lastRelease` 原因；能用摘要决定的就不下钻。
+- 摘要已内联时间/天数/击杀、流血告警、全量体征（`pain > 0` 时追加 `痛X%`）、高价值容器物品 `#itemId`（可直接用于 `transfer_item`）、室内最近床位 `床[objectKey(Xm,bedType)]`、`ISApplyBandage` 排队时的 `[包扎中,勿打断]` 提醒、进行中动作列表 `动作[type1,type2]`（`state.currentActions` 去重前 3 个动作类型名，免查 `inspect_raw("state.currentActions")`）、最近 3 只僵尸方位与追击状态、`pocket` 计数、8 方向净空/尸向扇区、门窗及可进性、`lastRelease` 原因；能用摘要决定的就不下钻。
 - `lib/threats.js` 与 `perception/view.js` 已修复大建筑漏报：室内同栋建筑（`sameBuilding:true`）且 `<=4.5m` 或 `targetsPlayer:true` 的僵尸不再被隔墙过滤；其余同栋隔墙僵尸单独统计 `sameBuildingWalled` 与 `nearestSameBuildingWalledDist`，`sameBuildingWalled > 0` 时 `isIndoorSafe === false`，摘要明确显示 `同栋隔墙N只(最近Xm)` 而非「室内安全」。但 `control.pocket` 仍由引擎决定，大建筑内出现同栋隔墙告警时仍须保持警惕。
-- `reflex/guard.js` 紧急止血底线已加固：仅在身体无任何活跃意图（`!intent`）时才可触发 `emergency_bleed_bandage`，且返回 `interrupt: false`（绝不打断正在撤离或移动的 `nav_head`/`nav_goto`/`combat_stance`）；安全距离提高至室外 `>7.5m` 且 `chasingWithin(9) === 0`、室内 `>2.5m`；冷却时间提升至 `32` ticks（8 秒）。**这只是底线**（Gen 82 证明仅有 reflex 一分钟就结束）。
+- `reflex/guard.js` 紧急止血底线已加固：仅在身体无任何活跃意图（`!intent`）时才可触发 `emergency_bleed_bandage`，且返回 `interrupt: false`（绝不打断正在撤离或移动的 `nav_head`/`nav_goto`/`combat_stance`）；安全距离为室外 `>5.5m` 且 `chasingWithin(7) === 0`、室内 `>2.5m`；冷却时间 `32` ticks（8 秒）。**这只是底线**（Gen 82 证明仅有 reflex 一分钟就结束）。
 - 想看事件时间线（掉血/推挤/撤离失败）→ **读一次 `control.events`**，别连续 poll `state.health`。
 - 换代首帧残留上一世伤情摘要的问题已由内核修复；仅在异常时再 `inspect_raw state` 核对。
