@@ -152,9 +152,9 @@
       "summary": "Gen95 实测出一栋比原文档更实用的据点（东侧八房间大屋：可翻窗进入、有 averageBed、三处有水的水槽、门窗关好后墙外 14 只也进不来），并确认其二楼货架的管钳被锁门永久封死（6 次导航失败）。同时用三次血证定出镇心尸群边界 x≈2110，这是决定去哪搜刮最关键的坐标事实。这些坐标级情报必须能被下一代直接…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 11,
+      "version": 12,
       "revertCount": 0,
-      "summary": "Gen102 的死因是全新一层：前十条铁律都遵守了（自制挎包、屋内拿到管钳、撕出敷料、喝水囤食），但室内贴外墙移动触发 point_blank_escape 被推出安全屋，之后 90 分钟无法再进任何建筑。需要补三条可执行规则：①收工即静止、室内用 transfer_item 隔空取物而非 nav_room 穿行；②…"
+      "summary": "Gen103 死因是前代未覆盖的两层：①在自家同层下 6 格 nav_goto 就被 point_blank_escape 推出室外，之后 1 小时 200 格漂移、6 次 nav_goto 全失败，只有 combat_stance 与「5 格内开着的门一次性冲刺」能落地；②好不容易进屋后，楼里本来就有僵尸（同栋隔墙…"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 3,
