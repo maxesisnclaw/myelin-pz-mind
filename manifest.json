@@ -97,9 +97,9 @@
       "summary": "Gen 84 死于学校门厅，黑盒轨迹证明 control.pocket 与摘要「威胁/最近Xm」在大建筑内部会系统性漏报同房间追兵（摘要 21.4m 时原始数据为 2.39m 同房间 targetsPlayer）。同时记录 clear_pocket 的 fuseReason too_many:3 降级、原地被 pee…"
     },
     "knowledge/survival_playbook.md": {
-      "version": 22,
+      "version": 23,
       "revertCount": 0,
-      "summary": "Gen 83 在血量 100%、零伤状态下折返进入同一片反复驱离自己的街区，4 分钟内被 6 口咬死；黑盒轨迹证实 combat_stance peel_retreat 在 3.5m 内挤 4 只以上时完全无法脱离（3 分钟位移不到 1 格）。把「群体临界点」与「雷区不回头」写成新铁律，并修正过夜时间窗。"
+      "summary": "Gen 84 的核心教训是读数错误而非战术错误：摘要与 pocket 在学校内部报安全，实际同房间 2.4m 有追兵，导致在门厅原地被 peel 打转 16 分钟被咬死。新增 §0.0（下钻 nearestZombies 的硬规则）、§0.1b（同一目标点被抢断 2 次即换路）、§0.3（大建筑双刃剑与进出纪律）、c…"
     }
   }
 }
