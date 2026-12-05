@@ -300,6 +300,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen111 唯一的死亡地点是自家 z0 走廊：进门前现场已写明墙外 13 只，仍进屋，随后在 4 格宽、无第二出口的走廊被 3 只贴脸咬 5 处，3 分钟内血 92%→2%。护栏在走廊里会撞楼梯并报 no_exit，最终把人吐回门外尸群。这条机制此前所有攻略都没有专门写。"
+    },
+    "knowledge/panic_sleep_is_curtains_not_zombies.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen111 死于把 panic_blocks_sleep 误判成\"附近有僵尸\"而下楼清怪，最终死在自家走廊。Gen112 实测发现真相：panic 来源是「外窗窗帘未拉（curtainOpen:true）+ 内门开着」，与僵尸距离基本无关；关掉窗帘后 sleep 立刻被接受。这是可以直接救命的机制纠正，此前攻略只在…"
     }
   }
 }
