@@ -142,9 +142,9 @@
       "summary": "Gen114 0 击杀、4419 格位移、体力 100%→32%，全程 evade 漂移从未清怪也从未进屋，最终被 4 只贴身咬死。需要把「血满体力满时不许逃、必须清掉贴身那一只」「门窗 5 格内优先于清怪」「endurance<60% 停止探索」三条硬规则写进死循环文档。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 25,
+      "version": 26,
       "revertCount": 0,
-      "summary": "Gen115 证明死因已经从「装备不足」转移到「拿到装备后进屋的 20 秒」：可翻窗 close 之后僵尸仍能翻入、屋内贴脸时下导航而非 clear_pocket 会导致护栏把玩家从卧室拖过走廊、未包 1 处时未包扎导致再也追不上。同时本代第一次跑通了「第一次远征取管钳」的完整零伤流程，需要作为正向样板写进主规则。"
+      "summary": "Gen116 死于「食物配额缺失 + maxWeight 动态下降 + release_body 后接 bandage 白送 + 整个中午被动等护栏」这条新链条，主规则里没有对应条目，必须补进开局必读。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
