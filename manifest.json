@@ -142,9 +142,9 @@
       "summary": "Gen92 全代最致命失误：nav_goto+onThreat:evade 导致约 200 格无意义漂移、3 小时零收益，最终被推入镇中心尸巢边缘围死（6 处咬伤）。此循环与既有 nav_head_beats_nav_goto 互补，必须沉淀为独立警示文档。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 18,
+      "version": 19,
       "revertCount": 0,
-      "summary": "Gen108(第二段)/D3 的完整死因链：上午 10 杀零伤推进到东南 400 格，螺丝刀耐久耗尽在战斗中脱落 → 空手被抓伤割伤 → 两处伤口感染 → 400 格返程被护栏反复推离路线、整天没能进任何一栋楼 → 18:35 黄昏在开阔地被 24 只围住，30 秒内 9 处咬伤 5% 血而死。三条新规则（双程距离预…"
+      "summary": "Gen109 只活了 17 分钟、0 击杀，但暴露了两个此前所有攻略都没覆盖的致命点：(1) 据点里为灌水发一条 3 格 nav 就被护栏 peel 出屋，之后 6 小时再也进不去任何楼，包装好水装好敷料全变成负担；(2) 为「看门开着」进了一栋只有一个房间、五扇门全朝外的车库，在里面调 care_self 吃喝时菜…"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
