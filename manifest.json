@@ -330,6 +330,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen113 D2 用 4 次实战（含 6 连 peel 漂 80 格的事故 + 3 次零伤清怪）验证了 release_body 是唯一能打断 point_blank_escape 的开关，并补充武器耐久消耗账。此前 knowledge 里 evade_drift_death_loop.md 提到过但缺少\"同回合连…"
+    },
+    "knowledge/skill_books_reading_priority.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen113 实测出技能书阅读速度、夜读必须有灯的硬条件，以及东侧楼五本技能书富矿坐标，值得跨世代复用。"
     }
   }
 }
