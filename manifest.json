@@ -167,9 +167,9 @@
       "summary": "Gen94 死因与既有全部文档都不同：我 10:55 已经脱离（最近 8m、3.5m 内 0 只），却因为把 9 格外的窗户当逃生口、又发了第二次 climb_window，主动走回 7 站尸群被咬 5 口致死。此前攻略只说\"翻窗要提前\"，没说明 climb_window 是带寻路的步行动作、距离 >2 格即等于自杀…"
     },
     "knowledge/container_reach_and_locked_doors.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen94 用 4.5 小时游戏时间踩到两个从未被记录过的机制：①containers 半径计数不检查墙体，transfer_item 返回 accepted 但静默失败，导致误判「已拿到铁铲/断线钳」；②锁门的右键菜单只有「开门(disabled)/拆解(需金工+喷灯)」，没有撬锁/砸门；③buildingId:n…"
+      "summary": "Gen108 补两个此前文档未记录的假成功机制：①无钥匙时 door_toggle{unlock} 返回 ok+queued 但 locked 字段不变；②钉板窗（barricaded）的右键菜单「打开窗户」显示 available:true 且 interact_invoke 被 accepted，但 open/l…"
     },
     "knowledge/no_weapon_means_no_roaming.md": {
       "version": 2,
