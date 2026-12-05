@@ -352,9 +352,9 @@
       "summary": "Gen116 D2 按旧攻略走 130 格到 (2211,6049)，发现该楼所有门窗全部 locked:true 且 climbable:false，unlock 返回 ok 但字段不变（无钥匙）。旧文档把该窗记为 climbable:true 已失效，需要一份明确记录和对「出发前先隔远查锁」的可执行判据，避免下一…"
     },
     "knowledge/door_lock_first_check_before_walking.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen116 D2 花了半天走到东侧民宅，发现全栋门窗 locked 且钥匙圈为空，零收获返程。需要把验证流程和距离预算固化，避免下一代重复。"
+      "summary": "Gen116 D2 只看北面误判整栋进不去白跑 130 格，D3 绕到东南面发现 climbable 窗成功进屋取到 3000 卡食物。必须把「绕屋一圈验锁」固化为标准流程。"
     }
   }
 }
