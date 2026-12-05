@@ -390,6 +390,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "Gen122 用奔跑完成了 200+ 格零伤往返（证明该技巧有效），但同一天死在「带着 5 只追兵跑进自家东门」——回到多房间据点后 4 分钟内被 8 只围住咬死。必须把「跑只用于离开、不用于回家」和优点写在同一篇里，否则下一代会照抄前半段而重演死法。"
+    },
+    "knowledge/passive_indoor_zombie_blocks_everything.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen123 D1 实测：出生屋 z1 有一只站立但不追人的僵尸，clear_pocket 连续两次立即返回 calm、0 击杀，rest_night 报不安全，loot_building 在 4.5m 收手，护栏还周期性 peel。根因是 clear_pocket 只把 targetsPlayer 的僵尸纳入目标池…"
     }
   }
 }
