@@ -280,6 +280,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen110 D4 用掉血和 230 格漂移证明：landmarks 显示的目标可达性与路径可达性是两件事。东侧车库 (2261,6015) 本身确实四门未锁，但通往它的 200 格全是 doors=0 的开阔地，goto 的 blockedEdges 直接列出 door_blocked/window_blocked…"
+    },
+    "knowledge/guard_exit_route_throws_you_outdoors.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen110 D4 11:01-11:27 实测到此前攻略完全未记录的行为：护栏在室内触发 peel_retreat 时会执行 exit_route，主动寻找最近出口开门跑到室外，并通过 door_auto_close 只关内门而把外门留着。这导致玩家被从安全屋搬到街上，并形成\"回屋→被搬出→再回屋\"的死循环（26 …"
     }
   }
 }
