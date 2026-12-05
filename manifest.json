@@ -245,6 +245,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen106 D2 因反复覆盖 point_blank_escape 护栏被连续推离据点 100+ 格、耗时两小时；需要把\"不要覆盖护栏 + 进屋关门 / 血满就清\"的正确恢复流程沉淀成跨世代攻略。"
+    },
+    "knowledge/east_kitchen_2211_6049_verified_route.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen108 首次完整实测这条远征路线（14:15 出发、15:11 到家、全程零伤零追杀），把 Gen100 的两小时血账变成了可执行的正面样板：入口改记为实测走通的 window:2214,6047,0:2，耗时数据（去 27 分/取货 6 分/回 18 分）让下一代能做时间预算。同时发现 Gen100 记录的平…"
     }
   }
 }
