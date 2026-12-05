@@ -127,9 +127,9 @@
       "summary": "D2 实测超市 grocery 房间 25 个容器全满，按热量密度筛出一批极高价值食物（橄榄油 12400 卡/公斤等），同时记录了这次行程的巨大风险代价（5 次以上贴身撤离、负重满载跑不动），形成可复用的「超市作战时段+负重」规则。"
     },
     "knowledge/bleed_bandage_now.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen 91 黑盒轨迹显示：颈部等多处流血长达 7 分钟、血 91%→1%，背包里 8 条干净敷料一次 bandage 都没调用，而期间有两次 3.5m 内 0 只的完美包扎窗口被用于下发连续失败（4 次 nav_failed）的 nav_head。这与 Gen 88/Gen 90 是同一死法，说明规则被埋在长攻略里…"
+      "summary": "Gen106 用 4 处流血（含头部）在 10 分钟内从 100% 血掉到 0%，期间 bandage 返回 ok+4 项 queued 共 6 次，但自己在\"包扎中\"那一帧下发 nav_goto 冲掉了物品动作队列，敷料数始终 6。这是前四代没有记录过的新机制事实：bandage 排队期间任何移动/交互意图都会清空…"
     },
     "knowledge/town_geography_and_skip_list.md": {
       "version": 3,
