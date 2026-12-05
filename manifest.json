@@ -375,6 +375,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen118 D2 10:00-10:28 做了对照实验：release_body 单独调用后下一回合再下 combat_stance，必被 stale_turn_vs_active_guard 拒绝；把 release_body 和目标指令放进同一工具块并发发出，两次都成功（一次清怪、一次导航回家）。这是对既有 r…"
+    },
+    "knowledge/weapon_range_beats_damage.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 D2 上午拿到大钩子（0.5-1.0 伤）以为升级了武器，结果 4 次 clear_pocket 全部失败：no_progress 事件显示 16 秒内僵尸血量只从 2.12 掉到 2.11，因为大钩子 maxRange 只有 0.8 而僵尸稳定停在 1.11 格。武器评分公式给出 0.54 分（高于 …"
     }
   }
 }
