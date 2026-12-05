@@ -260,6 +260,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen108 D1 花了一整个傍晚反复试 sleep 才定位到根因（内门关闭导致 sleep 内部走位静默失败），并验证出一夜会醒 2-3 次、白天疲劳<55% 引擎拒绝入睡、倍速会被重置等规律。这些是每一代都要复现的高频坑，必须写成可照抄的检查清单。"
+    },
+    "knowledge/escaping_zombie_swarms_verified.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen108 D2 用 40 分钟被 8-16 只反复围堵、位置被 peel_retreat 推向镇心深处，最终靠 run:true 朝固定方向连续硬冲才脱身。这暴露出三个此前攻略未记录的致命机制（nav 在 ≥8 只前必失败、peel 方向会被改、护栏抢走方向控制权），以及一条精确的尸群边界坐标判据和一条已验证的东…"
     }
   }
 }
