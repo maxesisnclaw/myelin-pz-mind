@@ -290,6 +290,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen110 D4 实际经历头部抓伤感染（woundInfected），屋内无任何药物，靠换干净绷带+睡眠一个游戏日痊愈。同时查清 panic_blocks_sleep 的三个具体来源（同栋卡墙尸体、开着的外门、墙外群尸）以及各自的处理方式。这些是此前攻略完全没有记录的事实。"
+    },
+    "knowledge/smash_window_to_enter_locked_houses.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen110 D5 首次完整走通「打破玻璃→爬过」进入四门全锁民宅的流程，并发现一个关键坑：砸碎后 climbs_window 仍报 window_locked（locked/climbable 字段不变），必须用原生菜单的「爬过」；每次菜单变化后 digest 会失效需重取。这是此前所有攻略都写「封死就算放弃」的正…"
     }
   }
 }
