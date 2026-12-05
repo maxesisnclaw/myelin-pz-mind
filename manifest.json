@@ -137,9 +137,9 @@
       "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
     "knowledge/evade_drift_death_loop.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen110 实测三处新事实：(1) release_body 是唯一能打断 point_blank_escape 的开关，直接下 combat_stance 永远被拒绝；(2) release_body 返回的 pocket 才是真实僵尸距离，现场栏会虚报；(3) 冲刺型(speedType 2)追兵步行永远甩不掉…"
+      "summary": "Gen114 0 击杀、4419 格位移、体力 100%→32%，全程 evade 漂移从未清怪也从未进屋，最终被 4 只贴身咬死。需要把「血满体力满时不许逃、必须清掉贴身那一只」「门窗 5 格内优先于清怪」「endurance<60% 停止探索」三条硬规则写进死循环文档。"
     },
     "knowledge/00_start_here_survival_rules.md": {
       "version": 23,
