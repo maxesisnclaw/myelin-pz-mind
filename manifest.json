@@ -142,9 +142,9 @@
       "summary": "Gen110 实测三处新事实：(1) release_body 是唯一能打断 point_blank_escape 的开关，直接下 combat_stance 永远被拒绝；(2) release_body 返回的 pocket 才是真实僵尸距离，现场栏会虚报；(3) 冲刺型(speedType 2)追兵步行永远甩不掉…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 19,
+      "version": 20,
       "revertCount": 0,
-      "summary": "Gen109 只活了 17 分钟、0 击杀，但暴露了两个此前所有攻略都没覆盖的致命点：(1) 据点里为灌水发一条 3 格 nav 就被护栏 peel 出屋，之后 6 小时再也进不去任何楼，包装好水装好敷料全变成负担；(2) 为「看门开着」进了一栋只有一个房间、五扇门全朝外的车库，在里面调 care_self 吃喝时菜…"
+      "summary": "Gen110 死因是「木棒断裂后仍在 doors=0 空街区反复 clear/peel 94 分钟」，以及验证了 release_body 必须与 combat_stance 同批发出才生效。这两条此前攻略没有明确写死。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
