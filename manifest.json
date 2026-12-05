@@ -305,6 +305,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen111 死于把 panic_blocks_sleep 误判成\"附近有僵尸\"而下楼清怪，最终死在自家走廊。Gen112 实测发现真相：panic 来源是「外窗窗帘未拉（curtainOpen:true）+ 内门开着」，与僵尸距离基本无关；关掉窗帘后 sleep 立刻被接受。这是可以直接救命的机制纠正，此前攻略只在…"
+    },
+    "knowledge/deep_wound_heals_while_sleeping.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen114 D2 实测：翻窗划出深伤口后血匀速下滑 66%→49%，包扎止不住；睡 1 小时回到 83%。这是历代未记录的机制，且直接推翻「匀速掉血=感染」的旧判据。"
     }
   }
 }
