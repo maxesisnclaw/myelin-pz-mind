@@ -405,6 +405,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen121 拿到本世第一把满耐久铁匠锤后首次实战：pocket 1 站、1.05m 贴脸，clear_pocket 一击命中击杀，血零损失、injuries 为空、周围 26m 的 15 只未被惊动。这是 clear_has_a_ceiling 判据的一次高质量正面验证，也确认了铁匠锤是本 seed 目前最优近战武…"
+    },
+    "knowledge/run_beats_walk_when_peel_loops.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen122 D2 实测：步行+护栏 peel 连续 12 次把角色推移 200 格并掉血；改用 run:true + threatGuard:false 的 25 格以上奔跑，两次即彻底断链。这是推翻默认「优先步行」的关键例外，值得跨世继承。"
     }
   }
 }
