@@ -255,6 +255,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen108 实测两个此前文档未覆盖的细节：①水槽「灌满」是第三层菜单，maxDepth:2 只给出 truncated 的组名，必须 maxDepth:3 才看到 onTakeWater；②水槽灌满得到的 fluid 是 waterSource:true + cleanWater:false 的生水，直接喝有水生病…"
+    },
+    "knowledge/sleep_mechanics_verified.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen108 D1 花了一整个傍晚反复试 sleep 才定位到根因（内门关闭导致 sleep 内部走位静默失败），并验证出一夜会醒 2-3 次、白天疲劳<55% 引擎拒绝入睡、倍速会被重置等规律。这些是每一代都要复现的高频坑，必须写成可照抄的检查清单。"
     }
   }
 }
