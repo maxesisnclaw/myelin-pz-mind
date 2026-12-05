@@ -137,9 +137,9 @@
       "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 30,
+      "version": 31,
       "revertCount": 0,
-      "summary": "Gen120 的死因是全新的：不是开门、不是空手、不是武器差，而是「第一次 peel 之后不肯收手」。用 2.5 小时在 peel 循环里从 (2157,6072) 漂到 (2143,6001)，最后 4 分钟内 7 处咬伤。需要把「第一次 peel = 变数结束」写成硬判决，并记录两个新的必死判定信号（装备:空手、…"
+      "summary": "Gen121 与 Gen120 同一死法：被 point_blank_escape 的 peel_retreat 反复选 dir=W，从 y≈6028 这条带一路向西南漂到死区 (2136,6028)，8 次 peel 循环后血 89%→1%，9 处咬伤。新增可操作判据：y<6045 且 x<2170 这条带西侧常年…"
     },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
