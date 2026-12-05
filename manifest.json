@@ -285,6 +285,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen110 D4 11:01-11:27 实测到此前攻略完全未记录的行为：护栏在室内触发 peel_retreat 时会执行 exit_route，主动寻找最近出口开门跑到室外，并通过 door_auto_close 只关内门而把外门留着。这导致玩家被从安全屋搬到街上，并形成\"回屋→被搬出→再回屋\"的死循环（26 …"
+    },
+    "knowledge/wound_infection_heals_itself.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen110 D4 实际经历头部抓伤感染（woundInfected），屋内无任何药物，靠换干净绷带+睡眠一个游戏日痊愈。同时查清 panic_blocks_sleep 的三个具体来源（同栋卡墙尸体、开着的外门、墙外群尸）以及各自的处理方式。这些是此前攻略完全没有记录的事实。"
     }
   }
 }
