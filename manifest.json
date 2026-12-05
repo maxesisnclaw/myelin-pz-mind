@@ -347,9 +347,9 @@
       "summary": "Gen116 D1 白天睡到疲劳归零，导致 21:00 后整夜 sleep 全部无效，反复发指令空转近两小时。这代实测出替代方案（读技能书需开灯、磨刀只对刀刃类有效、钝器没有该菜单项）与白天睡眠配额的调整办法，值得跨世代继承。"
     },
     "knowledge/east_kitchen_now_locked_gen116.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen116 D2 按旧攻略走 130 格到 (2211,6049)，发现该楼所有门窗全部 locked:true 且 climbable:false，unlock 返回 ok 但字段不变（无钥匙）。旧文档把该窗记为 climbable:true 已失效，需要一份明确记录和对「出发前先隔远查锁」的可执行判据，避免下一…"
+      "summary": "Gen116 D3 与 D4 两次尝试 (2218,6051) 都被跟随型僵尸在 5-6 米内贴脸导致强制撤离；同时确认 (2150,6056) 垃圾箱已空、向南直走会掉进西侧院子雷区。把这些写进跨世攻略，避免下一代重复付出同样的风险。"
     },
     "knowledge/door_lock_first_check_before_walking.md": {
       "version": 2,
