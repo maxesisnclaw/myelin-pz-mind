@@ -142,9 +142,9 @@
       "summary": "Gen110 实测三处新事实：(1) release_body 是唯一能打断 point_blank_escape 的开关，直接下 combat_stance 永远被拒绝；(2) release_body 返回的 pocket 才是真实僵尸距离，现场栏会虚报；(3) 冲刺型(speedType 2)追兵步行永远甩不掉…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 20,
+      "version": 21,
       "revertCount": 0,
-      "summary": "Gen110 死因是「木棒断裂后仍在 doors=0 空街区反复 clear/peel 94 分钟」，以及验证了 release_body 必须与 combat_stance 同批发出才生效。这两条此前攻略没有明确写死。"
+      "summary": "Gen111 死在自家 z0 走廊：起因是 panic_blocks_sleep 后决定下楼清怪（z1 血满、物资齐全的良好状态被自己丢掉），随后 7 小时逃避、零收益，最终在墙外已聚集 13 只的情况下返回室内，走廊里被 3 只贴脸咬 5 处致死。这两条此前攻略没有明确写死。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
