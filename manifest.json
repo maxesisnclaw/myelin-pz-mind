@@ -365,6 +365,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen118 在 38 个容器里两次调用 loot_building 都报\"无武器\"，实际螺丝刀（0.3-0.7伤/耐久10）一直躺在 z1 金属架上——因为技能武器门槛是 maxRange≥1.05 而螺丝刀只有 0.85。这直接导致若按技能结论\"这栋楼没武器\"就会空手出门送死。同时记录 transfer_item…"
+    },
+    "knowledge/guard_peel_retreat_hijacks_body.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 D2 上午完整实测：point_blank_escape 触发后，身体被连续 peel 从 (2134,6093) 拖到 (2118,6094)，家在东边却向西偏 34 格，nav_head 全部 nav_failed，call_syscall 返回 stale_turn_vs_active_guard…"
     }
   }
 }
