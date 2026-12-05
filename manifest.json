@@ -142,9 +142,9 @@
       "summary": "Gen117 装备齐全却因 4Hz 护栏连续 peel 200 格推进 doors=0 农田带而死；本次新增「抢方向在频率上必输」「路线必须贴可翻窗走廊」「climb_window 排队会被打断」「bandage 空转改用 care_self」「maxWeight 随疼痛下降曲线」五条新机制事实。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 28,
+      "version": 29,
       "revertCount": 0,
-      "summary": "Gen118 死因链：装备 maxRange 0.8 的近战武器 → 全程无战斗能力 → 每次遇敌只能被护栏撤离 → 漂移 340 格进入尸堆 → 3 分钟 8 处咬伤。同时两次在 3.4~4.4 格处 transfer maxRange 1.2/1.3 的真武器静默失败而错过。需要把「maxRange≥1.1 是出…"
+      "summary": "Gen119 的死因与历代完全不同：武器是完美的（棒球棍 maxRange 1.25、伤害 0.8–1.1、耐久 15/15），全程 0 击杀，最后死在自己主动打开的、唯一挡着 3 只僵尸的室内门上。必须把「血在回升 = 门在保护你」这条反直觉判据写进开局必读，并更正「武器对了就能打」的幻想。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
