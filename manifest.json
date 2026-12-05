@@ -270,6 +270,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen109 的死因是新类型：在一栋只有一个房间、五扇门全朝外的车库里做 care_self 吃喝，站了 6 分钟等菜单，门外 6 只僵尸把门口堵满，3 只在 90 秒内从 3m 走到贴身，30 秒 7 处咬伤致命。此前攻略里的「进屋就安全」「关内门」在这类建筑上完全不成立，必须单列一条判据（buildingRoom…"
+    },
+    "knowledge/locked_building_reach_through_wall.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen110 D1 按旧路线走到 (2211,6049) 发现旧文档记的两个\"可翻窗\"现在都锁死且不可翻、unlock 返回 ok 但 locked 未变，然而站在门外用 transfer_item 隔空把货架木棒拿到了。这既是\"旧 objectKey 记录不可信\"的实证，也是一条新的通用取货手段，还附带了一份上午出…"
     }
   }
 }
