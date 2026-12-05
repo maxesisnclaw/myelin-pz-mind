@@ -360,6 +360,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "这条「食物配额 → 被迫远征 → 超重 → 甩不掉僵尸」的因果链是 Gen116 的独有死因，主规则只有一句摘要，需要独立专题承载配额表与动态负重实测数据。"
+    },
+    "knowledge/loot_skill_misses_short_weapons.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 在 38 个容器里两次调用 loot_building 都报\"无武器\"，实际螺丝刀（0.3-0.7伤/耐久10）一直躺在 z1 金属架上——因为技能武器门槛是 maxRange≥1.05 而螺丝刀只有 0.85。这直接导致若按技能结论\"这栋楼没武器\"就会空手出门送死。同时记录 transfer_item…"
     }
   }
 }
