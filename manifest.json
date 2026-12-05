@@ -400,6 +400,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "这是 Gen119 唯一的、主动的致命错误，且与历代「武器不够好」的死因完全不同，值得独立成篇便于下一世快速检索。"
+    },
+    "knowledge/multi_room_home_spits_you_out.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen121 实测：门窗全关、pocket 为 0、满血状态下，护栏因墙外 5m 有僵尸而主动 trigger point_blank_escape，把角色从关着的南门推到街上；同一天同街区单间车库反复待 40 分钟毫发无损。这是「据点选择」层面的新机制，现有 knowledge 里的 walled_zombies_…"
     }
   }
 }
