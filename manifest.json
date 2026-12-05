@@ -275,6 +275,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen110 D1 按旧路线走到 (2211,6049) 发现旧文档记的两个\"可翻窗\"现在都锁死且不可翻、unlock 返回 ok 但 locked 未变，然而站在门外用 transfer_item 隔空把货架木棒拿到了。这既是\"旧 objectKey 记录不可信\"的实证，也是一条新的通用取货手段，还附带了一份上午出…"
+    },
+    "knowledge/remote_landmark_is_a_trap.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen110 D4 用掉血和 230 格漂移证明：landmarks 显示的目标可达性与路径可达性是两件事。东侧车库 (2261,6015) 本身确实四门未锁，但通往它的 200 格全是 doors=0 的开阔地，goto 的 blockedEdges 直接列出 door_blocked/window_blocked…"
     }
   }
 }
