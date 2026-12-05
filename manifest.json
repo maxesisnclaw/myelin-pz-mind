@@ -167,9 +167,9 @@
       "summary": "Gen108 补两个此前文档未记录的假成功机制：①无钥匙时 door_toggle{unlock} 返回 ok+queued 但 locked 字段不变；②钉板窗（barricaded）的右键菜单「打开窗户」显示 available:true 且 interact_invoke 被 accepted，但 open/l…"
     },
     "knowledge/no_weapon_means_no_roaming.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen107 提供了「空手出门」的完整终局数据（757 格/131 格/8 处咬伤/击杀 0/10 条敷料一条没用上），并首次证明：空手时没有合法战斗选项，唯一剩下的 peel 会让人彻底失去移动控制权，而 peel 循环里 bandage 连排队都做不到。补充机制解释与破环手段排序，让下一代知道「没武器」比「武器弱…"
+      "summary": "Gen113 死于「equip_weapon 返回 accepted 但 equippedWeapon 恒为 null」——武器放在子容器里 / 负重顶格时装备静默失败，导致整代空手行走并被围杀。把这条机制与「负重整理只能在室内做」写进没武器专题，替代原来只有 Gen94/107 的版本。"
     },
     "knowledge/dark_room_blocks_reading_and_ui_rules.md": {
       "version": 1,
