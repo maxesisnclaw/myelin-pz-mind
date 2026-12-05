@@ -405,6 +405,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen121 实测：门窗全关、pocket 为 0、满血状态下，护栏因墙外 5m 有僵尸而主动 trigger point_blank_escape，把角色从关着的南门推到街上；同一天同街区单间车库反复待 40 分钟毫发无损。这是「据点选择」层面的新机制，现有 knowledge 里的 walled_zombies_…"
+    },
+    "knowledge/single_zombie_hammer_one_hit.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen121 拿到本世第一把满耐久铁匠锤后首次实战：pocket 1 站、1.05m 贴脸，clear_pocket 一击命中击杀，血零损失、injuries 为空、周围 26m 的 15 只未被惊动。这是 clear_has_a_ceiling 判据的一次高质量正面验证，也确认了铁匠锤是本 seed 目前最优近战武…"
     }
   }
 }
