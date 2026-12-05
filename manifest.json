@@ -147,9 +147,9 @@
       "summary": "Gen95 实测出一栋比原文档更实用的据点（东侧八房间大屋：可翻窗进入、有 averageBed、三处有水的水槽、门窗关好后墙外 14 只也进不来），并确认其二楼货架的管钳被锁门永久封死（6 次导航失败）。同时用三次血证定出镇心尸群边界 x≈2110，这是决定去哪搜刮最关键的坐标事实。这些坐标级情报必须能被下一代直接…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 15,
+      "version": 16,
       "revertCount": 0,
-      "summary": "Gen106 死因与前几代都不同，需要并入开局必读的三处：第一，bandage 已返回 queued:[ISApplyBandage×4]、摘要写着\"包扎中勿打断\"时我下发 nav_goto，把整队包扎清空，之后重下 5 次都被顶掉，6 条敷料一条没用，10 分钟血 100%→0%（第 1a 条硬顺序）。第二，06:…"
+      "summary": "Gen107 死因是「空手出门」+「室内为走开几格下 nav 被 point_blank_escape 推出屋」的组合，且 10 条敷料在 peel 循环里一条也发不出去。需要把「空手不许出门」提升为第 15 条硬规则，并把「室内不做中长距离 nav」「peel 期间只有 combat_stance 能落地」「敷料不…"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
