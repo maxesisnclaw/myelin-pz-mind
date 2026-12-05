@@ -137,9 +137,9 @@
       "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 31,
+      "version": 32,
       "revertCount": 0,
-      "summary": "Gen121 与 Gen120 同一死法：被 point_blank_escape 的 peel_retreat 反复选 dir=W，从 y≈6028 这条带一路向西南漂到死区 (2136,6028)，8 次 peel 循环后血 89%→1%，9 处咬伤。新增可操作判据：y<6045 且 x<2170 这条带西侧常年…"
+      "summary": "Gen122 是本 seed 装备最好、路程最远的一代（金属管 0.6-1.0/长1.2、200+ 格零伤往返、3 天零伤到 D3），却死在出生屋厨房：回程带着 5 只追兵穿过自己没关的东门，进屋后同层已达 3 只仍选 clear_pocket，4 分钟被 8 只围咬致死。新增三条可操作判据（回家前必须甩到 pock…"
     },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
