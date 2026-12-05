@@ -142,9 +142,9 @@
       "summary": "Gen110 实测三处新事实：(1) release_body 是唯一能打断 point_blank_escape 的开关，直接下 combat_stance 永远被拒绝；(2) release_body 返回的 pocket 才是真实僵尸距离，现场栏会虚报；(3) 冲刺型(speedType 2)追兵步行永远甩不掉…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 22,
+      "version": 23,
       "revertCount": 0,
-      "summary": "Gen112 死于 D5 16:54：14:11 被护栏 peel 出屋后，在 y>6100 的开阔农田被反复推了 2.5 小时（每回合只写\"交回控制权\"），16:38 血 70% 稳定却把\"还有 80 分钟白天\"错当成可以继续追 33 格外的消防局，6 分钟后被 6 只贴身，1 分钟内 8 处流血咬伤，血 69%→…"
+      "summary": "Gen113 死于 equip_weapon 静默失败（武器在子容器+负重顶格）导致全程空手，同时把人暴露在马路上做背包整理。把「装备必须回读」「整理只在室内」「出门自检第五条」「一天一个变数」并入主规则，并补三条新死点/新事实（锁窗不可翻、夜里开灯也不能读书、clear_pocket 单只实战）。"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
