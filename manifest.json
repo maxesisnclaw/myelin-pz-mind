@@ -335,6 +335,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen113 实测出技能书阅读速度、夜读必须有灯的硬条件，以及东侧楼五本技能书富矿坐标，值得跨世代复用。"
+    },
+    "knowledge/indoor_fight_guard_trap.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "室内 peel_retreat 会把人带出建筑并引发连锁漂移，这是可复现的致命陷阱，需要写成跨世攻略。"
     }
   }
 }
