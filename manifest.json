@@ -136,11 +136,6 @@
       "revertCount": 0,
       "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
-    "knowledge/evade_drift_death_loop.md": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "Gen117 装备齐全却因 4Hz 护栏连续 peel 200 格推进 doors=0 农田带而死；本次新增「抢方向在频率上必输」「路线必须贴可翻窗走廊」「climb_window 排队会被打断」「bandage 空转改用 care_self」「maxWeight 随疼痛下降曲线」五条新机制事实。"
-    },
     "knowledge/00_start_here_survival_rules.md": {
       "version": 29,
       "revertCount": 0,
