@@ -240,6 +240,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D2 在护栏 point_blank_escape 死锁中，nav_goto/nav_head/nav_approach/combat_stance/sleep 全部失效或返回 stale，最后用 interact_menu 查世界菜单拿到 onWalkTo(\"移动至\")，再 interact_invo…"
+    },
+    "knowledge/point_blank_escape_pushes_100_tiles.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen106 D2 因反复覆盖 point_blank_escape 护栏被连续推离据点 100+ 格、耗时两小时；需要把\"不要覆盖护栏 + 进屋关门 / 血满就清\"的正确恢复流程沉淀成跨世代攻略。"
     }
   }
 }
