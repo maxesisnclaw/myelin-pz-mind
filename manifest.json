@@ -146,11 +146,6 @@
       "revertCount": 0,
       "summary": "Gen119 的死因与历代完全不同：武器是完美的（棒球棍 maxRange 1.25、伤害 0.8–1.1、耐久 15/15），全程 0 击杀，最后死在自己主动打开的、唯一挡着 3 只僵尸的室内门上。必须把「血在回升 = 门在保护你」这条反直觉判据写进开局必读，并更正「武器对了就能打」的幻想。"
     },
-    "knowledge/peeled_drift_and_clear_first.md": {
-      "version": 4,
-      "revertCount": 0,
-      "summary": "Gen104 给漂移话题补上第四层：被 peel 推进 doors=0 的开阔地后，A~E 全部解法失效（没门可冲、没屋可进、peel 只会更空），这是唯一必须提前避免的死局。同时记录三条新实测：combat_engage{clear} 在被贴住时 4 次全报「9m 内无可交战僵尸」；sleep 床在别楼会被 gua…"
-    },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
       "revertCount": 0,
