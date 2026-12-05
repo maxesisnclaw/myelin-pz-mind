@@ -380,6 +380,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "Gen118 全代死于 maxRange 0.8 的武器；同时在车库货架上实测获得完整射程对照表（金属剪/金属加工凿 1.2、木板 1.3、长棍 1.6、手柄 1.1、圆头锤 1.0），并两次因 transfer_item ≥3 格静默失败而错过真武器。需把这些可复用情报与取货正确流程固化。"
+    },
+    "knowledge/weapon_condition_vs_conditionmax.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen119 因为只读 condition:3 就判定马桶塞快断了，浪费整个 D1 下午不敢出门；实际 conditionMax 也是 3，即满耐久。这是继上代 maxRange 误判之后的第二类「weapon 字段没看全」错误，必须沉淀。"
     }
   }
 }
