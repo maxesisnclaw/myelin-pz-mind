@@ -370,6 +370,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen118 D2 上午完整实测：point_blank_escape 触发后，身体被连续 peel 从 (2134,6093) 拖到 (2118,6094)，家在东边却向西偏 34 格，nav_head 全部 nav_failed，call_syscall 返回 stale_turn_vs_active_guard…"
+    },
+    "knowledge/release_body_must_be_same_block.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 D2 10:00-10:28 做了对照实验：release_body 单独调用后下一回合再下 combat_stance，必被 stale_turn_vs_active_guard 拒绝；把 release_body 和目标指令放进同一工具块并发发出，两次都成功（一次清怪、一次导航回家）。这是对既有 r…"
     }
   }
 }
