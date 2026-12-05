@@ -320,6 +320,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen114 D2-D3 连续两天追踪：脏绷带导致 woundInfected 后持续走血（每小时 25-35 点），换干净绷带只能稳住伤口 health 无法清除标记；并发现「感染走血+疼痛挡睡」的恶性死锁及三条破局路径。此前攻略只有碎的「匀速掉血=感染」判据，缺少完整应对流程。"
+    },
+    "knowledge/loot_interrupted_by_peel_means_leave.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen113 D1 实测：翻窗进屋后同栋有追兵，loot_building 一步没跑就返回「检查0容器」，同一帧 point_blank_escape 把人吐回室外。此前所有攻略都没有解释这个返回值，容易被误读成「楼里没东西」而反复尝试。记录信号识别与正确反应。"
     }
   }
 }
