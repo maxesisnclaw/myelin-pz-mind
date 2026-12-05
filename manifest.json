@@ -147,9 +147,9 @@
       "summary": "Gen95 实测出一栋比原文档更实用的据点（东侧八房间大屋：可翻窗进入、有 averageBed、三处有水的水槽、门窗关好后墙外 14 只也进不来），并确认其二楼货架的管钳被锁门永久封死（6 次导航失败）。同时用三次血证定出镇心尸群边界 x≈2110，这是决定去哪搜刮最关键的坐标事实。这些坐标级情报必须能被下一代直接…"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 16,
+      "version": 17,
       "revertCount": 0,
-      "summary": "Gen107 死因是「空手出门」+「室内为走开几格下 nav 被 point_blank_escape 推出屋」的组合，且 10 条敷料在 peel 循环里一条也发不出去。需要把「空手不许出门」提升为第 15 条硬规则，并把「室内不做中长距离 nav」「peel 期间只有 combat_stance 能落地」「敷料不…"
+      "summary": "Gen108 用 40 分钟、两次 unlock、两次开窗换来一个跨世代都适用的规律：bridge 返回 ok/accepted 只代表动作排进队列，不代表世界状态改变（锁门无钥匙、钉板窗的菜单假可用都是这样）。把这条提升为第 9 条总规则，并补第 17 条「只去有记录的门」——Gen94/100/108 三次血账都…"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
