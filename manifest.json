@@ -265,6 +265,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen108 D2 下午第一次遇到这个新机制：回到门窗全关的安全屋后，墙外 1.4 米有 2 只僵尸拍墙，护栏的贴脸判定把「隔墙」当成「贴身」，反复发起 peel_retreat 但四面是墙导致每次位移 0 格，形成无限循环并抢走全部方向控制权（连续 5 次 travelled 0.0 tiles）。虽然不掉血，但会…"
+    },
+    "knowledge/single_room_building_is_a_trap.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen109 的死因是新类型：在一栋只有一个房间、五扇门全朝外的车库里做 care_self 吃喝，站了 6 分钟等菜单，门外 6 只僵尸把门口堵满，3 只在 90 秒内从 3m 走到贴身，30 秒 7 处咬伤致命。此前攻略里的「进屋就安全」「关内门」在这类建筑上完全不成立，必须单列一条判据（buildingRoom…"
     }
   }
 }
