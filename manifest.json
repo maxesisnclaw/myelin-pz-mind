@@ -355,6 +355,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "Gen116 D2 只看北面误判整栋进不去白跑 130 格，D3 绕到东南面发现 climbable 窗成功进屋取到 3000 卡食物。必须把「绕屋一圈验锁」固化为标准流程。"
+    },
+    "knowledge/food_and_weight_ceiling.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "这条「食物配额 → 被迫远征 → 超重 → 甩不掉僵尸」的因果链是 Gen116 的独有死因，主规则只有一句摘要，需要独立专题承载配额表与动态负重实测数据。"
     }
   }
 }
