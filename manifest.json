@@ -405,6 +405,11 @@
       "version": 2,
       "revertCount": 0,
       "summary": "推翻并修正上一版过于悲观的结论。对照 survival_playbook §4 与 Gen87/88/90 的 7 次成功 clear_pocket 记录，确认真实规律是「6~8m 发起才有效，贴脸必被护栏抢走」。Gen118 本轮的 41 格漂移正是贴脸才发起的后果，属于错误示范，必须写清以便下一代避开。"
+    },
+    "knowledge/follower_zombie_peel_loop.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 D3 全程实测：从据点向北出门侦察，被同一只跟随型僵尸配合 guard 的 point_blank_escape 连续 peel 六次，净漂移约 80 格、耗时 74 分钟、零收获。这是「跟随型僵尸 + evade 导航 + 强制撤离」三条机制叠加出的死循环，必须写清唯一有效解法（进建筑关门）与已证伪做…"
     }
   }
 }
