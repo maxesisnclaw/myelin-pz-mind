@@ -142,9 +142,9 @@
       "summary": "Gen117 装备齐全却因 4Hz 护栏连续 peel 200 格推进 doors=0 农田带而死；本次新增「抢方向在频率上必输」「路线必须贴可翻窗走廊」「climb_window 排队会被打断」「bandage 空转改用 care_self」「maxWeight 随疼痛下降曲线」五条新机制事实。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 26,
+      "version": 27,
       "revertCount": 0,
-      "summary": "Gen116 死于「食物配额缺失 + maxWeight 动态下降 + release_body 后接 bandage 白送 + 整个中午被动等护栏」这条新链条，主规则里没有对应条目，必须补进开局必读。"
+      "summary": "Gen117 是装备最齐全却死得极快的一代：全套装备+满血满体力出发，出发 6 分钟第一次被 peel，随后 2.5 小时反复抢方向但 0 击杀 0 进屋，被 4Hz 护栏推 200 格进入 doors=0 农田带身死。核心攻略缺少「抢方向在频率上必输、只有进屋/清怪能终结 peel 循环」「路线必须每 10-15 …"
     },
     "knowledge/peeled_drift_and_clear_first.md": {
       "version": 4,
