@@ -385,6 +385,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen119 因为只读 condition:3 就判定马桶塞快断了，浪费整个 D1 下午不敢出门；实际 conditionMax 也是 3，即满耐久。这是继上代 maxRange 误判之后的第二类「weapon 字段没看全」错误，必须沉淀。"
+    },
+    "knowledge/landmark_loot_intel_expires.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen119 D2 按历史文档跑 65 格去东侧民宅找五本技能书，砸窗进楼搜完 20 个容器零技能书；但同楼发现了 range 1.25 的班卓琴和大量医疗/食物。需要沉淀「地形级情报可信、容器级情报会过期」这条判断规则，避免后来者为一个过期承诺赌掉整个白天。"
     }
   }
 }
