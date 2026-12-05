@@ -337,9 +337,9 @@
       "summary": "Gen113 实测出技能书阅读速度、夜读必须有灯的硬条件，以及东侧楼五本技能书富矿坐标，值得跨世代复用。"
     },
     "knowledge/indoor_fight_guard_trap.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "室内 peel_retreat 会把人带出建筑并引发连锁漂移，这是可复现的致命陷阱，需要写成跨世攻略。"
+      "summary": "Gen115 是这条文档最完整也最惨的实证：满血满体力、管钳10/10、干净敷料10条、只有1只活尸进屋，却因为让 peel_retreat 在室内接管4分钟，被拖着穿过走廊、伤口从1处涨到7处、血从100%掉到12%、零击杀、敷料一条没用。同时首次确认「climbable 窗 close 之后僵尸仍会翻进来」，之前…"
     }
   }
 }
