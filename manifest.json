@@ -292,9 +292,9 @@
       "summary": "Gen110 D4 实际经历头部抓伤感染（woundInfected），屋内无任何药物，靠换干净绷带+睡眠一个游戏日痊愈。同时查清 panic_blocks_sleep 的三个具体来源（同栋卡墙尸体、开着的外门、墙外群尸）以及各自的处理方式。这些是此前攻略完全没有记录的事实。"
     },
     "knowledge/smash_window_to_enter_locked_houses.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "Gen113 D1 实测：砸窗后先「清理玻璃」再「爬过」，血 83% 全程未掉、零伤，修正了原文档「破窗必然划伤手掉 25% 血」的结论；同时新增 other_floor 报错（菜单按当前楼层构建）这一必踩坑。"
+      "summary": "Gen119 D2 实测：smashWindow 队列被打断后 doors 里仍显示 smashed:false/locked:true，但菜单已变成「清理玻璃/爬过」说明玻璃确实碎了。climb_window 原语只认 climbable 字段所以永远拒绝锁窗。这条判据能救后来者一整个上午。"
     },
     "knowledge/hallway_is_the_kill_room.md": {
       "version": 1,
