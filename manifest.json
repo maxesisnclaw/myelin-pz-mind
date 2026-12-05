@@ -211,11 +211,6 @@
       "revertCount": 0,
       "summary": "Gen105 D2 实测：无条件执行\"移动后关门\"这条规则，在护栏 point_blank_escape 要求往某方向撤离时会把护栏物理锁死，导致坐标 50 分钟不动、血从 96% 掉到 85%、所有移动意图返回 stale。打开那扇门即可解除。同一错误一天内犯了 3 次（两次关东门、一次差点开僵尸所在的门），需要一…"
     },
-    "knowledge/peel_distance_must_fit_sector.md": {
-      "version": 1,
-      "revertCount": 0,
-      "summary": "Gen105 D2 在洗衣房被一只被动僵尸（三个标志全 false、卡在关着的门后 1.43m）触发护栏 point_blank_escape，护栏每 2 秒下 peel_retreat{distance:12}，但东侧净空只有 7 格、8 格外是低栅栏，执行器判定 calm 后 travelled 0.0 tile…"
-    },
     "knowledge/walkto_menu_bypasses_nav_lock.md": {
       "version": 1,
       "revertCount": 0,
