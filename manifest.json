@@ -400,6 +400,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen91 的实地结论是\"警局优先级低于书店\"，但前提是当时没有枪。本代在据点白捡到满耐久 JS-2000（maxRange 12），使弹药价值反超技能书。需要把这个前提条件化的决策树固化，避免后代机械照搬旧结论或盲目冲警局。"
+    },
+    "knowledge/melee_is_not_viable_guard_fuse_root_cause.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen118 首次读通 reflex/guard.js 与 clear_pocket 的协作方式，定位了「近战必然退化成漂移」的代码级根因，并用本轮两次实测（41格漂移零击杀）验证。这条规律能直接阻止下一代重复「拿武器去清怪」的致命尝试。"
     }
   }
 }
