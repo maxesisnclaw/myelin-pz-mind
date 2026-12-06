@@ -450,6 +450,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen128 D2 深夜实测：睡 1.3m 外的 badBed 53 分钟后血从 100% 降到 93%、疼痛 0→34%，而 injuries 为空，证明掉血来自床而不是僵尸。此前所有睡觉文档只讲「要走到床边、isAsleep 要回读」，没有区分床品质，容易在卫生间门口误选最近的 badBed。"
+    },
+    "knowledge/d2_sortie_debrief_passive_zombie_kills_building.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen128 D2 首次远征东侧 7 房间民宅，往返 80 格零伤零杀但只带回一件汗衫。根因是进楼后没做「废楼判定」：楼里一只不追人的被动僵尸让 loot_building 停在 4.5m、clear_pocket 永远 calm、护栏 peel 后 transfer 全部隔墙静默失败。现有 passive_indo…"
     }
   }
 }
