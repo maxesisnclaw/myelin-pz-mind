@@ -420,6 +420,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen127 D3 用 70 分钟实测了出生屋→教堂路线，确认必须穿越跟随型尸群区，被 guard 连续 peel 十余次、净漂移约 150 格、零搜刮。同代发现了 (2171,6043) 可翻窗民宅含牛奶/火腿/熟鸡肉，并验证 run:true 冲刺 60 格是唯一有效脱身手段。这直接改变了下一代的出门优先级。"
+    },
+    "knowledge/melee_weapon_rank_reach_first.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 实测船桨 1.6m 射程优于车库金属棒 1.2m，纠正\"车库=装备升级点\"的历史误判"
     }
   }
 }
