@@ -405,6 +405,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen124 与 Gen122 是同一死法（带追兵进门），且新增了「贴脸时发 bandage 导致站着被咬 8 处」的机制细节；把这两条 + 本 seed 速查地图压成一篇，替代上一代那份流水账式记录"
+    },
+    "knowledge/gen127_gear_breakthrough_closet_rack.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen127 在完全不出门的情况下，12 分钟内从空手+无背包变成 1.6m 双手长杆+容18 减重65% 大包+带弹步枪。关键发现是 loot_building 技能会跳过这些高价值装备（只报了酸奶），必须自己 nav_room 逐房间 + 亲手读 containers。同时实证了 transfer_item 不支…"
     }
   }
 }
