@@ -455,6 +455,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen128 D2 首次远征东侧 7 房间民宅，往返 80 格零伤零杀但只带回一件汗衫。根因是进楼后没做「废楼判定」：楼里一只不追人的被动僵尸让 loot_building 停在 4.5m、clear_pocket 永远 calm、护栏 peel 后 transfer 全部隔墙静默失败。现有 passive_indo…"
+    },
+    "knowledge/reading_queue_and_book_pacing.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen128 D1/D2 连读木工+烹饪两本 Vol.1，积累了配速、队列与光照限制的实测数据，值得沉淀给后续世代"
     }
   }
 }
