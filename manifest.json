@@ -137,9 +137,9 @@
       "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
     },
     "knowledge/00_start_here_survival_rules.md": {
-      "version": 34,
+      "version": 35,
       "revertCount": 0,
-      "summary": "Gen124 印证并深化了已有铁律；将「进门第一动作必须是关门」「贴脸禁止 bandage」「被咬 1-2 处血回升=有救」「run:true 只用于 ≥25 格直线离开」写入最高优先级，并更新死因账本与地图红区（新增超市咬人带、学校南尸群实测、废车场零容器）"
+      "summary": "Gen125 与 Gen122/124 同源死亡，且暴露两个新问题：护栏对隔墙僵尸误触发 peel 导致全天净位移≈0；以及白天睡过头/发呆占 56%、4 天 0 击杀。把这些写进开局必读的判据与死因账本。"
     },
     "knowledge/clear_has_a_ceiling.md": {
       "version": 2,
