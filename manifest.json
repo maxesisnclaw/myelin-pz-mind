@@ -397,9 +397,9 @@
       "summary": "Gen123 D1 实测：出生屋 z1 有一只站立但不追人的僵尸，clear_pocket 连续两次立即返回 calm、0 击杀，rest_night 报不安全，loot_building 在 4.5m 收手，护栏还周期性 peel。根因是 clear_pocket 只把 targetsPlayer 的僵尸纳入目标池…"
     },
     "knowledge/gen124_shovel_breakthrough.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "D1–D3 实测推翻了旧攻略里\"贴脸就撤\"的做法（会导致无限 peel 循环），并修正了废车场地标 value 的误导，这些是跨世代高价值的可复用结论"
+      "summary": "D4 因 run:true 冲尸群被咬两处感染，这是最致命且完全可避免的错误；同时本 seed 的地图/据点情报已验证完整，需要留给下一世"
     }
   }
 }
