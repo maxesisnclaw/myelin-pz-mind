@@ -132,9 +132,9 @@
       "summary": "Gen126 用 15 条敷料一条没用上就失血而死。与 Gen106 的「包了被 nav 冲掉」不同，这次是「一直在发 nav 逃跑、bandage 直到血 1% 才发出」。需要补上颈部单处割伤 8%/分钟的实测值，以及「nav 被护栏拒绝恰恰说明逃跑无效、第三次动作应改为包扎」这条前置判据。"
     },
     "knowledge/town_geography_and_skip_list.md": {
-      "version": 3,
+      "version": 4,
       "revertCount": 0,
-      "summary": "Gen105 D3 实测出生屋西侧/西北 (2138–2147, 6076–6085) 全是 low_fence 院子、doors=0，补充「出门方向速查表」与西侧雷区范围，避免下一代重复往西白跑。"
+      "summary": "Gen105 D2–D4 实测南侧 100 格全空、北侧民宅可翻窗有 goodBed，需修正旧版\"南/东南是最佳方向\"的误判"
     },
     "knowledge/00_start_here_survival_rules.md": {
       "version": 36,
