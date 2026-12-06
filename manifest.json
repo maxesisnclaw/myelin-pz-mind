@@ -435,6 +435,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D3 因 evade 被护栏 push 130 格远离据点；D4 换 fight_single 一次成功到家，是重大可复用突破"
+    },
+    "knowledge/east_x2210_seven_room_house.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D4 实测 x2210 存在可进 7 房间民宅（含 averageBed），推翻旧攻略\"x2200-2450 全 doors=0 死亡区\"的判断"
     }
   }
 }
