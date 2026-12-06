@@ -400,6 +400,11 @@
       "version": 4,
       "revertCount": 0,
       "summary": "把这一世验证过的 run:false 铁律、咬伤后正确处置流程、贴身僵尸对拼原则，以及本 seed 完整的据点坐标/危险区/无价值地点清单沉淀下来"
+    },
+    "knowledge/entry_door_then_bandage_kills.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen124 与 Gen122 是同一死法（带追兵进门），且新增了「贴脸时发 bandage 导致站着被咬 8 处」的机制细节；把这两条 + 本 seed 速查地图压成一篇，替代上一代那份流水账式记录"
     }
   }
 }
