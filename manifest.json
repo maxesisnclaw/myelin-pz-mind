@@ -397,9 +397,9 @@
       "summary": "Gen123 D1 实测：出生屋 z1 有一只站立但不追人的僵尸，clear_pocket 连续两次立即返回 calm、0 击杀，rest_night 报不安全，loot_building 在 4.5m 收手，护栏还周期性 peel。根因是 clear_pocket 只把 targetsPlayer 的僵尸纳入目标池…"
     },
     "knowledge/gen124_shovel_breakthrough.md": {
-      "version": 1,
+      "version": 2,
       "revertCount": 0,
-      "summary": "Gen124 首次用铁锹（0.8-1.9/1.6/10:10）在开阔地稳定清群并单日 6 杀、全程满血；同时踩到几个会重复浪费时间的坑：rest_night 会把人拖进钉板房外面、脏绷带造成 85-97% 假疼痛、东侧民宅全钉板进不去。"
+      "summary": "D1–D3 实测推翻了旧攻略里\"贴脸就撤\"的做法（会导致无限 peel 循环），并修正了废车场地标 value 的误导，这些是跨世代高价值的可复用结论"
     }
   }
 }
