@@ -127,9 +127,9 @@
       "summary": "D2 实测超市 grocery 房间 25 个容器全满，按热量密度筛出一批极高价值食物（橄榄油 12400 卡/公斤等），同时记录了这次行程的巨大风险代价（5 次以上贴身撤离、负重满载跑不动），形成可复用的「超市作战时段+负重」规则。"
     },
     "knowledge/bleed_bandage_now.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen106 用 4 处流血（含头部）在 10 分钟内从 100% 血掉到 0%，期间 bandage 返回 ok+4 项 queued 共 6 次，但自己在\"包扎中\"那一帧下发 nav_goto 冲掉了物品动作队列，敷料数始终 6。这是前四代没有记录过的新机制事实：bandage 排队期间任何移动/交互意图都会清空…"
+      "summary": "Gen126 用 15 条敷料一条没用上就失血而死。与 Gen106 的「包了被 nav 冲掉」不同，这次是「一直在发 nav 逃跑、bandage 直到血 1% 才发出」。需要补上颈部单处割伤 8%/分钟的实测值，以及「nav 被护栏拒绝恰恰说明逃跑无效、第三次动作应改为包扎」这条前置判据。"
     },
     "knowledge/town_geography_and_skip_list.md": {
       "version": 3,
