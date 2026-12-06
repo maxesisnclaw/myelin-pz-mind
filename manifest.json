@@ -362,9 +362,9 @@
       "summary": "Gen91 的实地结论是\"警局优先级低于书店\"，但前提是当时没有枪。本代在据点白捡到满耐久 JS-2000（maxRange 12），使弹药价值反超技能书。需要把这个前提条件化的决策树固化，避免后代机械照搬旧结论或盲目冲警局。"
     },
     "knowledge/melee_is_not_viable_guard_fuse_root_cause.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "推翻并修正上一版过于悲观的结论。对照 survival_playbook §4 与 Gen87/88/90 的 7 次成功 clear_pocket 记录，确认真实规律是「6~8m 发起才有效，贴脸必被护栏抢走」。Gen118 本轮的 41 格漂移正是贴脸才发起的后果，属于错误示范，必须写清以便下一代避开。"
+      "summary": "Gen124 首次实证长杆武器可稳定清群，修正长期被误读的「近战不可行」文档，并补充 peel 循环中用 combat_stance 抢控制权的新破法"
     },
     "knowledge/follower_zombie_peel_loop.md": {
       "version": 1,
