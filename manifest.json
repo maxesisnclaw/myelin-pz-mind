@@ -387,9 +387,9 @@
       "summary": "Gen121 拿到本世第一把满耐久铁匠锤后首次实战：pocket 1 站、1.05m 贴脸，clear_pocket 一击命中击杀，血零损失、injuries 为空、周围 26m 的 15 只未被惊动。这是 clear_has_a_ceiling 判据的一次高质量正面验证，也确认了铁匠锤是本 seed 目前最优近战武…"
     },
     "knowledge/run_beats_walk_when_peel_loops.md": {
-      "version": 2,
+      "version": 3,
       "revertCount": 0,
-      "summary": "Gen122 用奔跑完成了 200+ 格零伤往返（证明该技巧有效），但同一天死在「带着 5 只追兵跑进自家东门」——回到多房间据点后 4 分钟内被 8 只围住咬死。必须把「跑只用于离开、不用于回家」和优点写在同一篇里，否则下一代会照抄前半段而重演死法。"
+      "summary": "原文档只写了\"单次奔跑必须 ≥25 格\"，但 Gen123 手持金属棒、满血、体能充沛，全程遵守了这个门槛，仍然在同一个 80×60 格的框里打转 90 分钟直到被咬断颈而死。真正缺的是第二条判据：连续第 2 次 peel 时必须离开整个区域 ≥60 格，且方向要用\"上次成功返程的方向\"而不是护栏当帧算出的\"最空方向…"
     },
     "knowledge/passive_indoor_zombie_blocks_everything.md": {
       "version": 1,
