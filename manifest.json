@@ -445,6 +445,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen128 用一整天实证了「D1 全程室内」路线：从空手无包到铁锹(1.9/1.6m/10:10)+自制挎包+7条敷料+4380卡食物+木工书64%，零击杀零受伤。同时定位了本 seed 出生屋每一件装备的具体容器坐标，并记录了 loot_building 会漏武器必须亲手查清单、天黑没灯阅读菜单会消失等硬条件。"
+    },
+    "knowledge/badbed_hurts_never_sleep_on_bad_beds.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen128 D2 深夜实测：睡 1.3m 外的 badBed 53 分钟后血从 100% 降到 93%、疼痛 0→34%，而 injuries 为空，证明掉血来自床而不是僵尸。此前所有睡觉文档只讲「要走到床边、isAsleep 要回读」，没有区分床品质，容易在卫生间门口误选最近的 badBed。"
     }
   }
 }
