@@ -1,79 +1,69 @@
-# 护栏隔墙误触发死循环（Gen108 D2 新发现）
+# 🚨 护栏「室内 peel → 把你送出门外」= 最快的死法（Gen108 + Gen125）
 
-## 一、症状
+> Gen125 用 1 分钟从满血满甲走到 5 处咬伤、血 25%，全程 0 击杀。
+> 死因不是僵尸多，是**护栏在屋里触发 peel 时，会「走最近的出口」把你送上街**。
 
-回到安全屋、门窗全关后，屏幕却出现：
-```
-威胁:2站立(最近1.4m,3.5m内2只) 墙外13 门外6格0只 pocket:0站/0活
-```
-关键特征：
-- **`3.5m 内 2 只`** —— 触发威胁计数
-- **`pocket 0站/0活`** —— 但追踪到的贴身僵尸是 0
-- **`墙外13` / `walled`** —— 它们在墙的另一侧
+## 一、致命链条（Gen125 逐帧复现）
 
-然后状态栏长期显示 `身体:执行中:combat/peel_retreat`，
-我下达的任何 `nav_goto` / `nav_head` 都被拒：
 ```
-error: stale_turn_vs_active_guard
-activeGuard: "point_blank_escape"
-activeAction: "combat_stance"
+17:49–17:56  我带着 5 只追兵往家走（错误①：门口有追兵还回家）
+17:56        nav_goto 把我送进 hall（室内），屋里/隔墙有僵尸
+17:56        🔴 guard 触发 point_blank_escape → combat_stance peel_retreat
+17:56        🔴 事件日志：exit_route "peel_retreat indoors: walking out through the nearest way out"
+17:57        我被推出门外 → 街上 5 只立刻贴身（最近 0.7m）
+17:57        护栏再撤 → 又钻回 hall → 又被推出 → 来回振荡
+17:57:58     第 1、2 处咬伤（颈部、下躯干），血 100% → 78%
+17:58:58     第 3、4、5 处咬伤（左手、左前臂、左上臂），血 → 25%
+17:59        死
 ```
 
-## 二、根因：护栏把「隔墙僵尸」当成贴脸威胁
+**关键观察：整个过程中我一直在发 `nav_goto` 想「回家」，但每一次都被
+`exit_route` 顶出去。屋里屋外来回，门口成了绞肉机，30 秒内掉 75 点血。**
 
-事件日志是决定性证据：
-```
-combat/peel_retreat ttl 12000 ms
-peel_dir_deflected "the named way (0 deg) is shut by a wall or a zombie"
-peeled "travelled 0.25 tiles"
-combat/peel_retreat ttl 12000 ms
-peeled "travelled 0.0 tiles"        ← 这里
-combat/peel_retreat ttl 12000 ms
-peeled "travelled 0.0 tiles"        ← 又 0
-... 连续 5 次 travelled 0.0 tiles
-```
-**它想撤，但四面都是墙 → 每次「撤退」位移 0 格 → 判定没脱身 → 再撤一次 → 无限循环。**
+## 二、为什么「室内 peel」比「室外 peel」危险一个量级
 
-而 `release_body` 报告里 `pocket.walled: 2`，`nearestStanding: null` ——
-**追踪系统明知它们在墙后，护栏的贴脸判定却不看这条。**
-
-## 三、怎么脱身
-
-### 1. 手动停止循环
-```
-call_syscall release_body {reason:"室内安全，隔墙僵尸，护栏误触发"}
-```
-Gen108 实测：这一下能把 `intent` 清空，循环立刻停。
-
-### 2. 确认真的安全（三条一起看）
-```
-✅ pocket 0站/0活          ← 没有贴身的
-✅ walled > 0 且 nearestStanding null
-✅ doors.doors 里所有 exterior 项 open:false
-```
-三条都满足 = **它在墙外，你安全**，不需要打也不需要跑。
-
-### 3. 不要再发 nav
-循环刚停时最好不要立刻 `nav_goto` —— 隔墙僵尸还在 1.3–1.4 米，
-护栏会再次触发。**静止等它散去**（几分钟），或者直接 `sleep` 让时间推进。
-
-### 4. 睡前必须核查的那扇窗
-`window:2159,6093,0:2` 是这栋楼**唯一 climbable 的窗**，
-它一旦被翻开的动作留在队列里没关回，就是真正的破口。
-**睡觉前必须走到窗边回读 `open:false`。**
-
-## 四、这为什么危险
-
-危险不在被打——**循环期间一滴血都没掉**。危险在于：
-1. 你**失去全部方向控制权**，什么指令都发不出去
-2. `peel_retreat` 在屋里乱窜，**可能把内门推开**（内门本来就爱自己开）
-3. 时间白白烧掉（Gen108 无意义地耗掉了近 10 分钟）
-
-## 五、判据速查
-
-| 看到 | 含义 | 做法 |
+| | 室外 peel | 室内 peel（exit_route） |
 |---|---|---|
-| `pocket 0活` + `3.5m内≥1只` + `walled>0` | 隔墙僵尸 | **安全**，别动，等它散 |
-| `pocket ≥1活` 且 `3.5m内≥1只` | 真贴身 | 血满时 `clear_pocket`；否则 `run:true` 硬冲 |
-| 反复 `stale_turn_vs_active_guard` | 护栏卡住 | `release_body` 手动解除 |
-| `travelled 0.0 tiles` 连续出现 | 四面墙的撤退出不来 | 同上，`release_body` |
+| 撤退逻辑 | 往空地扇区走 | **往最近的门/窗走，主动开门出去** |
+| 结果 | 离开危险 | **从有墙的地方，被送到没墙的地方** |
+| 追兵位置 | 已在外面 | **正好在门外等着** |
+
+⇒ **`multi_room_home_spits_you_out.md` 说「安全屋会把你吐出来」，
+Gen125 补上最狠的一条：它吐你出来的方向，往往就是追兵聚集的方向。**
+
+## 三、唯一正确的应对顺序
+
+### 进门前（这一条能直接救命）
+```
+❌ 错误（Gen122 / Gen124 / Gen125 三代死因，一模一样）：
+   门口有追兵 → 直接穿门进屋 → 觉得「进屋就安全了」
+
+✅ 正确：
+   ① 看 pocket：有「正在追」的僵尸 > 0 → 绝对不进门
+   ② 选一个方向走 ≥25–40 格，直到 pocket 0站0活 且最近僵尸 >15m
+   ③ 绕 >90° 从另一个方向接近家门口
+   ④ 到门口最后 10 格再确认一次 pocket 归零
+   ⑤ 进门那一帧：第一动作 = close 门；回读 doors.doors 确认 open:false
+   ⑥ 然后才允许做别的事
+```
+**「门外 6 格恒 0 只」是这栋家唯一的价值来源。这个数一旦不是 0，家的价值立刻变负。**
+
+### 已经在屋里、护栏开始 peel 时
+```
+① 立刻 release_body（停掉循环，保住控制权）
+② 原地静止，不要发任何 nav —— 你发的每一个 nav 都会被 exit_route 顶出门
+③ 等 30–60 秒让护栏判定冷却（或直接 sleep 推进时间）
+④ 只有确认 pocket 0站0活 且门外 6 格 0 只，才解除收手
+```
+**判据速查**
+```
+室内 + 3.5m内≥1只 + pocket 0活 + walled>0  → 隔墙僵尸，安全，静止别动
+室内 + pocket ≥1活                          → 真贴脸：先 release_body 看反应，
+                                              同层只 1 只且血≥60%+maxRange≥1.4 → clear_pocket
+                                              同层 ≥2 只 → 走楼梯换层，别在那一层打
+事件日志出现 "exit_route" + "walking out"    → 🔴 立刻 release_body，别再发 nav
+```
+
+## 四、睡觉前必须核查的那扇窗
+`window:2159,6093,0:2` 是这栋楼唯一 climbable 的窗；翻开的动作没关回去就是真破口。
+**睡觉前走到窗边回读 `open:false`。**
