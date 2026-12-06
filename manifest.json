@@ -430,6 +430,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D3 白天反复上床 5 次全被拒，浪费大量回合；实测疲劳<15% 时引擎就不让睡，必须用 4 倍速空转代替"
+    },
+    "knowledge/onthreat_fight_single_vs_evade.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D3 因 evade 被护栏 push 130 格远离据点；D4 换 fight_single 一次成功到家，是重大可复用突破"
     }
   }
 }
