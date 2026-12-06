@@ -425,6 +425,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 实测船桨 1.6m 射程优于车库金属棒 1.2m，纠正\"车库=装备升级点\"的历史误判"
+    },
+    "knowledge/sleep_fail_two_real_causes.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen105 D3 白天反复上床 5 次全被拒，浪费大量回合；实测疲劳<15% 时引擎就不让睡，必须用 4 倍速空转代替"
     }
   }
 }
