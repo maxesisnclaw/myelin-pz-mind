@@ -410,6 +410,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen127 在完全不出门的情况下，12 分钟内从空手+无背包变成 1.6m 双手长杆+容18 减重65% 大包+带弹步枪。关键发现是 loot_building 技能会跳过这些高价值装备（只报了酸奶），必须自己 nav_room 逐房间 + 亲手读 containers。同时实证了 transfer_item 不支…"
+    },
+    "knowledge/south_of_home_is_empty_fenced_wasteland.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen127 D2 逐站实测了出生屋正南 30/60/100 格共 9 个采样点，doors 与 containers 恒为 0，确认这是零建筑空心区；同时复测了邻居民宅本代的门窗全锁。这是防止下一代重复消耗外出窗口的高价值负面情报。"
     }
   }
 }
