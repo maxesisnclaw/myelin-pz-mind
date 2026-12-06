@@ -440,6 +440,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen105 D4 实测 x2210 存在可进 7 房间民宅（含 averageBed），推翻旧攻略\"x2200-2450 全 doors=0 死亡区\"的判断"
+    },
+    "knowledge/gen128_open_book_at_home_first_day.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen128 用一整天实证了「D1 全程室内」路线：从空手无包到铁锹(1.9/1.6m/10:10)+自制挎包+7条敷料+4380卡食物+木工书64%，零击杀零受伤。同时定位了本 seed 出生屋每一件装备的具体容器坐标，并记录了 loot_building 会漏武器必须亲手查清单、天黑没灯阅读菜单会消失等硬条件。"
     }
   }
 }
