@@ -415,6 +415,11 @@
       "version": 1,
       "revertCount": 0,
       "summary": "Gen127 D2 逐站实测了出生屋正南 30/60/100 格共 9 个采样点，doors 与 containers 恒为 0，确认这是零建筑空心区；同时复测了邻居民宅本代的门窗全锁。这是防止下一代重复消耗外出窗口的高价值负面情报。"
+    },
+    "knowledge/church_route_crosses_follower_zone.md": {
+      "version": 1,
+      "revertCount": 0,
+      "summary": "Gen127 D3 用 70 分钟实测了出生屋→教堂路线，确认必须穿越跟随型尸群区，被 guard 连续 peel 十余次、净漂移约 150 格、零搜刮。同代发现了 (2171,6043) 可翻窗民宅含牛奶/火腿/熟鸡肉，并验证 run:true 冲刺 60 格是唯一有效脱身手段。这直接改变了下一代的出门优先级。"
     }
   }
 }
